@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16",
+  "synthetic_only": true,
+  "gameplay_supported": false,
+  "fixture_sha256": "9882138375e794dd76c83cb4c22d050a024fec625187305564e5282a93f07663",
+  "oracle": {
+    "engine": "Unicorn 2.1.4 x86-32",
+    "cases": {
+      "x87_one": {
+        "state": {
+          "eax": 305419896,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 0,
+          "memory": 1065353216
+        },
+        "flag_mask": 2261
+      },
+      "x87_extended": {
+        "state": {
+          "eax": 305419896,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 20,
+          "memory": 1065353216
+        },
+        "flag_mask": 2261
+      },
+      "x87_nearest": {
+        "state": {
+          "eax": 305419896,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 20,
+          "memory": 2
+        },
+        "flag_mask": 2261
+      },
+      "x87_down": {
+        "state": {
+          "eax": 305419896,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 20,
+          "memory": 1
+        },
+        "flag_mask": 2261
+      },
+      "x87_up": {
+        "state": {
+          "eax": 305419896,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 20,
+          "memory": 2
+        },
+        "flag_mask": 2261
+      },
+      "x87_truncate": {
+        "state": {
+          "eax": 305419896,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 20,
+          "memory": 1
+        },
+        "flag_mask": 2261
+      }
+    }
+  },
+  "translators": {
+    "theseus": {
+      "translation_seconds": 0.985,
+      "build_and_run_seconds": 18.531,
+      "cases": [
+        {
+          "case": "x87_one",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "x87_extended",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 20,
+              "observed": 4
+            },
+            "memory": {
+              "expected": 1065353216,
+              "observed": 0
+            }
+          }
+        },
+        {
+          "case": "x87_nearest",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 20,
+              "observed": 4
+            }
+          }
+        },
+        {
+          "case": "x87_down",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 20,
+              "observed": 4
+            },
+            "memory": {
+              "expected": 1,
+              "observed": 2
+            }
+          }
+        },
+        {
+          "case": "x87_up",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 20,
+              "observed": 4
+            }
+          }
+        },
+        {
+          "case": "x87_truncate",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 20,
+              "observed": 4
+            },
+            "memory": {
+              "expected": 1,
+              "observed": 2
+            }
+          }
+        }
+      ],
+      "passed": 1,
+      "total": 6
+    },
+    "pcrecomp": {
+      "translation_seconds": null,
+      "build_and_run_seconds": 1.7189999999999999,
+      "cases": [
+        {
+          "case": "x87_one",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "x87_extended",
+          "passed": false,
+          "differences": {
+            "memory": {
+              "expected": 1065353216,
+              "observed": 0
+            }
+          }
+        },
+        {
+          "case": "x87_nearest",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "x87_down",
+          "passed": false,
+          "differences": {
+            "memory": {
+              "expected": 1,
+              "observed": 2
+            }
+          }
+        },
+        {
+          "case": "x87_up",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "x87_truncate",
+          "passed": false,
+          "differences": {
+            "memory": {
+              "expected": 1,
+              "observed": 2
+            }
+          }
+        }
+      ],
+      "passed": 3,
+      "total": 6
+    }
+  }
+}

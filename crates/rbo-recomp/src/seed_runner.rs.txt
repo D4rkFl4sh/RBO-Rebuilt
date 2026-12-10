@@ -1,0 +1,53 @@
+// Bounded calendar -> seed AOT probe. No original process or asset distribution.
+mod generated;
+use rbo_runtime::{Machine,Host,Request,Result,services::Reply,image::{load_image,digest},machine::INITIAL_SP};
+use std::{io::Read,path::Path};
+struct Calendar {case:serde_json::Value,native:rbo_host_win32::NativeHost,replies:Vec<serde_json::Value>}
+impl Host for Calendar {
+    fn invoke(&mut self,request:&Request)->Result<Reply>{
+        let reply=if self.case["native"].as_bool()==Some(true){self.native.invoke(request)?}else{match request {
+            Request::LocalTime{destination}|Request::SystemTime{destination}=>{
+                let name=if matches!(request,Request::LocalTime{..}){"local"}else{"utc"};
+                let values=self.case[name].as_array().ok_or("Missing SYSTEMTIME array")?;
+                if values.len()!=8{return Err("SYSTEMTIME requires eight fields".into());}
+                let mut bytes=vec![];for v in values{let v=u16::try_from(v.as_u64().ok_or("Invalid SYSTEMTIME field")?).map_err(|_|"SYSTEMTIME field exceeds u16")?;bytes.extend(v.to_le_bytes());}
+                Reply::with_bytes(0,*destination,bytes)
+            },
+            Request::TimeZoneInformation{destination}=>{
+                let mut bytes=vec![0u8;172];
+                for (offset,name) in [(0,"bias"),(84,"standard_bias"),(168,"daylight_bias")] {
+                    let n=i32::try_from(self.case[name].as_i64().ok_or(format!("Missing {name}"))?).map_err(|_|"Bias exceeds i32")?;bytes[offset..offset+4].copy_from_slice(&n.to_le_bytes());
+                }
+                for (offset,name) in [(70,"standard_month"),(154,"daylight_month")] {let n=self.case[name].as_u64().ok_or("Missing timezone month")? as u16;bytes[offset..offset+2].copy_from_slice(&n.to_le_bytes());}
+                for (offset,name) in [(4,"RBO test standard"),(88,"RBO test daylight")] {for (i,v) in name.encode_utf16().enumerate(){bytes[offset+i*2..offset+i*2+2].copy_from_slice(&v.to_le_bytes());}}
+                Reply::with_bytes(self.case["timezone_id"].as_u64().ok_or("Missing timezone id")? as u32,*destination,bytes)
+            },
+            Request::EnvironmentLookup{key} if key=="TZ"=>Reply::value(0),
+            Request::WideCharToMultiByte{..}=>self.native.invoke(request)?,
+            _=>return Err(format!("Unexpected calendar service {request:?}")),
+        }};
+        self.replies.push(serde_json::json!({"request":request,"value":reply.value,"last_error":reply.last_error,"writes":reply.writes.iter().map(|w|serde_json::json!({"address":w.address,"bytes":w.bytes})).collect::<Vec<_>>()}));Ok(reply)
+    }
+}
+fn main(){if let Err(e)=run(){eprintln!("Calendar seed probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()> {
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;
+    let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;let mut results=vec![];
+    for case in cases.as_array().ok_or("Expected case array")? {
+        let(memory,image)=load_image(&root.join("image"))?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+        let mut host=Calendar{case:case.clone(),native:rbo_host_win32::NativeHost::new(None)?,replies:vec![]};let mut states=vec![];
+        let repeats=case["repeats"].as_u64().unwrap_or(1);if !(1..=16).contains(&repeats){return Err("Repeat count outside cut limit".into());}
+        for _ in 0..repeats {
+            m.pc=0x46dbb0;m.regs[4]=INITIAL_SP;m.memory.write32(INITIAL_SP,0xfffffffe)?;
+            let report=m.run(generated::dispatch,0xfffffffe,&mut host)?;
+            states.push(serde_json::json!({"registers":report.registers,"flags":report.flags,"seed":m.memory.read32(0x493070)?,"clock_cache_sha256":digest(m.memory.read(0x26ad190,0x280)?),"timezone_sha256":digest(m.memory.read(0x4939d8,0xb0)?),"stack_sha256":digest(m.memory.read(INITIAL_SP-1024,1044)?)}));
+        }
+        results.push(serde_json::json!({"states":states,"services":m.services,"replies":host.replies}));
+    }
+    println!("{}",serde_json::to_string(&results).map_err(|e|e.to_string())?);Ok(())
+}

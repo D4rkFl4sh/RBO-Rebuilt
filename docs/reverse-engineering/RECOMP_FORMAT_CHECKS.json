@@ -1,0 +1,287 @@
+{
+  "date": "2026-11-16",
+  "method": "Independent bounded read-only PAC directory and DAT header/table checks; no extraction or execution",
+  "source_inventory": "installation-inventory-2026-11-16.json",
+  "archives": [
+    {
+      "archive": "BG01.PAC",
+      "flag": 1,
+      "entries": 37,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "BG02.PAC",
+      "flag": 1,
+      "entries": 40,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "BGM.PAC",
+      "flag": 1,
+      "entries": 59,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "CG.PAC",
+      "flag": 1,
+      "entries": 88,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "DATA01.PAC",
+      "flag": 1,
+      "entries": 183,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "DATA02.PAC",
+      "flag": 1,
+      "entries": 70,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": [
+        {
+          "name": "ACOLYTE_F.DAT",
+          "bytes": 13964100,
+          "signature_ok": true,
+          "header_words_hex": [
+            "0x324e4148",
+            "0x204f4252",
+            "0x0",
+            "0x0",
+            "0x2",
+            "0x0",
+            "0x1",
+            "0x0",
+            "0x40",
+            "0x4b868",
+            "0x4b8a8",
+            "0x47cbac",
+            "0x4c8454",
+            "0x884ef0",
+            "0xd4d344",
+            "0x4000"
+          ],
+          "offset_length_pairs": [
+            [
+              64,
+              309352
+            ],
+            [
+              309416,
+              4705196
+            ],
+            [
+              5014612,
+              8933104
+            ],
+            [
+              13947716,
+              16384
+            ]
+          ],
+          "pairs_contiguous": true,
+          "last_pair_ends_at_file_end": true,
+          "animation_candidate": {
+            "offset": 309416,
+            "length": 4705196,
+            "pointer_slots": 1000,
+            "nonzero_pointers": 482,
+            "first_8_hex": [
+              "0x8cbc",
+              "0x9b1c",
+              "0xa97c",
+              "0xb7dc",
+              "0xc63c",
+              "0xd49c",
+              "0xe2fc",
+              "0xf15c"
+            ],
+            "all_nonzero_aligned_0x5c": true,
+            "nonzero_unique": 482
+          }
+        },
+        {
+          "name": "IZU_AWA.DAT",
+          "bytes": 355684,
+          "signature_ok": true,
+          "header_words_hex": [
+            "0x324e4148",
+            "0x204f4252",
+            "0x0",
+            "0x0",
+            "0x2",
+            "0x0",
+            "0x1",
+            "0x0",
+            "0x40",
+            "0x1bf8",
+            "0x1c38",
+            "0x5112c",
+            "0x52d64",
+            "0x0",
+            "0x52d64",
+            "0x4000"
+          ],
+          "offset_length_pairs": [
+            [
+              64,
+              7160
+            ],
+            [
+              7224,
+              332076
+            ],
+            [
+              339300,
+              0
+            ],
+            [
+              339300,
+              16384
+            ]
+          ],
+          "pairs_contiguous": true,
+          "last_pair_ends_at_file_end": true,
+          "animation_candidate": {
+            "offset": 7224,
+            "length": 332076,
+            "pointer_slots": 1000,
+            "nonzero_pointers": 6,
+            "first_8_hex": [
+              "0x8cbc",
+              "0x9b1c",
+              "0xa97c",
+              "0x0",
+              "0xb7dc",
+              "0xc63c",
+              "0xd49c",
+              "0x0"
+            ],
+            "all_nonzero_aligned_0x5c": true,
+            "nonzero_unique": 6
+          }
+        },
+        {
+          "name": "MAGICIAN_F.DAT",
+          "bytes": 31007828,
+          "signature_ok": true,
+          "header_words_hex": [
+            "0x324e4148",
+            "0x204f4252",
+            "0x0",
+            "0x0",
+            "0x2",
+            "0x0",
+            "0x1",
+            "0x0",
+            "0x40",
+            "0x6468c",
+            "0x646cc",
+            "0x3af76c",
+            "0x413e38",
+            "0x197a61c",
+            "0x1d8e454",
+            "0x4000"
+          ],
+          "offset_length_pairs": [
+            [
+              64,
+              411276
+            ],
+            [
+              411340,
+              3864428
+            ],
+            [
+              4275768,
+              26715676
+            ],
+            [
+              30991444,
+              16384
+            ]
+          ],
+          "pairs_contiguous": true,
+          "last_pair_ends_at_file_end": true,
+          "animation_candidate": {
+            "offset": 411340,
+            "length": 3864428,
+            "pointer_slots": 1000,
+            "nonzero_pointers": 396,
+            "first_8_hex": [
+              "0x8cbc",
+              "0x9b1c",
+              "0xa97c",
+              "0xb7dc",
+              "0xc63c",
+              "0xd49c",
+              "0xe2fc",
+              "0xf15c"
+            ],
+            "all_nonzero_aligned_0x5c": true,
+            "nonzero_unique": 396
+          }
+        }
+      ]
+    },
+    {
+      "archive": "ETC.PAC",
+      "flag": 1,
+      "entries": 60,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "Ex1Disc.PAC",
+      "flag": 1,
+      "entries": 383,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "Ex2Disc.PAC",
+      "flag": 1,
+      "entries": 316,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "Ex3Disc.pac",
+      "flag": 1,
+      "entries": 140,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "SE.PAC",
+      "flag": 1,
+      "entries": 200,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    },
+    {
+      "archive": "Update01.PAC",
+      "flag": 1,
+      "entries": 63,
+      "gaps": [],
+      "trailing_bytes": 0,
+      "dat_samples": []
+    }
+  ]
+}

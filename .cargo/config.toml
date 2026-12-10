@@ -1,0 +1,3 @@
+# Keep rebuild caches bounded; scripts preserve independent experiment binaries.
+[build]
+incremental = false

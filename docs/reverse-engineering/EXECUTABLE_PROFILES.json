@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16",
+  "method": "Read-only PE32 metadata and SHA-256 from rbo-recomp 0.2.0; normal imports including ordinals; no executable launched",
+  "profiles": [
+    {
+      "file_name": "rbo.exe",
+      "recognized_profile": "base-reference",
+      "sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+      "bytes": 614400,
+      "entry_virtual_address": 4658434,
+      "import_count": 143,
+      "imported_libraries": [
+        "DDRAW.dll",
+        "DINPUT8.dll",
+        "DSOUND.dll",
+        "GDI32.dll",
+        "IMM32.dll",
+        "KERNEL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll",
+        "WINMM.dll",
+        "ole32.dll"
+      ],
+      "gameplay_supported": false
+    },
+    {
+      "file_name": "rbo_ex1.exe",
+      "recognized_profile": "ex1-reference",
+      "sha256": "6b62bda3e718d3164aeaebb527772ae9e47518278034fda9168ef9d331f4a5fb",
+      "bytes": 655360,
+      "entry_virtual_address": 4695186,
+      "import_count": 152,
+      "imported_libraries": [
+        "ADVAPI32.dll",
+        "DDRAW.dll",
+        "DINPUT8.dll",
+        "DSOUND.dll",
+        "GDI32.dll",
+        "IMM32.dll",
+        "KERNEL32.dll",
+        "SHELL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll",
+        "WINMM.dll",
+        "ole32.dll"
+      ],
+      "gameplay_supported": false
+    },
+    {
+      "file_name": "rbo_ex2.exe",
+      "recognized_profile": "ex2-reference",
+      "sha256": "b41a9428be0560f461d412c1ed930421866c6262b352824140b142c6fdac555b",
+      "bytes": 671744,
+      "entry_virtual_address": 4706178,
+      "import_count": 153,
+      "imported_libraries": [
+        "ADVAPI32.dll",
+        "DDRAW.dll",
+        "DINPUT8.dll",
+        "DSOUND.dll",
+        "GDI32.dll",
+        "IMM32.dll",
+        "KERNEL32.dll",
+        "SHELL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll",
+        "WINMM.dll",
+        "ole32.dll"
+      ],
+      "gameplay_supported": false
+    },
+    {
+      "file_name": "RBO_Ex3J.exe",
+      "recognized_profile": "ex3-japanese-reference",
+      "sha256": "05b14b047e49dabb026c96150f8d5aab497d20d9b2d52f5e59a8aef1af5b8dc0",
+      "bytes": 671744,
+      "entry_virtual_address": 4708738,
+      "import_count": 153,
+      "imported_libraries": [
+        "ADVAPI32.dll",
+        "DDRAW.dll",
+        "DINPUT8.dll",
+        "DSOUND.dll",
+        "GDI32.dll",
+        "IMM32.dll",
+        "KERNEL32.dll",
+        "SHELL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll",
+        "WINMM.dll",
+        "ole32.dll"
+      ],
+      "gameplay_supported": false
+    },
+    {
+      "file_name": "RBO_Ex3.exe",
+      "recognized_profile": "ex3-patched-reference",
+      "sha256": "7126d21bc8fa672dca1fbc660c19dc09b2c3a4866334baae18db016f39d6edb5",
+      "bytes": 671948,
+      "entry_virtual_address": 4708738,
+      "import_count": 153,
+      "imported_libraries": [
+        "ADVAPI32.dll",
+        "DDRAW.dll",
+        "DINPUT8.dll",
+        "DSOUND.dll",
+        "GDI32.dll",
+        "IMM32.dll",
+        "KERNEL32.dll",
+        "SHELL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll",
+        "WINMM.dll",
+        "ole32.dll"
+      ],
+      "gameplay_supported": false
+    }
+  ]
+}

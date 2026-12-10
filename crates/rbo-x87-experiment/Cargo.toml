@@ -1,0 +1,9 @@
+[package]
+name = "rbo-x87-experiment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rustc_apfloat = "=0.2.3"

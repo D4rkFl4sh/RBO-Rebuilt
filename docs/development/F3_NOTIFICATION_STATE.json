@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "phase": "F3",
+  "denominator": 15,
+  "requested_milestones": [
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "baseline_earned": 10,
+  "notified_milestones": [
+    11,
+    12,
+    13,
+    14,
+    15
+  ]
+}

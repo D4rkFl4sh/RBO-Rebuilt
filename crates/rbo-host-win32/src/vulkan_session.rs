@@ -1,0 +1,728 @@
+//! Own legacy-object facade over native Vulkan. No COM device pointers here.
+use super::{Reply, Request, Result, Session};
+use rbo_runtime::{
+    com32,
+    graphics::{self, RenderPlan, TexturePlan},
+    services::Write,
+};
+use std::collections::BTreeMap;
+#[derive(Default)]
+pub(super) struct State {
+    memory_report:Option<std::time::Instant>,
+    textures: BTreeMap<u32, Texture>,
+    lock: Option<(u32, u32, Option<String>)>,
+    pub(super) initial: u32,
+    device: u32,
+    transforms: BTreeMap<u32, [u32; 16]>,
+}
+struct Texture {
+    descriptor: Vec<u8>,
+    pixels: Vec<u8>,
+    pitch: u32,
+}
+fn word(d: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(d[i..i + 4].try_into().unwrap())
+}
+/// Read-only provenance fingerprints of base BG01.PAC landscape IMG payloads.
+/// Excludes sky, wind and effects. No embedded image data or per-frame hashing.
+fn stage02_landscape(width:u32,height:u32,pixels_sha256:&str)->bool{
+    width==2048&&height==1024&&matches!(pixels_sha256,
+      "714cd9d403e4caa67dd85a3e8d887a0d2102edb04c85b1146cc8d6ed2e48f754"|
+      "84e9ba0877dd391eb38d9a98c362d3877e19c767bd600275a47e29d95539b50f"|
+      "588c753e2ab24545270b697b150ecff5bc9fdd42bc87c9d270669976218133fc"|
+      "a84d47134d1a915b6beeda93d22f691d0a851460e9a5c79d4fad2dcb78e2e5bd"|
+      "6bc3e11e7af1128a5d49d36fb4c1ae113271e3ccd32b72bc9cbf3b5aad10130c"|
+      "b325d387089081fff82d29fdcce8f816a7f747eefdb04f416e5fed2f0d01ac7d"|
+      "a343d7eee41629757c572a64be5b55cebb29696bc968419de8f7d2ae1e2df9f4"|
+      "d550235636af1e18ef66304673fee0573a08c8c2d59d22f7609d11abc2c66ecc")
+}
+/// Source may select a 16-bit upload format. Sampling the same 32 positions at
+/// five RGB bits preserves recognition after RGB555/565 expansion. This hashes
+/// only96 bytes, once at upload; no image pixels are retained or embedded here.
+fn stage02_landscape_sample(w:u32,h:u32,rgba:&[u8])->bool{
+    if w!=2048||h!=1024||rgba.len()!=w as usize*h as usize*4{return false;}
+    let mut sample=[0;96];for i in 0..32usize{let x=(i%8*2+1)*w as usize/16;let y=(i/8*2+1)*h as usize/8;let p=(y*w as usize+x)*4;for c in 0..3{sample[i*3+c]=rgba[p+c]>>3;}}
+    matches!(rbo_runtime::image::digest(&sample).as_str(),
+      "fe0c5623915e64f9521c5f04b2e0f8d9a82b0054b6531868a74ea3f50fa63eb1"|
+      "6a581f384e899eee167aed0bb6a3ae798858db5e4fdf280bbc00640096c81982"|
+      "f07c82fd2845265d28645339e308e12bc1d3ec00ceb8e3bd14e84be6b6d36510"|
+      "d858a458dcfc032828b2671dd363d8e7786b0a211dedefc9a9c4212aced458e3"|
+      "a4030ae2232566bade812a095b10789390e0d0163acbca222dcb322eef56ac83"|
+      "7609ab1c5727a9a0fb5d3aabb22fb2f7d7c052c98c15b630a0aa5deac0e2cb59"|
+      "dc2ad5b7350159fcbbc1303f576d8f90ca5c9b975c28090143b4e035e201b70e")
+}
+fn rgba(t: &Texture) -> Result<Vec<u8>> {
+    let d = &t.descriptor;
+    let w = word(d, 12);
+    let h = word(d, 8);
+    let bits = word(d, 84);
+    if !matches!(bits, 16 | 32) {
+        return Err("Vulkan RGB texture bit count".into());
+    }
+    let masks = [word(d, 88), word(d, 92), word(d, 96), word(d, 100)];
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * t.pitch + x * (bits / 8)) as usize;
+            let v = if bits == 16 {
+                u16::from_le_bytes(t.pixels[i..i + 2].try_into().unwrap()) as u32
+            } else {
+                word(&t.pixels, i)
+            };
+            for (c, m) in masks.iter().enumerate() {
+                out.push(if *m == 0 {
+                    if c == 3 {
+                        255
+                    } else {
+                        0
+                    }
+                } else {
+                    let shift = m.trailing_zeros();
+                    let max = *m >> shift;
+                    ((((v & m) >> shift) * 255 + max / 2) / max) as u8
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
+    let renderer = {
+        s.objects
+            .borrow()
+            .graphics
+            .modern
+            .as_ref()
+            .and_then(|a| a.vulkan.clone())
+    };
+    let Some(renderer) = renderer else {
+        return Ok(None);
+    };
+    let device_id = match r {
+        Request::Direct3DScene { object, .. }
+        | Request::Direct3DClear { object, .. }
+        | Request::Direct3DBindTexture { object, .. }
+        | Request::Direct3DIndexedQuad { object, .. }
+        | Request::Direct3DIndexedTriangle { object, .. }
+        | Request::Direct3DRenderState { object, .. }
+        | Request::Direct3DTextureState { object, .. }
+        | Request::Direct3DSetTransform { object, .. }
+        | Request::Direct3DSetViewport { object, .. }
+        | Request::Direct3DDisableStencil { object }
+        | Request::Direct3DClearTexture { object }
+        | Request::Direct3DBindRenderTarget { object, .. }
+        | Request::Direct3DDeviceRelease { object } => Some(*object),
+        _ => None,
+    };
+    if let Some(id) = device_id {
+        if !s.objects.borrow().graphics.devices.contains_key(&id) {
+            return Err("Unknown/released Vulkan device".into());
+        }
+    }
+    let result = match r {
+        Request::CreateDirect3DDevice {
+            object,
+            guid,
+            surface,
+            destination,
+        } => {
+            let (w, h, expected, valid) = {
+                let o = s.objects.borrow();
+                let d = &o
+                    .graphics
+                    .surfaces
+                    .get(surface)
+                    .ok_or("Unknown Vulkan source render surface")?
+                    .requested;
+                (
+                    word(d, 12),
+                    word(d, 8),
+                    o.graphics.modern.as_ref().unwrap().descriptor(),
+                    o.graphics.modern_objects.contains(object),
+                )
+            };
+            if !valid || guid.as_slice() != &expected[196..212] {
+                return Err("Vulkan device source GUID/parent mismatch".into());
+            }
+            let presentation={let host=s.host.borrow();rbo_render_vulkan::presentation::Presentation::new(host.native_widescreen(),host.display_size().unwrap_or([640,480]))?};
+            renderer.borrow_mut().presentation(presentation)?;
+            if let Some((w,h,rgba))=s.host.borrow().bezel()?{renderer.borrow_mut().bezel(w,h,&rgba)?;}
+            renderer.borrow_mut().target(*surface, w, h)?;
+            let guest = super::super::reserve_com_object(s)?;
+            let mut o = s.objects.borrow_mut();
+            o.graphics.vulkan.initial = *surface;
+            o.graphics.vulkan.device = guest;
+            o.graphics.devices.insert(
+                guest,
+                super::d3d_devices::Device {
+                    pointer: 0,
+                    modern: true,
+                    target: *surface,
+                    target_description: Some([22, 1, 1, 0, 0, 0, w, h]),
+                    depth_description: Some([80, 1, 2, 0, 0, 0, w, h]),
+                    depth_surface: 0,
+                },
+            );
+            let mut reply = Reply::with_bytes(0, *destination, guest.to_le_bytes().to_vec());
+            reply.writes.push(Write {
+                address: guest,
+                bytes: com32::D3D_DEVICE_VTABLE.to_le_bytes().to_vec(),
+            });
+            reply
+        }
+        Request::CreateDrawSurface {
+            object,
+            descriptor,
+            destination,
+        } if descriptor.len() == 124 && word(descriptor, 104) & 0x1000 != 0 => {
+            super::pointer(s, *object)?;
+            super::draw_textures::validate_descriptor(descriptor)?;
+            let (w, h, bits) = (
+                word(descriptor, 12),
+                word(descriptor, 8),
+                word(descriptor, 84),
+            );
+            if w == 0 || h == 0 || w > 4096 || h > 4096 || !matches!(bits, 16 | 32) {
+                return Err("Vulkan source texture descriptor invalid".into());
+            }
+            let guest = super::super::reserve_com_object(s)?;
+            let pitch = (w * (bits / 8) + 3) & !3;
+            let t = Texture {
+                descriptor: descriptor.clone(),
+                pixels: vec![0; pitch as usize * h as usize],
+                pitch,
+            };
+            renderer.borrow_mut().upload(guest, w, h, &rgba(&t)?)?;
+            s.objects
+                .borrow_mut()
+                .graphics
+                .vulkan
+                .textures
+                .insert(guest, t);
+            let mut reply = Reply::with_bytes(0, *destination, guest.to_le_bytes().to_vec());
+            reply.writes.push(Write {
+                address: guest,
+                bytes: com32::SURFACE_VTABLE.to_le_bytes().to_vec(),
+            });
+            reply
+        }
+        Request::DrawSurfaceGetDesc {
+            object,
+            destination,
+        } if s
+            .objects
+            .borrow()
+            .graphics
+            .vulkan
+            .textures
+            .contains_key(object) =>
+        {
+            Reply::with_bytes(
+                0,
+                *destination,
+                s.objects.borrow().graphics.vulkan.textures[object]
+                    .descriptor
+                    .clone(),
+            )
+        }
+        Request::DrawSurfaceClearBlack { object }
+            if s.objects
+                .borrow()
+                .graphics
+                .vulkan
+                .textures
+                .contains_key(object) =>
+        {
+            let (w, h, bytes) = {
+                let mut o = s.objects.borrow_mut();
+                let t = o.graphics.vulkan.textures.get_mut(object).unwrap();
+                t.pixels.fill(0);
+                (word(&t.descriptor, 12), word(&t.descriptor, 8), rgba(t)?)
+            };
+            renderer.borrow_mut().upload(*object, w, h, &bytes)?;
+            Reply::value(0)
+        }
+        Request::DrawSurfaceRelease { object }
+            if s.objects
+                .borrow()
+                .graphics
+                .vulkan
+                .textures
+                .contains_key(object) =>
+        {
+            if s.objects
+                .borrow()
+                .graphics
+                .vulkan
+                .lock
+                .as_ref()
+                .is_some_and(|v| v.0 == *object)
+            {
+                return Err("Release of locked Vulkan texture".into());
+            }
+            renderer.borrow_mut().release_texture(*object);
+            s.objects
+                .borrow_mut()
+                .graphics
+                .vulkan
+                .textures
+                .remove(object);
+            // The texture and its binding are gone; retire the guest identity
+            // as well, so a long session does not exhaust the bounded pool.
+            let mut reply=Reply::value(0);
+            reply.writes.push(super::super::recycle_com_object(s,*object)?);
+            reply
+        }
+        Request::DrawSurfaceLock {
+            object,
+            destination,
+            flags,
+        } => {
+            if *flags != 0x4800 || s.objects.borrow().graphics.vulkan.lock.is_some() {
+                return Err("Vulkan Lock flags/nesting outside contract".into());
+            }
+            let (mut desc, bytes, readback) = {
+                let o = s.objects.borrow();
+                if let Some(t) = o.graphics.vulkan.textures.get(object) {
+                    let mut d = t.descriptor.clone();
+                    d[16..20].copy_from_slice(&t.pitch.to_le_bytes());
+                    (d, t.pixels.clone(), false)
+                } else {
+                    let d = o
+                        .graphics
+                        .surfaces
+                        .get(object)
+                        .ok_or("Unknown Vulkan lock surface")?
+                        .requested
+                        .clone();
+                    drop(o);
+                    let mut bytes = renderer.borrow_mut().readback(*object)?;
+                    for p in bytes.chunks_exact_mut(4) {
+                        p.swap(0, 2);p[3]=255;
+                    }
+                    let mut d = d;
+                    let pitch = word(&d, 12) * 4;
+                    d[16..20].copy_from_slice(&pitch.to_le_bytes());
+                    (d, bytes, true)
+                }
+            };
+            let hash = if readback {
+                Some(rbo_runtime::image::digest(&bytes))
+            } else {
+                None
+            };
+            desc[4..8].copy_from_slice(&0x10180fu32.to_le_bytes());
+            desc[36..40].copy_from_slice(&rbo_runtime::memory::TEXTURE_LOCK_SHADOW.to_le_bytes());
+            s.machine
+                .borrow()
+                .memory
+                .validate_write(*destination, 124)?;
+            s.machine.borrow_mut().memory.map_texture_lock(&bytes)?;
+            s.objects.borrow_mut().graphics.vulkan.lock = Some((*object, bytes.len() as u32, hash));
+            let mut reply = Reply::with_bytes(0, *destination, desc);
+            reply.writes.push(Write {
+                address: rbo_runtime::memory::TEXTURE_LOCK_SHADOW,
+                bytes,
+            });
+            reply
+        }
+        Request::DrawSurfaceUnlock { object, sha256 } => {
+            let (locked, length, readback) = s
+                .objects
+                .borrow()
+                .graphics
+                .vulkan
+                .lock
+                .clone()
+                .ok_or("No Vulkan lock")?;
+            if locked != *object {
+                return Err("Vulkan unlock identity mismatch".into());
+            }
+            let pixels = s
+                .machine
+                .borrow()
+                .memory
+                .read(rbo_runtime::memory::TEXTURE_LOCK_SHADOW, length as usize)?
+                .to_vec();
+            if rbo_runtime::image::digest(&pixels) != *sha256
+                || readback.as_ref().is_some_and(|v| v != sha256)
+            {
+                return Err("Vulkan unlock digest mismatch/readback modified".into());
+            }
+            if readback.is_none() {
+                let (w, h, bytes) = {
+                    let mut o = s.objects.borrow_mut();
+                    let t = o
+                        .graphics
+                        .vulkan
+                        .textures
+                        .get_mut(object)
+                        .ok_or("Texture released during Lock")?;
+                    t.pixels = pixels;
+                    (word(&t.descriptor, 12), word(&t.descriptor, 8), rgba(t)?)
+                };
+                renderer.borrow_mut().upload(*object, w, h, &bytes)?;
+                let eligible=stage02_landscape(w,h,sha256)||stage02_landscape_sample(w,h,&bytes);
+                renderer.borrow_mut().landscape_edges(*object,eligible);
+                if eligible{eprintln!("RBO_VISUAL Stage2 original landscape identified: texture={object} width={w} height={h}");}
+            }
+            s.machine.borrow_mut().memory.unmap_texture_lock(length)?;
+            s.objects.borrow_mut().graphics.vulkan.lock = None;
+            Reply::value(0)
+        }
+        Request::Direct3DDeviceRelease { object } => {
+            s.objects
+                .borrow_mut()
+                .graphics
+                .devices
+                .remove(object)
+                .ok_or("Unknown Vulkan device release")?;
+            Reply::value(0)
+        }
+        Request::Direct3DScene { .. } => {let(scene,camera)={let m=s.machine.borrow();(m.memory.read32(crate::session_metrics::SCENE).ok(),m.visual.camera)};let mut r=renderer.borrow_mut();r.scene(scene);r.camera(camera);Reply::value(0)},
+        Request::Direct3DSetTransform { state, matrix, .. } => {
+            s.objects
+                .borrow_mut()
+                .graphics
+                .vulkan
+                .transforms
+                .insert(*state, *matrix);
+            Reply::value(0)
+        }
+        Request::Direct3DSetViewport { viewport, .. } => {
+            renderer.borrow_mut().viewport(*viewport);
+            Reply::value(0)
+        }
+        Request::Direct3DDisableStencil { .. } => {
+            renderer.borrow_mut().state(52, 0)?;
+            Reply::value(0)
+        }
+        Request::Direct3DClearTexture { .. } => {
+            renderer.borrow_mut().bind_texture(None)?;
+            Reply::value(0)
+        }
+        Request::Direct3DBindTexture { texture, .. } => {
+            renderer.borrow_mut().bind_texture(Some(*texture))?;
+            Reply::value(0)
+        }
+        Request::Direct3DRenderState { state, value, .. } => {
+            if let RenderPlan::Native(states) = graphics::render_state(*state, *value)? {
+                for (k, v) in states {
+                    renderer.borrow_mut().state(k, v)?;
+                }
+            }
+            Reply::value(0)
+        }
+        Request::Direct3DTextureState {
+            stage,
+            state,
+            value,
+            ..
+        } => {
+            if let TexturePlan::Sampler(states) = graphics::texture_state(*stage, *state, *value)? {
+                for (k, v) in states {
+                    if matches!(k, 5 | 6) {
+                        renderer.borrow_mut().filter(k, v == 2);
+                    }
+                }
+            }
+            Reply::value(0)
+        }
+        Request::Direct3DClear { flags, color, .. } => {
+            Reply::value(renderer.borrow_mut().clear(*flags, *color)?)
+        }
+        Request::Direct3DIndexedQuad { vertices, .. }
+        | Request::Direct3DIndexedTriangle { vertices, .. } => {
+            let metadata={let m=s.machine.borrow();if m.visual.wide{let ptr=m.memory.read32(m.regs[4].checked_add(16).ok_or("Visual draw stack overflow")?)?;m.visual.metadata(ptr)}else{Default::default()}};
+            renderer.borrow_mut().draw_landscape_edges(vertices,metadata.anchor,metadata.background_projection,metadata.world_scale,metadata.landscape_edges)?;
+            Reply::value(0)
+        }
+        Request::Direct3DBindRenderTarget { surface, .. } => {
+            let (w, h) = {
+                let o = s.objects.borrow();
+                let d = &o
+                    .graphics
+                    .surfaces
+                    .get(surface)
+                    .ok_or("Vulkan render target surface missing")?
+                    .requested;
+                (word(d, 12), word(d, 8))
+            };
+            renderer.borrow_mut().target(*surface, w, h)?;
+            renderer.borrow_mut().bind_target(*surface)?;
+            Reply::value(0)
+        }
+        Request::DrawSurfaceCopy{object,source,destination,source_rect} => {
+            let (w,h)={let o=s.objects.borrow();let g=&o.graphics;
+                if !g.surfaces.contains_key(source){return Err("BltFast source is not a live surface".into());}
+                let d=&g.surfaces.get(object).ok_or("BltFast destination is not a live surface")?;
+                if d.primary{return Err("BltFast primary destination not reviewed".into());}
+                (word(&d.requested,12),word(&d.requested,8))};
+            let mut renderer=renderer.borrow_mut();
+            renderer.target_size(*source)?; // Never invent missing source pixels.
+            renderer.ensure_target(*object,w,h)?;
+            renderer.copy_target(*source,*object,*source_rect,*destination)?;
+            Reply::value(0)
+        }
+        Request::DrawSurfacePresent {
+            object,
+            source,
+            source_rect,
+            ..
+        } => {
+            if !s
+                .objects
+                .borrow()
+                .graphics
+                .surfaces
+                .get(object)
+                .is_some_and(|v| v.primary)
+            {
+                return Err("Vulkan presentation requires own primary".into());
+            }
+            let size = renderer.borrow().target_size(*source)?;
+            if *source_rect != [0, 0, size[0] as i32, size[1] as i32] {
+                return Err("Vulkan presentation source rectangle mismatch".into());
+            }
+            let (hwnd, ready) = {
+                let o = s.objects.borrow();
+                (
+                    *o.windows.first().ok_or("Vulkan own HWND missing")?,
+                    o.fixed_client_ready,
+                )
+            };
+            let mut requested = s.host.borrow().display_size().unwrap_or([640, 480]);
+            if !ready {
+                let mode=s.host.borrow().window_mode();
+                if mode==crate::display_mode::Mode::Windowed{crate::callback_probe::resize_frozen_preview(hwnd,requested)?;}
+                let display=crate::display_mode::apply(hwnd,mode,requested)?;
+                if mode!=crate::display_mode::Mode::Windowed{requested=[(display.rect.right-display.rect.left)as u32,(display.rect.bottom-display.rect.top)as u32];}
+                s.objects.borrow_mut().display=Some(display);
+                s.objects.borrow_mut().fixed_client_ready = true;
+                let instance = unsafe {
+                    windows_sys::Win32::System::LibraryLoader::GetModuleHandleA(std::ptr::null())
+                };
+                unsafe {
+                    renderer.borrow_mut().attach_window(
+                        hwnd as isize,
+                        instance as isize,
+                        requested[0],
+                        requested[1],
+                    )
+                }?;
+            }
+            if s.host.borrow().window_mode()!=crate::display_mode::Mode::Windowed{let o=s.objects.borrow();if let Some(display)=&o.display{requested=[(display.rect.right-display.rect.left)as u32,(display.rect.bottom-display.rect.top)as u32];}}
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) } != 0 {
+                {let mut renderer=renderer.borrow_mut();renderer.flush()?;renderer.finish_frame();}
+                let mut o=s.objects.borrow_mut();
+                o.graphics.frame_rate.reset();
+                o.metrics.set_minimized(true,std::time::Instant::now());
+                return Ok(Some(Reply::value(0)));
+            }
+            let presented = renderer
+                .borrow_mut()
+                .present(*source, requested[0], requested[1])?;
+            if presented {
+                let show = s.host.borrow().show_fps();
+                let mut o = s.objects.borrow_mut();
+                o.graphics.present_count += 1;
+                let now=std::time::Instant::now();
+                if o.graphics.vulkan.memory_report.is_none_or(|last|now.duration_since(last).as_secs()>=10){o.graphics.vulkan.memory_report=Some(now);crate::session_metrics::native_memory();}
+                o.metrics.set_minimized(false,now);
+                o.metrics.presented(now);
+                o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
+                {let machine=s.machine.borrow();o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now);}
+                let reading = if show {
+                    o.graphics.frame_rate.presented(now)
+                } else {
+                    None
+                };
+                drop(o);
+                if let Some(reading) = reading {
+                    let title = match reading {
+                        crate::frame_rate::Reading::WarmingUp => {
+                            format!("RBO-Native | {} | FPS: ...",renderer.borrow().api_label())
+                        }
+                        crate::frame_rate::Reading::Rate(v) => {
+                            format!("RBO-Native | {} | FPS: {v:.1}",renderer.borrow().api_label())
+                        }
+                    };
+                    let text: Vec<_> = title.encode_utf16().chain(Some(0)).collect();
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                            hwnd,
+                            text.as_ptr(),
+                        );
+                    }
+                }
+            }
+            Reply::value(0)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(result))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]fn landscape_fingerprints_exclude_sky_effects_other_assets_and_wrong_dimensions(){
+        let ground="714cd9d403e4caa67dd85a3e8d887a0d2102edb04c85b1146cc8d6ed2e48f754";
+        assert!(stage02_landscape(2048,1024,ground));assert!(!stage02_landscape(1024,1024,ground));
+        for sha in["d25fa59b3c05482a403fa12e73707e4a16dbd007490a3a3a6dd696ec7f92f39b","98ae631dcbf4d10bcb94d524542632fb708536d536c06ac07b0f17e800fb1d7d","e614b57ebf83b31e302ff2c36afd3980e5f1fea27c78cee2f63e1646a368213e","unknown"]{assert!(!stage02_landscape(2048,1024,sha));}
+    }
+    fn texture(bits: u32, masks: [u32; 4], value: u32) -> Texture {
+        let mut descriptor = vec![0; 124];
+        for (i, v) in [
+            (8, 2u32),
+            (12, 1),
+            (84, bits),
+            (88, masks[0]),
+            (92, masks[1]),
+            (96, masks[2]),
+            (100, masks[3]),
+        ] {
+            descriptor[i..i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut pixels = vec![0xa5; 16];
+        for i in [0, 8] {
+            pixels[i..i + (bits / 8) as usize]
+                .copy_from_slice(&value.to_le_bytes()[..(bits / 8) as usize]);
+        }
+        Texture {
+            descriptor,
+            pixels,
+            pitch: 8,
+        }
+    }
+    #[test]
+    fn rgb_formats_preserve_alpha_channel_order_and_row_padding() {
+        for (bits, masks, value, expected) in [
+            (
+                32,
+                [0xff0000, 0xff00, 0xff, 0xff000000],
+                0x80112233,
+                [17, 34, 51, 128],
+            ),
+            (
+                32,
+                [0xff0000, 0xff00, 0xff, 0],
+                0x80112233,
+                [17, 34, 51, 255],
+            ),
+            (16, [0xf800, 0x7e0, 0x1f, 0], 0xf800, [255, 0, 0, 255]),
+            (16, [0x7c00, 0x3e0, 0x1f, 0], 0x1f, [0, 0, 255, 255]),
+            (16, [0x7c00, 0x3e0, 0x1f, 0x8000], 0x7c00, [255, 0, 0, 0]),
+            (16, [0x7c00, 0x3e0, 0x1f, 0x8000], 0xfc00, [255, 0, 0, 255]),
+            (16, [0xf00, 0xf0, 0xf, 0xf000], 0x8f00, [255, 0, 0, 136]),
+        ] {
+            assert_eq!(
+                rgba(&texture(bits, masks, value)).unwrap(),
+                expected.repeat(2)
+            );
+        }
+    }
+    #[test]
+    fn vulkan_blt_fast_copies_live_surfaces_in_order_and_rejects_bad_bounds(){
+        let s=super::super::tests::session();
+        // Descriptor-only fixture has no native COM ownership to release.
+        struct FixtureCleanup<'a>(&'a Session);
+        impl Drop for FixtureCleanup<'_>{fn drop(&mut self){self.0.objects.borrow_mut().graphics.surfaces.clear();}}
+        let _cleanup=FixtureCleanup(&s);
+        let adapter=super::super::d3d9_adapter::Adapter::new().unwrap();
+        let renderer=adapter.vulkan.as_ref().unwrap().clone();
+        s.objects.borrow_mut().graphics.modern=Some(std::rc::Rc::new(adapter));
+        let source=0x76010000;let destination=0x76010010;
+        for id in [source,destination]{
+            let mut desc=vec![0;124];desc[8..12].copy_from_slice(&64u32.to_le_bytes());desc[12..16].copy_from_slice(&64u32.to_le_bytes());
+            s.objects.borrow_mut().graphics.surfaces.insert(id,super::super::draw_surfaces::Surface{pointer:0,primary:false,requested:desc,depth_format:None});
+        }
+        renderer.borrow_mut().target(source,64,64).unwrap();renderer.borrow_mut().clear(3,0xff123456).unwrap();
+        let request=Request::DrawSurfaceCopy{object:destination,source,destination:[0,0],source_rect:[0,0,64,64]};
+        assert_eq!(invoke(&s,&request).unwrap().unwrap().value,0);
+        renderer.borrow_mut().clear(3,0xffabcdef).unwrap();
+        assert!(renderer.borrow_mut().readback(destination).unwrap().chunks_exact(4).all(|p|p==[0x12,0x34,0x56,255]));
+        assert!(renderer.borrow_mut().readback(source).unwrap().chunks_exact(4).all(|p|p==[0xab,0xcd,0xef,255]));
+        assert!(invoke(&s,&Request::DrawSurfaceCopy{object:destination,source,destination:[1,0],source_rect:[0,0,64,64]}).is_err());
+        s.objects.borrow_mut().graphics.surfaces.remove(&source);
+        assert!(invoke(&s,&request).is_err());
+    }
+    #[test]
+    fn released_vulkan_textures_reuse_guest_identity_across_a_long_session(){
+        let s=super::super::tests::session();
+        let adapter=super::super::d3d9_adapter::Adapter::new().unwrap();
+        s.objects.borrow_mut().graphics.modern=Some(std::rc::Rc::new(adapter));
+        for _ in 0..4200 {
+            let object=super::super::super::reserve_com_object(&s).unwrap();
+            s.objects.borrow_mut().graphics.vulkan.textures.insert(object,texture(32,[0xff0000,0xff00,0xff,0xff000000],0));
+            let reply=invoke(&s,&Request::DrawSurfaceRelease{object}).unwrap().unwrap();
+            for w in reply.writes{s.machine.borrow_mut().memory.write(w.address,&w.bytes).unwrap();}
+            assert_eq!(s.machine.borrow().memory.read32(object).unwrap(),0);
+        }
+        assert_eq!(s.objects.borrow().next_com,1);
+        assert_eq!(s.objects.borrow().free_com.len(),1);
+        assert!(s.objects.borrow().graphics.vulkan.textures.is_empty());
+    }
+    #[test]
+    fn vulkan_lock_upload_checks_hash_identity_and_retires_shadow() {
+        let s = super::super::tests::session();
+        let adapter = super::super::d3d9_adapter::Adapter::new().unwrap();
+        s.objects.borrow_mut().graphics.modern = Some(std::rc::Rc::new(adapter));
+        let object = super::super::super::reserve_com_object(&s).unwrap();
+        let destination = rbo_runtime::machine::STACK_BASE;
+        s.objects
+            .borrow_mut()
+            .graphics
+            .vulkan
+            .textures
+            .insert(object, texture(32, [0xff0000, 0xff00, 0xff, 0xff000000], 0));
+        let baseline = s.machine.borrow().memory.mapped_bytes();
+        let request = Request::DrawSurfaceLock {
+            object,
+            destination,
+            flags: 0x4800,
+        };
+        assert_eq!(invoke(&s, &request).unwrap().unwrap().value, 0);
+        assert!(invoke(&s, &request).is_err());
+        assert!(invoke(&s, &Request::DrawSurfaceRelease { object }).is_err());
+        assert!(invoke(
+            &s,
+            &Request::DrawSurfaceUnlock {
+                object,
+                sha256: String::new()
+            }
+        )
+        .is_err());
+        s.machine
+            .borrow_mut()
+            .memory
+            .write(rbo_runtime::memory::TEXTURE_LOCK_SHADOW, &[10, 20, 30, 128])
+            .unwrap();
+        let hash = rbo_runtime::image::digest(
+            s.machine
+                .borrow()
+                .memory
+                .read(rbo_runtime::memory::TEXTURE_LOCK_SHADOW, 16)
+                .unwrap(),
+        );
+        assert_eq!(
+            invoke(
+                &s,
+                &Request::DrawSurfaceUnlock {
+                    object,
+                    sha256: hash
+                }
+            )
+            .unwrap()
+            .unwrap()
+            .value,
+            0
+        );
+        assert_eq!(s.machine.borrow().memory.mapped_bytes(), baseline);
+        assert_eq!(
+            s.objects.borrow().graphics.vulkan.textures[&object].pixels[..4],
+            [10, 20, 30, 128]
+        );
+        invoke(&s, &Request::DrawSurfaceRelease { object }).unwrap();
+        assert!(s.objects.borrow().graphics.vulkan.textures.is_empty());
+    }
+}

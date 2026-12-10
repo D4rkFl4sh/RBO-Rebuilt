@@ -1,0 +1,4660 @@
+{
+  "schema_version": 1,
+  "source_sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+  "verified_direct_edges": [
+    {
+      "site": "0x4715cb",
+      "target": "0x46dbd0",
+      "role": "PE entry to application"
+    },
+    {
+      "site": "0x46dd19",
+      "target": "0x439b60",
+      "role": "application to initialization/main loop"
+    },
+    {
+      "site": "0x439c67",
+      "target": "0x438890",
+      "role": "archive registration"
+    },
+    {
+      "site": "0x439c87",
+      "target": "0x4245f0",
+      "role": "legacy notice dialog"
+    },
+    {
+      "site": "0x439df3",
+      "target": "0x439220",
+      "role": "initialize selected state"
+    },
+    {
+      "site": "0x439e3e",
+      "target": "0x4394e0",
+      "role": "update/draw selected state"
+    },
+    {
+      "site": "0x4392d5",
+      "target": "0x402490",
+      "role": "state 8 boot resources"
+    },
+    {
+      "site": "0x4396be",
+      "target": "0x4025f0",
+      "role": "state 8 boot update"
+    },
+    {
+      "site": "0x4392b9",
+      "target": "0x46b900",
+      "role": "state 2 title load"
+    },
+    {
+      "site": "0x43967e",
+      "target": "0x46c330",
+      "role": "state 2 title draw"
+    },
+    {
+      "site": "0x4393d0",
+      "target": "0x438560",
+      "role": "state 9 movie initialize"
+    },
+    {
+      "site": "0x439a61",
+      "target": "0x4386b0",
+      "role": "state 9 movie update"
+    },
+    {
+      "site": "0x402606",
+      "target": "0x45ff80",
+      "role": "boot uses verified state-update function"
+    },
+    {
+      "site": "0x46b925",
+      "target": "0x46b330",
+      "role": "title image reader"
+    },
+    {
+      "site": "0x46b362",
+      "target": "0x423fd0",
+      "role": "image reader to resource reader"
+    },
+    {
+      "site": "0x423d21",
+      "target": "0x423aa0",
+      "role": "resource open loose/PAC resolver"
+    },
+    {
+      "site": "0x424412",
+      "target": "0x424310",
+      "role": "notice callback loads notice text"
+    }
+  ],
+  "initial_state": 8,
+  "boot_state": 8,
+  "movie_state": 9,
+  "title_state": 2,
+  "functions": [
+    {
+      "address": "0x471502",
+      "instruction_count": 75,
+      "calls": [
+        {
+          "site": "0x471528",
+          "kind": "import",
+          "target": "KERNEL32.dll!GetVersion",
+          "iat": "0x47a070"
+        },
+        {
+          "site": "0x47155c",
+          "kind": "direct",
+          "target": "0x471641"
+        },
+        {
+          "site": "0x471568",
+          "kind": "direct",
+          "target": "0x47161d"
+        },
+        {
+          "site": "0x471571",
+          "kind": "direct",
+          "target": "0x4750e1"
+        },
+        {
+          "site": "0x471576",
+          "kind": "import",
+          "target": "KERNEL32.dll!GetCommandLineA",
+          "iat": "0x47a048"
+        },
+        {
+          "site": "0x471581",
+          "kind": "direct",
+          "target": "0x474faf"
+        },
+        {
+          "site": "0x47158b",
+          "kind": "direct",
+          "target": "0x474d62"
+        },
+        {
+          "site": "0x471590",
+          "kind": "direct",
+          "target": "0x474ca9"
+        },
+        {
+          "site": "0x471595",
+          "kind": "direct",
+          "target": "0x4702ba"
+        },
+        {
+          "site": "0x4715a1",
+          "kind": "import",
+          "target": "KERNEL32.dll!GetStartupInfoA",
+          "iat": "0x47a04c"
+        },
+        {
+          "site": "0x4715a7",
+          "kind": "direct",
+          "target": "0x474c51"
+        },
+        {
+          "site": "0x4715c4",
+          "kind": "import",
+          "target": "KERNEL32.dll!GetModuleHandleA",
+          "iat": "0x47a0e4"
+        },
+        {
+          "site": "0x4715cb",
+          "kind": "direct",
+          "target": "0x46dbd0"
+        },
+        {
+          "site": "0x4715d4",
+          "kind": "direct",
+          "target": "0x4702e7"
+        },
+        {
+          "site": "0x4715e5",
+          "kind": "direct",
+          "target": "0x474acd"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [
+        {
+          "site": "0x47150c",
+          "candidate": "0x473ca0",
+          "kind": "code_pointer_candidate"
+        }
+      ],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46dbd0",
+      "instruction_count": 124,
+      "calls": [
+        {
+          "site": "0x46dbf2",
+          "kind": "direct",
+          "target": "0x46fe13"
+        },
+        {
+          "site": "0x46dc26",
+          "kind": "direct",
+          "target": "0x46db90"
+        },
+        {
+          "site": "0x46dc5d",
+          "kind": "import",
+          "target": "USER32.dll!LoadIconA",
+          "iat": "0x47a228"
+        },
+        {
+          "site": "0x46dc6d",
+          "kind": "import",
+          "target": "USER32.dll!LoadCursorA",
+          "iat": "0x47a1dc"
+        },
+        {
+          "site": "0x46dc79",
+          "kind": "import",
+          "target": "GDI32.dll!GetStockObject",
+          "iat": "0x47a020"
+        },
+        {
+          "site": "0x46dc94",
+          "kind": "import",
+          "target": "USER32.dll!RegisterClassA",
+          "iat": "0x47a198"
+        },
+        {
+          "site": "0x46dcc3",
+          "kind": "import",
+          "target": "USER32.dll!CreateWindowExA",
+          "iat": "0x47a1d8"
+        },
+        {
+          "site": "0x46dce8",
+          "kind": "import",
+          "target": "USER32.dll!ShowWindow",
+          "iat": "0x47a1f8"
+        },
+        {
+          "site": "0x46dcf4",
+          "kind": "import",
+          "target": "USER32.dll!UpdateWindow",
+          "iat": "0x47a1e8"
+        },
+        {
+          "site": "0x46dd01",
+          "kind": "import",
+          "target": "USER32.dll!SetFocus",
+          "iat": "0x47a1e0"
+        },
+        {
+          "site": "0x46dd09",
+          "kind": "import",
+          "target": "USER32.dll!ShowCursor",
+          "iat": "0x47a1d4"
+        },
+        {
+          "site": "0x46dd0f",
+          "kind": "direct",
+          "target": "0x46dbb0"
+        },
+        {
+          "site": "0x46dd14",
+          "kind": "direct",
+          "target": "0x46dac0"
+        },
+        {
+          "site": "0x46dd19",
+          "kind": "direct",
+          "target": "0x439b60"
+        },
+        {
+          "site": "0x46dd1e",
+          "kind": "direct",
+          "target": "0x46dac0"
+        },
+        {
+          "site": "0x46dd2d",
+          "kind": "direct",
+          "target": "0x46fde4"
+        },
+        {
+          "site": "0x46dd42",
+          "kind": "import",
+          "target": "USER32.dll!DestroyWindow",
+          "iat": "0x47a224"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [
+        {
+          "site": "0x46dc49",
+          "candidate": "0x46dd70",
+          "kind": "code_pointer_candidate"
+        }
+      ],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x439b60",
+      "instruction_count": 229,
+      "calls": [
+        {
+          "site": "0x439b63",
+          "kind": "import",
+          "target": "ole32.dll!CoInitialize",
+          "iat": "0x47a254"
+        },
+        {
+          "site": "0x439b71",
+          "kind": "direct",
+          "target": "0x438710"
+        },
+        {
+          "site": "0x439b82",
+          "kind": "direct",
+          "target": "0x432590"
+        },
+        {
+          "site": "0x439b89",
+          "kind": "direct",
+          "target": "0x4325c0"
+        },
+        {
+          "site": "0x439b8e",
+          "kind": "direct",
+          "target": "0x4318b0"
+        },
+        {
+          "site": "0x439b93",
+          "kind": "direct",
+          "target": "0x402e30"
+        },
+        {
+          "site": "0x439b98",
+          "kind": "direct",
+          "target": "0x402eb0"
+        },
+        {
+          "site": "0x439b9d",
+          "kind": "direct",
+          "target": "0x403230"
+        },
+        {
+          "site": "0x439ba3",
+          "kind": "direct",
+          "target": "0x40d6a0"
+        },
+        {
+          "site": "0x439ba8",
+          "kind": "direct",
+          "target": "0x403230"
+        },
+        {
+          "site": "0x439bae",
+          "kind": "direct",
+          "target": "0x40d6b0"
+        },
+        {
+          "site": "0x439bb6",
+          "kind": "direct",
+          "target": "0x4031f0"
+        },
+        {
+          "site": "0x439bc0",
+          "kind": "direct",
+          "target": "0x4031f0"
+        },
+        {
+          "site": "0x439bc6",
+          "kind": "direct",
+          "target": "0x4325c0"
+        },
+        {
+          "site": "0x439be9",
+          "kind": "direct",
+          "target": "0x46c770"
+        },
+        {
+          "site": "0x439bf3",
+          "kind": "direct",
+          "target": "0x46dd60"
+        },
+        {
+          "site": "0x439c04",
+          "kind": "import",
+          "target": "USER32.dll!LoadIconA",
+          "iat": "0x47a228"
+        },
+        {
+          "site": "0x439c13",
+          "kind": "direct",
+          "target": "0x46c800"
+        },
+        {
+          "site": "0x439c1d",
+          "kind": "direct",
+          "target": "0x439ed0"
+        },
+        {
+          "site": "0x439c2e",
+          "kind": "direct",
+          "target": "0x439ed0"
+        },
+        {
+          "site": "0x439c45",
+          "kind": "direct",
+          "target": "0x414330"
+        },
+        {
+          "site": "0x439c4d",
+          "kind": "direct",
+          "target": "0x4389e0"
+        },
+        {
+          "site": "0x439c5a",
+          "kind": "direct",
+          "target": "0x438d00"
+        },
+        {
+          "site": "0x439c67",
+          "kind": "direct",
+          "target": "0x438890"
+        },
+        {
+          "site": "0x439c74",
+          "kind": "direct",
+          "target": "0x430240"
+        },
+        {
+          "site": "0x439c87",
+          "kind": "direct",
+          "target": "0x4245f0"
+        },
+        {
+          "site": "0x439c97",
+          "kind": "direct",
+          "target": "0x430e70"
+        },
+        {
+          "site": "0x439ca8",
+          "kind": "direct",
+          "target": "0x40d250"
+        },
+        {
+          "site": "0x439cb8",
+          "kind": "direct",
+          "target": "0x40d250"
+        },
+        {
+          "site": "0x439cc7",
+          "kind": "import",
+          "target": "USER32.dll!MessageBoxA",
+          "iat": "0x47a1b0"
+        },
+        {
+          "site": "0x439e94",
+          "kind": "direct",
+          "target": "0x4341e0"
+        },
+        {
+          "site": "0x439e99",
+          "kind": "direct",
+          "target": "0x434f80"
+        },
+        {
+          "site": "0x439e9e",
+          "kind": "direct",
+          "target": "0x431390"
+        },
+        {
+          "site": "0x439ea3",
+          "kind": "direct",
+          "target": "0x431990"
+        },
+        {
+          "site": "0x439ea8",
+          "kind": "direct",
+          "target": "0x431010"
+        },
+        {
+          "site": "0x439ead",
+          "kind": "direct",
+          "target": "0x4306a0"
+        },
+        {
+          "site": "0x439eb2",
+          "kind": "direct",
+          "target": "0x438770"
+        },
+        {
+          "site": "0x439eb7",
+          "kind": "direct",
+          "target": "0x402f40"
+        },
+        {
+          "site": "0x439ebc",
+          "kind": "direct",
+          "target": "0x438d10"
+        },
+        {
+          "site": "0x439ec1",
+          "kind": "import",
+          "target": "ole32.dll!CoUninitialize",
+          "iat": "0x47a25c"
+        },
+        {
+          "site": "0x439cd2",
+          "kind": "direct",
+          "target": "0x402fb0"
+        },
+        {
+          "site": "0x439cde",
+          "kind": "direct",
+          "target": "0x46c6b0"
+        },
+        {
+          "site": "0x439ce6",
+          "kind": "direct",
+          "target": "0x4030d0"
+        },
+        {
+          "site": "0x439cff",
+          "kind": "direct",
+          "target": "0x402fb0"
+        },
+        {
+          "site": "0x439d0b",
+          "kind": "direct",
+          "target": "0x40dab0"
+        },
+        {
+          "site": "0x439d17",
+          "kind": "direct",
+          "target": "0x4390f0"
+        },
+        {
+          "site": "0x439d24",
+          "kind": "direct",
+          "target": "0x4390e0"
+        },
+        {
+          "site": "0x439d29",
+          "kind": "direct",
+          "target": "0x402fb0"
+        },
+        {
+          "site": "0x439d35",
+          "kind": "direct",
+          "target": "0x46c6b0"
+        },
+        {
+          "site": "0x439d3d",
+          "kind": "direct",
+          "target": "0x412b20"
+        },
+        {
+          "site": "0x439d42",
+          "kind": "direct",
+          "target": "0x46af90"
+        },
+        {
+          "site": "0x439d4f",
+          "kind": "direct",
+          "target": "0x44d900"
+        },
+        {
+          "site": "0x439d5c",
+          "kind": "direct",
+          "target": "0x4350d0"
+        },
+        {
+          "site": "0x439d69",
+          "kind": "direct",
+          "target": "0x4356e0"
+        },
+        {
+          "site": "0x439d76",
+          "kind": "direct",
+          "target": "0x4305f0"
+        },
+        {
+          "site": "0x439d7b",
+          "kind": "direct",
+          "target": "0x431260"
+        },
+        {
+          "site": "0x439d8c",
+          "kind": "direct",
+          "target": "0x432540"
+        },
+        {
+          "site": "0x439d94",
+          "kind": "direct",
+          "target": "0x434190"
+        },
+        {
+          "site": "0x439db7",
+          "kind": "direct",
+          "target": "0x46dac0"
+        },
+        {
+          "site": "0x439df3",
+          "kind": "direct",
+          "target": "0x439220"
+        },
+        {
+          "site": "0x439e13",
+          "kind": "direct",
+          "target": "0x46c730"
+        },
+        {
+          "site": "0x439e69",
+          "kind": "direct",
+          "target": "0x439410"
+        },
+        {
+          "site": "0x439e1e",
+          "kind": "direct",
+          "target": "0x46dac0"
+        },
+        {
+          "site": "0x439e39",
+          "kind": "direct",
+          "target": "0x4370d0"
+        },
+        {
+          "site": "0x439e3e",
+          "kind": "direct",
+          "target": "0x4394e0"
+        },
+        {
+          "site": "0x439e45",
+          "kind": "direct",
+          "target": "0x439b20"
+        }
+      ],
+      "unresolved": [
+        {
+          "site": "0x439e84",
+          "kind": "indirect_call",
+          "operand": "edi"
+        }
+      ],
+      "code_pointer_candidates": [
+        {
+          "site": "0x439bee",
+          "candidate": "0x438d70",
+          "kind": "code_pointer_candidate"
+        }
+      ],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x438890",
+      "instruction_count": 97,
+      "calls": [
+        {
+          "site": "0x438894",
+          "kind": "direct",
+          "target": "0x45f540"
+        },
+        {
+          "site": "0x43889e",
+          "kind": "direct",
+          "target": "0x45f540"
+        },
+        {
+          "site": "0x4388a7",
+          "kind": "direct",
+          "target": "0x45f590"
+        },
+        {
+          "site": "0x4388bb",
+          "kind": "direct",
+          "target": "0x45cbb0"
+        },
+        {
+          "site": "0x4388c7",
+          "kind": "direct",
+          "target": "0x45c120"
+        },
+        {
+          "site": "0x4388d3",
+          "kind": "direct",
+          "target": "0x45c100"
+        },
+        {
+          "site": "0x4388df",
+          "kind": "direct",
+          "target": "0x423730"
+        },
+        {
+          "site": "0x4388e6",
+          "kind": "direct",
+          "target": "0x424160"
+        },
+        {
+          "site": "0x4388ee",
+          "kind": "direct",
+          "target": "0x4031e0"
+        },
+        {
+          "site": "0x4388fb",
+          "kind": "direct",
+          "target": "0x45bda0"
+        },
+        {
+          "site": "0x43890c",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x438914",
+          "kind": "direct",
+          "target": "0x4031e0"
+        },
+        {
+          "site": "0x43891f",
+          "kind": "direct",
+          "target": "0x45bd80"
+        },
+        {
+          "site": "0x438930",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x43893f",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x43894b",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x438957",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x438963",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x43896f",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x43897b",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x438987",
+          "kind": "direct",
+          "target": "0x4238b0"
+        },
+        {
+          "site": "0x43898e",
+          "kind": "direct",
+          "target": "0x426930"
+        },
+        {
+          "site": "0x43899d",
+          "kind": "direct",
+          "target": "0x4252a0"
+        },
+        {
+          "site": "0x4389ab",
+          "kind": "direct",
+          "target": "0x4268b0"
+        },
+        {
+          "site": "0x4389c6",
+          "kind": "import",
+          "target": "USER32.dll!MessageBoxA",
+          "iat": "0x47a1b0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x439220",
+      "instruction_count": 142,
+      "calls": [
+        {
+          "site": "0x43922a",
+          "kind": "direct",
+          "target": "0x46af90"
+        },
+        {
+          "site": "0x439238",
+          "kind": "direct",
+          "target": "0x434110"
+        },
+        {
+          "site": "0x439275",
+          "kind": "direct",
+          "target": "0x435c40"
+        },
+        {
+          "site": "0x439282",
+          "kind": "direct",
+          "target": "0x460b30"
+        },
+        {
+          "site": "0x439290",
+          "kind": "direct",
+          "target": "0x435cf0"
+        },
+        {
+          "site": "0x4392a8",
+          "kind": "direct",
+          "target": "0x435d70"
+        },
+        {
+          "site": "0x4392b3",
+          "kind": "direct",
+          "target": "0x46b8a0"
+        },
+        {
+          "site": "0x4392b9",
+          "kind": "direct",
+          "target": "0x46b900"
+        },
+        {
+          "site": "0x4393a6",
+          "kind": "direct",
+          "target": "0x44ce80"
+        },
+        {
+          "site": "0x4393ac",
+          "kind": "direct",
+          "target": "0x44cf00"
+        },
+        {
+          "site": "0x43934c",
+          "kind": "direct",
+          "target": "0x4068c0"
+        },
+        {
+          "site": "0x439352",
+          "kind": "direct",
+          "target": "0x406980"
+        },
+        {
+          "site": "0x439362",
+          "kind": "direct",
+          "target": "0x406b00"
+        },
+        {
+          "site": "0x43936d",
+          "kind": "direct",
+          "target": "0x45d440"
+        },
+        {
+          "site": "0x439373",
+          "kind": "direct",
+          "target": "0x45d470"
+        },
+        {
+          "site": "0x439383",
+          "kind": "direct",
+          "target": "0x4359a0"
+        },
+        {
+          "site": "0x43938e",
+          "kind": "direct",
+          "target": "0x43b0d0"
+        },
+        {
+          "site": "0x439394",
+          "kind": "direct",
+          "target": "0x43b120"
+        },
+        {
+          "site": "0x4392cf",
+          "kind": "direct",
+          "target": "0x4023c0"
+        },
+        {
+          "site": "0x4392d5",
+          "kind": "direct",
+          "target": "0x402490"
+        },
+        {
+          "site": "0x4393d0",
+          "kind": "direct",
+          "target": "0x438560"
+        },
+        {
+          "site": "0x439314",
+          "kind": "direct",
+          "target": "0x451440"
+        },
+        {
+          "site": "0x43931a",
+          "kind": "direct",
+          "target": "0x451640"
+        },
+        {
+          "site": "0x439332",
+          "kind": "direct",
+          "target": "0x4516f0"
+        },
+        {
+          "site": "0x4392eb",
+          "kind": "direct",
+          "target": "0x421630"
+        },
+        {
+          "site": "0x4392f1",
+          "kind": "direct",
+          "target": "0x421680"
+        },
+        {
+          "site": "0x439309",
+          "kind": "direct",
+          "target": "0x4217a0"
+        },
+        {
+          "site": "0x4393c8",
+          "kind": "direct",
+          "target": "0x44cfb0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x439256",
+          "table": 4428764,
+          "count": 12,
+          "slots": 12,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x43925d"
+            },
+            {
+              "case": 1,
+              "target": "0x43925d"
+            },
+            {
+              "case": 2,
+              "target": "0x4392af"
+            },
+            {
+              "case": 3,
+              "target": "0x4393a2"
+            },
+            {
+              "case": 4,
+              "target": "0x439339"
+            },
+            {
+              "case": 5,
+              "target": "0x439339"
+            },
+            {
+              "case": 6,
+              "target": "0x439369"
+            },
+            {
+              "case": 7,
+              "target": "0x43938a"
+            },
+            {
+              "case": 8,
+              "target": "0x4392cb"
+            },
+            {
+              "case": 9,
+              "target": "0x4393cf"
+            },
+            {
+              "case": 10,
+              "target": "0x439310"
+            },
+            {
+              "case": 11,
+              "target": "0x4392e7"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x439410",
+      "instruction_count": 61,
+      "calls": [
+        {
+          "site": "0x43941b",
+          "kind": "direct",
+          "target": "0x434130"
+        },
+        {
+          "site": "0x439435",
+          "kind": "direct",
+          "target": "0x435d90"
+        },
+        {
+          "site": "0x439440",
+          "kind": "direct",
+          "target": "0x46bb30"
+        },
+        {
+          "site": "0x439482",
+          "kind": "direct",
+          "target": "0x44cf50"
+        },
+        {
+          "site": "0x439461",
+          "kind": "direct",
+          "target": "0x4069e0"
+        },
+        {
+          "site": "0x43946c",
+          "kind": "direct",
+          "target": "0x45d570"
+        },
+        {
+          "site": "0x439477",
+          "kind": "direct",
+          "target": "0x43b180"
+        },
+        {
+          "site": "0x43944b",
+          "kind": "direct",
+          "target": "0x402580"
+        },
+        {
+          "site": "0x439498",
+          "kind": "direct",
+          "target": "0x438670"
+        },
+        {
+          "site": "0x439456",
+          "kind": "direct",
+          "target": "0x4516b0"
+        },
+        {
+          "site": "0x43948d",
+          "kind": "direct",
+          "target": "0x4217b0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x43942d",
+          "table": 4428964,
+          "count": 12,
+          "slots": 12,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x439434"
+            },
+            {
+              "case": 1,
+              "target": "0x439434"
+            },
+            {
+              "case": 2,
+              "target": "0x43943f"
+            },
+            {
+              "case": 3,
+              "target": "0x439481"
+            },
+            {
+              "case": 4,
+              "target": "0x439460"
+            },
+            {
+              "case": 5,
+              "target": "0x439460"
+            },
+            {
+              "case": 6,
+              "target": "0x43946b"
+            },
+            {
+              "case": 7,
+              "target": "0x439476"
+            },
+            {
+              "case": 8,
+              "target": "0x43944a"
+            },
+            {
+              "case": 9,
+              "target": "0x439497"
+            },
+            {
+              "case": 10,
+              "target": "0x439455"
+            },
+            {
+              "case": 11,
+              "target": "0x43948c"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x4394e0",
+      "instruction_count": 373,
+      "calls": [
+        {
+          "site": "0x4394f7",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439505",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x439515",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x43951c",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439529",
+          "kind": "direct",
+          "target": "0x416a20"
+        },
+        {
+          "site": "0x43952e",
+          "kind": "direct",
+          "target": "0x436010"
+        },
+        {
+          "site": "0x4395c0",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4395cf",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x4395df",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x4395e6",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4395f3",
+          "kind": "direct",
+          "target": "0x46c200"
+        },
+        {
+          "site": "0x439967",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439976",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x439986",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x43998d",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x43999a",
+          "kind": "direct",
+          "target": "0x44d0f0"
+        },
+        {
+          "site": "0x4397c0",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4397ce",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x4397de",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x4397e5",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4397f2",
+          "kind": "direct",
+          "target": "0x408c70"
+        },
+        {
+          "site": "0x439860",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x43986e",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x43987e",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x439885",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439892",
+          "kind": "direct",
+          "target": "0x45d5b0"
+        },
+        {
+          "site": "0x4398ed",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4398fc",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x43990c",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x439913",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439920",
+          "kind": "direct",
+          "target": "0x43b1b0"
+        },
+        {
+          "site": "0x43993d",
+          "kind": "direct",
+          "target": "0x43b2a0"
+        },
+        {
+          "site": "0x439942",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x439949",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x43995a",
+          "kind": "direct",
+          "target": "0x43b2a0"
+        },
+        {
+          "site": "0x43968b",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x43969a",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x4396aa",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x4396b1",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4396be",
+          "kind": "direct",
+          "target": "0x4025f0"
+        },
+        {
+          "site": "0x4396d6",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x439a61",
+          "kind": "direct",
+          "target": "0x4386b0"
+        },
+        {
+          "site": "0x439723",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439732",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x439742",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x439749",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439756",
+          "kind": "direct",
+          "target": "0x452010"
+        },
+        {
+          "site": "0x43976e",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x4399f5",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439a04",
+          "kind": "direct",
+          "target": "0x434480"
+        },
+        {
+          "site": "0x439a10",
+          "kind": "direct",
+          "target": "0x40d360"
+        },
+        {
+          "site": "0x439a17",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439a24",
+          "kind": "direct",
+          "target": "0x4218b0"
+        },
+        {
+          "site": "0x439a3d",
+          "kind": "direct",
+          "target": "0x421920"
+        },
+        {
+          "site": "0x439a42",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x439a49",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439a56",
+          "kind": "direct",
+          "target": "0x421920"
+        },
+        {
+          "site": "0x43959b",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x4395a2",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4395b3",
+          "kind": "direct",
+          "target": "0x436410"
+        },
+        {
+          "site": "0x439593",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x439666",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x43966d",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x43967e",
+          "kind": "direct",
+          "target": "0x46c330"
+        },
+        {
+          "site": "0x439606",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x43961c",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x439632",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x439648",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x4399d0",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x4399d7",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4399e8",
+          "kind": "direct",
+          "target": "0x44d8c0"
+        },
+        {
+          "site": "0x4399c8",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x43983b",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x439842",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439853",
+          "kind": "direct",
+          "target": "0x40d210"
+        },
+        {
+          "site": "0x439833",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x4398c8",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x4398cf",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4398e0",
+          "kind": "direct",
+          "target": "0x45e1f0"
+        },
+        {
+          "site": "0x4398c0",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x4396fe",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x439705",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x439716",
+          "kind": "direct",
+          "target": "0x402c10"
+        },
+        {
+          "site": "0x4396ec",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x43979b",
+          "kind": "direct",
+          "target": "0x45ccb0"
+        },
+        {
+          "site": "0x4397a2",
+          "kind": "direct",
+          "target": "0x432520"
+        },
+        {
+          "site": "0x4397b3",
+          "kind": "direct",
+          "target": "0x455820"
+        },
+        {
+          "site": "0x439784",
+          "kind": "direct",
+          "target": "0x432570"
+        },
+        {
+          "site": "0x439796",
+          "kind": "direct",
+          "target": "0x455820"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x4394ee",
+          "table": 4430480,
+          "count": 12,
+          "slots": 12,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x4394f5"
+            },
+            {
+              "case": 1,
+              "target": "0x439a8a"
+            },
+            {
+              "case": 2,
+              "target": "0x4395be"
+            },
+            {
+              "case": 3,
+              "target": "0x439965"
+            },
+            {
+              "case": 4,
+              "target": "0x4397be"
+            },
+            {
+              "case": 5,
+              "target": "0x439a8a"
+            },
+            {
+              "case": 6,
+              "target": "0x43985e"
+            },
+            {
+              "case": 7,
+              "target": "0x4398eb"
+            },
+            {
+              "case": 8,
+              "target": "0x439689"
+            },
+            {
+              "case": 9,
+              "target": "0x439a61"
+            },
+            {
+              "case": 10,
+              "target": "0x439721"
+            },
+            {
+              "case": 11,
+              "target": "0x4399f3"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        },
+        {
+          "site": "0x439538",
+          "table": 4430528,
+          "count": 10,
+          "slots": 10,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x439a80"
+            },
+            {
+              "case": 1,
+              "target": "0x43959b"
+            },
+            {
+              "case": 2,
+              "target": "0x43953f"
+            },
+            {
+              "case": 3,
+              "target": "0x43954b"
+            },
+            {
+              "case": 4,
+              "target": "0x43959b"
+            },
+            {
+              "case": 5,
+              "target": "0x439557"
+            },
+            {
+              "case": 6,
+              "target": "0x439563"
+            },
+            {
+              "case": 7,
+              "target": "0x43956f"
+            },
+            {
+              "case": 8,
+              "target": "0x43957b"
+            },
+            {
+              "case": 9,
+              "target": "0x439587"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        },
+        {
+          "site": "0x4395fd",
+          "table": 4430568,
+          "count": 7,
+          "slots": 7,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x439a80"
+            },
+            {
+              "case": 1,
+              "target": "0x439666"
+            },
+            {
+              "case": 2,
+              "target": "0x439604"
+            },
+            {
+              "case": 3,
+              "target": "0x43961a"
+            },
+            {
+              "case": 4,
+              "target": "0x439630"
+            },
+            {
+              "case": 5,
+              "target": "0x439646"
+            },
+            {
+              "case": 6,
+              "target": "0x43965c"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        },
+        {
+          "site": "0x4397fc",
+          "table": 4430596,
+          "count": 6,
+          "slots": 6,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x439a80"
+            },
+            {
+              "case": 1,
+              "target": "0x43983b"
+            },
+            {
+              "case": 2,
+              "target": "0x439803"
+            },
+            {
+              "case": 3,
+              "target": "0x43980f"
+            },
+            {
+              "case": 4,
+              "target": "0x43981b"
+            },
+            {
+              "case": 5,
+              "target": "0x439827"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x402490",
+      "instruction_count": 81,
+      "calls": [
+        {
+          "site": "0x4024b1",
+          "kind": "direct",
+          "target": "0x46fed7"
+        },
+        {
+          "site": "0x4024c8",
+          "kind": "direct",
+          "target": "0x403170"
+        },
+        {
+          "site": "0x4024d3",
+          "kind": "direct",
+          "target": "0x46b330"
+        },
+        {
+          "site": "0x4024ee",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x402513",
+          "kind": "direct",
+          "target": "0x403170"
+        },
+        {
+          "site": "0x40251e",
+          "kind": "direct",
+          "target": "0x46b330"
+        },
+        {
+          "site": "0x402540",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x402556",
+          "kind": "direct",
+          "target": "0x4023f0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x4025f0",
+      "instruction_count": 166,
+      "calls": [
+        {
+          "site": "0x4025f1",
+          "kind": "direct",
+          "target": "0x4332e0"
+        },
+        {
+          "site": "0x4025f6",
+          "kind": "direct",
+          "target": "0x45f6d0"
+        },
+        {
+          "site": "0x4025fb",
+          "kind": "direct",
+          "target": "0x467440"
+        },
+        {
+          "site": "0x402606",
+          "kind": "direct",
+          "target": "0x45ff80"
+        },
+        {
+          "site": "0x401ec0",
+          "kind": "direct",
+          "target": "0x4331a0"
+        },
+        {
+          "site": "0x401ed8",
+          "kind": "direct",
+          "target": "0x45ff10"
+        },
+        {
+          "site": "0x402070",
+          "kind": "direct",
+          "target": "0x467310"
+        },
+        {
+          "site": "0x402079",
+          "kind": "direct",
+          "target": "0x4331a0"
+        },
+        {
+          "site": "0x402084",
+          "kind": "direct",
+          "target": "0x4673e0"
+        },
+        {
+          "site": "0x402292",
+          "kind": "direct",
+          "target": "0x467310"
+        },
+        {
+          "site": "0x40229b",
+          "kind": "direct",
+          "target": "0x4331a0"
+        },
+        {
+          "site": "0x4022a6",
+          "kind": "direct",
+          "target": "0x401d70"
+        },
+        {
+          "site": "0x4022ad",
+          "kind": "direct",
+          "target": "0x4673e0"
+        },
+        {
+          "site": "0x401eea",
+          "kind": "direct",
+          "target": "0x4331a0"
+        },
+        {
+          "site": "0x401f03",
+          "kind": "direct",
+          "target": "0x401e00"
+        },
+        {
+          "site": "0x402092",
+          "kind": "direct",
+          "target": "0x467380"
+        },
+        {
+          "site": "0x40209e",
+          "kind": "direct",
+          "target": "0x46b820"
+        },
+        {
+          "site": "0x4022bb",
+          "kind": "direct",
+          "target": "0x467380"
+        },
+        {
+          "site": "0x4022c5",
+          "kind": "direct",
+          "target": "0x401db0"
+        },
+        {
+          "site": "0x4022d0",
+          "kind": "direct",
+          "target": "0x402160"
+        },
+        {
+          "site": "0x4020fd",
+          "kind": "direct",
+          "target": "0x401f30"
+        },
+        {
+          "site": "0x4020de",
+          "kind": "direct",
+          "target": "0x45ff10"
+        },
+        {
+          "site": "0x4020ef",
+          "kind": "direct",
+          "target": "0x45ff10"
+        },
+        {
+          "site": "0x40210b",
+          "kind": "direct",
+          "target": "0x45ff10"
+        },
+        {
+          "site": "0x40211e",
+          "kind": "direct",
+          "target": "0x467310"
+        },
+        {
+          "site": "0x402302",
+          "kind": "direct",
+          "target": "0x402160"
+        },
+        {
+          "site": "0x40212e",
+          "kind": "direct",
+          "target": "0x45ff10"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x4020b6",
+          "table": 4202816,
+          "count": 7,
+          "slots": 7,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x4020bd"
+            },
+            {
+              "case": 1,
+              "target": "0x4020c4"
+            },
+            {
+              "case": 2,
+              "target": "0x4020d9"
+            },
+            {
+              "case": 3,
+              "target": "0x4020c4"
+            },
+            {
+              "case": 4,
+              "target": "0x402106"
+            },
+            {
+              "case": 5,
+              "target": "0x4020c4"
+            },
+            {
+              "case": 6,
+              "target": "0x40211e"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x438560",
+      "instruction_count": 73,
+      "calls": [
+        {
+          "site": "0x438592",
+          "kind": "direct",
+          "target": "0x44c0e0"
+        },
+        {
+          "site": "0x43859e",
+          "kind": "direct",
+          "target": "0x44c890"
+        },
+        {
+          "site": "0x4385b7",
+          "kind": "direct",
+          "target": "0x44c8d0"
+        },
+        {
+          "site": "0x4385d6",
+          "kind": "direct",
+          "target": "0x44c930"
+        },
+        {
+          "site": "0x4385fb",
+          "kind": "direct",
+          "target": "0x44c0e0"
+        },
+        {
+          "site": "0x438607",
+          "kind": "direct",
+          "target": "0x44c890"
+        },
+        {
+          "site": "0x438620",
+          "kind": "direct",
+          "target": "0x44c8d0"
+        },
+        {
+          "site": "0x43863f",
+          "kind": "direct",
+          "target": "0x44c930"
+        },
+        {
+          "site": "0x43864b",
+          "kind": "direct",
+          "target": "0x44c930"
+        },
+        {
+          "site": "0x438653",
+          "kind": "direct",
+          "target": "0x44c5b0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x4386b0",
+      "instruction_count": 24,
+      "calls": [
+        {
+          "site": "0x4386c7",
+          "kind": "direct",
+          "target": "0x4332e0"
+        },
+        {
+          "site": "0x4386cc",
+          "kind": "direct",
+          "target": "0x45f6d0"
+        },
+        {
+          "site": "0x4386d1",
+          "kind": "direct",
+          "target": "0x4331a0"
+        },
+        {
+          "site": "0x4386da",
+          "kind": "direct",
+          "target": "0x44c5f0"
+        },
+        {
+          "site": "0x4386e5",
+          "kind": "direct",
+          "target": "0x44c8b0"
+        },
+        {
+          "site": "0x4386ef",
+          "kind": "direct",
+          "target": "0x44c8c0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46b8a0",
+      "instruction_count": 21,
+      "calls": [
+        {
+          "site": "0x46b8a0",
+          "kind": "direct",
+          "target": "0x4325e0"
+        },
+        {
+          "site": "0x46b8a5",
+          "kind": "direct",
+          "target": "0x4672e0"
+        },
+        {
+          "site": "0x46b8aa",
+          "kind": "direct",
+          "target": "0x46b7d0"
+        },
+        {
+          "site": "0x46b8af",
+          "kind": "direct",
+          "target": "0x46b800"
+        },
+        {
+          "site": "0x46b8b4",
+          "kind": "direct",
+          "target": "0x46b6d0"
+        },
+        {
+          "site": "0x46b8d6",
+          "kind": "direct",
+          "target": "0x46b470"
+        },
+        {
+          "site": "0x46b8db",
+          "kind": "direct",
+          "target": "0x430290"
+        },
+        {
+          "site": "0x46b8e2",
+          "kind": "direct",
+          "target": "0x46b490"
+        },
+        {
+          "site": "0x46b8ea",
+          "kind": "direct",
+          "target": "0x46b830"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46b900",
+      "instruction_count": 163,
+      "calls": [
+        {
+          "site": "0x46b906",
+          "kind": "direct",
+          "target": "0x40d340"
+        },
+        {
+          "site": "0x46b91a",
+          "kind": "direct",
+          "target": "0x403170"
+        },
+        {
+          "site": "0x46b925",
+          "kind": "direct",
+          "target": "0x46b330"
+        },
+        {
+          "site": "0x46b94b",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x46b961",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x46b977",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x46b98d",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x46b9aa",
+          "kind": "direct",
+          "target": "0x4350b0"
+        },
+        {
+          "site": "0x46b9d3",
+          "kind": "direct",
+          "target": "0x4350c0"
+        },
+        {
+          "site": "0x46ba0e",
+          "kind": "direct",
+          "target": "0x403170"
+        },
+        {
+          "site": "0x46ba16",
+          "kind": "direct",
+          "target": "0x40e290"
+        },
+        {
+          "site": "0x46ba2e",
+          "kind": "direct",
+          "target": "0x40e290"
+        },
+        {
+          "site": "0x46ba44",
+          "kind": "direct",
+          "target": "0x4139f0"
+        },
+        {
+          "site": "0x46ba50",
+          "kind": "direct",
+          "target": "0x4350a0"
+        },
+        {
+          "site": "0x46ba89",
+          "kind": "direct",
+          "target": "0x40e850"
+        },
+        {
+          "site": "0x46baff",
+          "kind": "direct",
+          "target": "0x46b2d0"
+        },
+        {
+          "site": "0x46bb07",
+          "kind": "direct",
+          "target": "0x46b510"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46c200",
+      "instruction_count": 121,
+      "calls": [
+        {
+          "site": "0x46c200",
+          "kind": "direct",
+          "target": "0x4332e0"
+        },
+        {
+          "site": "0x46c205",
+          "kind": "direct",
+          "target": "0x45f6d0"
+        },
+        {
+          "site": "0x46c21b",
+          "kind": "direct",
+          "target": "0x46b4d0"
+        },
+        {
+          "site": "0x46c22d",
+          "kind": "direct",
+          "target": "0x46c080"
+        },
+        {
+          "site": "0x46c294",
+          "kind": "direct",
+          "target": "0x46b4d0"
+        },
+        {
+          "site": "0x46c299",
+          "kind": "direct",
+          "target": "0x467440"
+        },
+        {
+          "site": "0x46c29e",
+          "kind": "direct",
+          "target": "0x467380"
+        },
+        {
+          "site": "0x46c2d3",
+          "kind": "direct",
+          "target": "0x46b4d0"
+        },
+        {
+          "site": "0x46c2d8",
+          "kind": "direct",
+          "target": "0x46c1d0"
+        },
+        {
+          "site": "0x46c2dd",
+          "kind": "direct",
+          "target": "0x46c1f0"
+        },
+        {
+          "site": "0x46c2ff",
+          "kind": "direct",
+          "target": "0x46b440"
+        },
+        {
+          "site": "0x46c240",
+          "kind": "direct",
+          "target": "0x46c170"
+        },
+        {
+          "site": "0x46c2ba",
+          "kind": "direct",
+          "target": "0x46b440"
+        },
+        {
+          "site": "0x46c2c5",
+          "kind": "direct",
+          "target": "0x404900"
+        },
+        {
+          "site": "0x46b752",
+          "kind": "direct",
+          "target": "0x433e80"
+        },
+        {
+          "site": "0x46b759",
+          "kind": "direct",
+          "target": "0x4334f0"
+        },
+        {
+          "site": "0x46b775",
+          "kind": "direct",
+          "target": "0x433510"
+        },
+        {
+          "site": "0x46b797",
+          "kind": "direct",
+          "target": "0x433580"
+        }
+      ],
+      "unresolved": [
+        {
+          "site": "0x46b76e",
+          "kind": "indirect_call",
+          "operand": "esi"
+        }
+      ],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x46c214",
+          "table": 4637468,
+          "count": 5,
+          "slots": 5,
+          "first_case": 0,
+          "entries": [
+            {
+              "case": 0,
+              "target": "0x46c21b"
+            },
+            {
+              "case": 1,
+              "target": "0x46c245"
+            },
+            {
+              "case": 2,
+              "target": "0x46c294"
+            },
+            {
+              "case": 3,
+              "target": "0x46c2d3"
+            },
+            {
+              "case": 4,
+              "target": "0x46c2ff"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46c330",
+      "instruction_count": 17,
+      "calls": [
+        {
+          "site": "0x46c330",
+          "kind": "direct",
+          "target": "0x40d3a0"
+        },
+        {
+          "site": "0x46c347",
+          "kind": "direct",
+          "target": "0x40d3f0"
+        },
+        {
+          "site": "0x46c357",
+          "kind": "direct",
+          "target": "0x46bb90"
+        },
+        {
+          "site": "0x46c35c",
+          "kind": "direct",
+          "target": "0x46bb80"
+        },
+        {
+          "site": "0x46c361",
+          "kind": "direct",
+          "target": "0x40d3f0"
+        },
+        {
+          "site": "0x46c352",
+          "kind": "direct",
+          "target": "0x467480"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46b330",
+      "instruction_count": 95,
+      "calls": [
+        {
+          "site": "0x46b362",
+          "kind": "direct",
+          "target": "0x423fd0"
+        },
+        {
+          "site": "0x46b386",
+          "kind": "direct",
+          "target": "0x40e290"
+        },
+        {
+          "site": "0x46b3a6",
+          "kind": "direct",
+          "target": "0x40e290"
+        },
+        {
+          "site": "0x46b3bb",
+          "kind": "direct",
+          "target": "0x46fde4"
+        },
+        {
+          "site": "0x46b402",
+          "kind": "direct",
+          "target": "0x412710"
+        },
+        {
+          "site": "0x46b413",
+          "kind": "direct",
+          "target": "0x46fde4"
+        }
+      ],
+      "unresolved": [
+        {
+          "site": "0x46b3d6",
+          "kind": "indirect_call",
+          "operand": "dword ptr [ecx + 8]"
+        }
+      ],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x423fd0",
+      "instruction_count": 53,
+      "calls": [
+        {
+          "site": "0x423fdd",
+          "kind": "direct",
+          "target": "0x423d10"
+        },
+        {
+          "site": "0x423ffc",
+          "kind": "direct",
+          "target": "0x423c60"
+        },
+        {
+          "site": "0x42400d",
+          "kind": "direct",
+          "target": "0x423c60"
+        },
+        {
+          "site": "0x42403e",
+          "kind": "direct",
+          "target": "0x423ea0"
+        },
+        {
+          "site": "0x42404d",
+          "kind": "direct",
+          "target": "0x423bc0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x423aa0",
+      "instruction_count": 119,
+      "calls": [
+        {
+          "site": "0x423ad7",
+          "kind": "direct",
+          "target": "0x4703ff"
+        },
+        {
+          "site": "0x423b10",
+          "kind": "direct",
+          "target": "0x4234c0"
+        },
+        {
+          "site": "0x423b22",
+          "kind": "direct",
+          "target": "0x4235b0"
+        },
+        {
+          "site": "0x423b55",
+          "kind": "direct",
+          "target": "0x423990"
+        },
+        {
+          "site": "0x423b7d",
+          "kind": "direct",
+          "target": "0x4234c0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x4245f0",
+      "instruction_count": 13,
+      "calls": [
+        {
+          "site": "0x424603",
+          "kind": "import",
+          "target": "USER32.dll!DialogBoxParamA",
+          "iat": "0x47a1f0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [
+        {
+          "site": "0x4245fa",
+          "candidate": "0x4243e0",
+          "kind": "code_pointer_candidate"
+        }
+      ],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x4243e0",
+      "instruction_count": 158,
+      "calls": [
+        {
+          "site": "0x42440c",
+          "kind": "direct",
+          "target": "0x46c400"
+        },
+        {
+          "site": "0x424412",
+          "kind": "direct",
+          "target": "0x424310"
+        },
+        {
+          "site": "0x424422",
+          "kind": "import",
+          "target": "USER32.dll!GetDlgItem",
+          "iat": "0x47a1f4"
+        },
+        {
+          "site": "0x424429",
+          "kind": "import",
+          "target": "USER32.dll!ShowWindow",
+          "iat": "0x47a1f8"
+        },
+        {
+          "site": "0x424465",
+          "kind": "direct",
+          "target": "0x424380"
+        },
+        {
+          "site": "0x4244ae",
+          "kind": "direct",
+          "target": "0x4243b0"
+        },
+        {
+          "site": "0x4244b9",
+          "kind": "import",
+          "target": "USER32.dll!EndDialog",
+          "iat": "0x47a200"
+        },
+        {
+          "site": "0x42447c",
+          "kind": "direct",
+          "target": "0x4243b0"
+        },
+        {
+          "site": "0x424487",
+          "kind": "import",
+          "target": "USER32.dll!EndDialog",
+          "iat": "0x47a200"
+        },
+        {
+          "site": "0x42450e",
+          "kind": "import",
+          "target": "KERNEL32.dll!WaitForSingleObject",
+          "iat": "0x47a138"
+        },
+        {
+          "site": "0x42451c",
+          "kind": "direct",
+          "target": "0x4370d0"
+        },
+        {
+          "site": "0x424521",
+          "kind": "direct",
+          "target": "0x437750"
+        },
+        {
+          "site": "0x424532",
+          "kind": "direct",
+          "target": "0x4377d0"
+        },
+        {
+          "site": "0x42454c",
+          "kind": "import",
+          "target": "USER32.dll!SendMessageA",
+          "iat": "0x47a204"
+        },
+        {
+          "site": "0x4244cd",
+          "kind": "direct",
+          "target": "0x4243b0"
+        },
+        {
+          "site": "0x4244e2",
+          "kind": "import",
+          "target": "USER32.dll!EndDialog",
+          "iat": "0x47a200"
+        },
+        {
+          "site": "0x42459a",
+          "kind": "import",
+          "target": "USER32.dll!SendDlgItemMessageA",
+          "iat": "0x47a1fc"
+        },
+        {
+          "site": "0x4245b1",
+          "kind": "import",
+          "target": "USER32.dll!GetDlgItem",
+          "iat": "0x47a1f4"
+        },
+        {
+          "site": "0x4245b8",
+          "kind": "import",
+          "target": "USER32.dll!ShowWindow",
+          "iat": "0x47a1f8"
+        },
+        {
+          "site": "0x4245c6",
+          "kind": "import",
+          "target": "USER32.dll!SetDlgItemTextA",
+          "iat": "0x47a210"
+        },
+        {
+          "site": "0x4245da",
+          "kind": "import",
+          "target": "KERNEL32.dll!ReleaseSemaphore",
+          "iat": "0x47a134"
+        },
+        {
+          "site": "0x424556",
+          "kind": "direct",
+          "target": "0x4377d0"
+        },
+        {
+          "site": "0x424570",
+          "kind": "import",
+          "target": "USER32.dll!SendMessageA",
+          "iat": "0x47a204"
+        }
+      ],
+      "unresolved": [
+        {
+          "site": "0x42444e",
+          "kind": "indirect_call",
+          "operand": "edi"
+        },
+        {
+          "site": "0x424462",
+          "kind": "indirect_call",
+          "operand": "edi"
+        }
+      ],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x424310",
+      "instruction_count": 42,
+      "calls": [
+        {
+          "site": "0x424318",
+          "kind": "direct",
+          "target": "0x424210"
+        },
+        {
+          "site": "0x424328",
+          "kind": "direct",
+          "target": "0x424290"
+        },
+        {
+          "site": "0x424333",
+          "kind": "direct",
+          "target": "0x46fe13"
+        },
+        {
+          "site": "0x424343",
+          "kind": "direct",
+          "target": "0x424240"
+        },
+        {
+          "site": "0x42435e",
+          "kind": "import",
+          "target": "USER32.dll!SetDlgItemTextA",
+          "iat": "0x47a210"
+        },
+        {
+          "site": "0x42436a",
+          "kind": "direct",
+          "target": "0x46fde4"
+        },
+        {
+          "site": "0x424372",
+          "kind": "direct",
+          "target": "0x4242a0"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x46dd70",
+      "instruction_count": 316,
+      "calls": [
+        {
+          "site": "0x46dda9",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46dff1",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46ded7",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46de84",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46de39",
+          "kind": "import",
+          "target": "USER32.dll!ShowCursor",
+          "iat": "0x47a1d4"
+        },
+        {
+          "site": "0x46de41",
+          "kind": "import",
+          "target": "USER32.dll!PostQuitMessage",
+          "iat": "0x47a19c"
+        },
+        {
+          "site": "0x46df9e",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46df49",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46df0a",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        },
+        {
+          "site": "0x46e0fe",
+          "kind": "import",
+          "target": "USER32.dll!DefWindowProcA",
+          "iat": "0x47a230"
+        }
+      ],
+      "unresolved": [
+        {
+          "site": "0x46dd91",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46dfdc",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46dec2",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46de72",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46de32",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46e124",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46df89",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46df34",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46def5",
+          "kind": "indirect_call",
+          "operand": "eax"
+        },
+        {
+          "site": "0x46e0f1",
+          "kind": "indirect_call",
+          "operand": "eax"
+        }
+      ],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x46ddf3",
+          "table": 4645180,
+          "remap": 4645204,
+          "count": 28,
+          "slots": 6,
+          "first_case": 1,
+          "entries": [
+            {
+              "case": 1,
+              "target": "0x46ddfa"
+            },
+            {
+              "case": 2,
+              "target": "0x46de0e"
+            },
+            {
+              "case": 3,
+              "target": "0x46de5a"
+            },
+            {
+              "case": 4,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 5,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 6,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 7,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 8,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 9,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 10,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 11,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 12,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 13,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 14,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 15,
+              "target": "0x46de04"
+            },
+            {
+              "case": 16,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 17,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 18,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 19,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 20,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 21,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 22,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 23,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 24,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 25,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 26,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 27,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 28,
+              "target": "0x46de50"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        },
+        {
+          "site": "0x46e027",
+          "table": 4645232,
+          "remap": 4645252,
+          "count": 50,
+          "slots": 5,
+          "first_case": 514,
+          "entries": [
+            {
+              "case": 514,
+              "target": "0x46e038"
+            },
+            {
+              "case": 515,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 516,
+              "target": "0x46e063"
+            },
+            {
+              "case": 517,
+              "target": "0x46e08a"
+            },
+            {
+              "case": 518,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 519,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 520,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 521,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 522,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 523,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 524,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 525,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 526,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 527,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 528,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 529,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 530,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 531,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 532,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 533,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 534,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 535,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 536,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 537,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 538,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 539,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 540,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 541,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 542,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 543,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 544,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 545,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 546,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 547,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 548,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 549,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 550,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 551,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 552,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 553,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 554,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 555,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 556,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 557,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 558,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 559,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 560,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 561,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 562,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 563,
+              "target": "0x46e02e"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        },
+        {
+          "site": "0x46e0cb",
+          "table": 4645304,
+          "remap": 4645324,
+          "count": 242,
+          "slots": 5,
+          "first_case": 785,
+          "entries": [
+            {
+              "case": 785,
+              "target": "0x46e10b"
+            },
+            {
+              "case": 786,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 787,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 788,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 789,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 790,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 791,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 792,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 793,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 794,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 795,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 796,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 797,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 798,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 799,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 800,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 801,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 802,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 803,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 804,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 805,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 806,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 807,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 808,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 809,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 810,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 811,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 812,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 813,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 814,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 815,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 816,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 817,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 818,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 819,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 820,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 821,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 822,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 823,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 824,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 825,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 826,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 827,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 828,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 829,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 830,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 831,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 832,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 833,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 834,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 835,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 836,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 837,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 838,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 839,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 840,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 841,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 842,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 843,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 844,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 845,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 846,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 847,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 848,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 849,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 850,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 851,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 852,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 853,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 854,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 855,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 856,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 857,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 858,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 859,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 860,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 861,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 862,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 863,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 864,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 865,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 866,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 867,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 868,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 869,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 870,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 871,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 872,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 873,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 874,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 875,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 876,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 877,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 878,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 879,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 880,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 881,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 882,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 883,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 884,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 885,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 886,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 887,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 888,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 889,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 890,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 891,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 892,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 893,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 894,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 895,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 896,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 897,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 898,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 899,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 900,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 901,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 902,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 903,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 904,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 905,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 906,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 907,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 908,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 909,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 910,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 911,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 912,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 913,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 914,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 915,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 916,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 917,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 918,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 919,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 920,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 921,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 922,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 923,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 924,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 925,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 926,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 927,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 928,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 929,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 930,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 931,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 932,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 933,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 934,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 935,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 936,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 937,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 938,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 939,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 940,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 941,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 942,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 943,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 944,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 945,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 946,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 947,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 948,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 949,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 950,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 951,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 952,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 953,
+              "target": "0x46e0e0"
+            },
+            {
+              "case": 954,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 955,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 956,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 957,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 958,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 959,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 960,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 961,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 962,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 963,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 964,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 965,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 966,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 967,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 968,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 969,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 970,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 971,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 972,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 973,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 974,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 975,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 976,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 977,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 978,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 979,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 980,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 981,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 982,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 983,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 984,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 985,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 986,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 987,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 988,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 989,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 990,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 991,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 992,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 993,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 994,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 995,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 996,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 997,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 998,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 999,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1000,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1001,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1002,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1003,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1004,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1005,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1006,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1007,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1008,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1009,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1010,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1011,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1012,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1013,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1014,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1015,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1016,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1017,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1018,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1019,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1020,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1021,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1022,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1023,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1024,
+              "target": "0x46dda5"
+            },
+            {
+              "case": 1025,
+              "target": "0x46e0d2"
+            },
+            {
+              "case": 1026,
+              "target": "0x46e0d9"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    },
+    {
+      "address": "0x438d70",
+      "instruction_count": 111,
+      "calls": [
+        {
+          "site": "0x438e55",
+          "kind": "direct",
+          "target": "0x434900"
+        },
+        {
+          "site": "0x438e5a",
+          "kind": "direct",
+          "target": "0x434c30"
+        },
+        {
+          "site": "0x438e16",
+          "kind": "direct",
+          "target": "0x402fb0"
+        },
+        {
+          "site": "0x438e20",
+          "kind": "direct",
+          "target": "0x438d50"
+        },
+        {
+          "site": "0x438df2",
+          "kind": "direct",
+          "target": "0x438d60"
+        },
+        {
+          "site": "0x438da3",
+          "kind": "direct",
+          "target": "0x402fb0"
+        },
+        {
+          "site": "0x438db3",
+          "kind": "direct",
+          "target": "0x415e60"
+        },
+        {
+          "site": "0x438dc0",
+          "kind": "direct",
+          "target": "0x46c370"
+        },
+        {
+          "site": "0x438dc8",
+          "kind": "direct",
+          "target": "0x402fe0"
+        },
+        {
+          "site": "0x438dd6",
+          "kind": "direct",
+          "target": "0x4387a0"
+        },
+        {
+          "site": "0x438de9",
+          "kind": "import",
+          "target": "USER32.dll!DestroyWindow",
+          "iat": "0x47a224"
+        },
+        {
+          "site": "0x438e7c",
+          "kind": "direct",
+          "target": "0x438d30"
+        },
+        {
+          "site": "0x438edf",
+          "kind": "direct",
+          "target": "0x402fb0"
+        },
+        {
+          "site": "0x438ec4",
+          "kind": "direct",
+          "target": "0x44c750"
+        },
+        {
+          "site": "0x438e93",
+          "kind": "import",
+          "target": "USER32.dll!DestroyWindow",
+          "iat": "0x47a224"
+        }
+      ],
+      "unresolved": [],
+      "code_pointer_candidates": [],
+      "resolved_switches": [
+        {
+          "site": "0x438d93",
+          "table": 4427508,
+          "remap": 4427532,
+          "count": 15,
+          "slots": 6,
+          "first_case": 2,
+          "entries": [
+            {
+              "case": 2,
+              "target": "0x438df2"
+            },
+            {
+              "case": 3,
+              "target": "0x438d9a"
+            },
+            {
+              "case": 4,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 5,
+              "target": "0x438df7"
+            },
+            {
+              "case": 6,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 7,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 8,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 9,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 10,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 11,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 12,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 13,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 14,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 15,
+              "target": "0x438eaa"
+            },
+            {
+              "case": 16,
+              "target": "0x438de4"
+            }
+          ],
+          "evidence": "manual bounds/remap review; exact base hash"
+        }
+      ],
+      "truncated": false,
+      "stops": []
+    }
+  ],
+  "resources": [
+    {
+      "name": "CAUTION01.IMG",
+      "packed_candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 1048596
+        }
+      ]
+    },
+    {
+      "name": "CAUTION02.IMG",
+      "packed_candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 1048596
+        }
+      ]
+    },
+    {
+      "name": "BOOT_LOGO.IMG",
+      "packed_candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 1048596
+        }
+      ]
+    },
+    {
+      "name": "BOOT_RARE01.IMG",
+      "packed_candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 1048596
+        }
+      ]
+    },
+    {
+      "name": "BOOT_RARE02.IMG",
+      "packed_candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 1048596
+        }
+      ]
+    },
+    {
+      "name": "TITLE.IMG",
+      "packed_candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 4194324
+        },
+        {
+          "archive": "Ex1Disc.PAC",
+          "size": 4194324
+        },
+        {
+          "archive": "Ex2Disc.PAC",
+          "size": 4194324
+        }
+      ]
+    },
+    {
+      "name": "_NOTICE.TXT",
+      "packed_candidates": [
+        {
+          "archive": "ETC.PAC",
+          "size": 1301
+        },
+        {
+          "archive": "Ex1Disc.PAC",
+          "size": 1706
+        },
+        {
+          "archive": "Ex2Disc.PAC",
+          "size": 2720
+        },
+        {
+          "archive": "Ex3Disc.pac",
+          "size": 3284
+        }
+      ]
+    }
+  ],
+  "title_background_candidates": [
+    {
+      "name": "title_bg001.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg002.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg003.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg004.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg005.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg006.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg007.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg008.img",
+      "candidates": [
+        {
+          "archive": "CG.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg009.img",
+      "candidates": [
+        {
+          "archive": "Ex1Disc.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg010.img",
+      "candidates": [
+        {
+          "archive": "Ex1Disc.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg011.img",
+      "candidates": [
+        {
+          "archive": "Ex2Disc.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg012.img",
+      "candidates": [
+        {
+          "archive": "Ex2Disc.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg013.img",
+      "candidates": [
+        {
+          "archive": "Ex2Disc.PAC",
+          "size": 2097172
+        }
+      ]
+    },
+    {
+      "name": "title_bg014.img",
+      "candidates": [
+        {
+          "archive": "Ex3Disc.pac",
+          "size": 2097172
+        }
+      ]
+    }
+  ],
+  "pe_resources": [
+    {
+      "type": 3,
+      "id": 1,
+      "language": 1041,
+      "size": 2216,
+      "sha256": "84d5140f35773103b9cea08fac788e13d69e946a18d49ce9879a2d9117c85b3a"
+    },
+    {
+      "type": 5,
+      "id": 109,
+      "language": 1041,
+      "size": 358,
+      "sha256": "b13654a91a62e772363fafc3d06b4e8babf48079bd2857eda743ab2ff623fb29"
+    },
+    {
+      "type": 14,
+      "id": 101,
+      "language": 1041,
+      "size": 20,
+      "sha256": "494e4fd717fa1ee0c5c7bb3b4e28fdab4b7f6e95b4f9865f5ab86f03f62ae62c"
+    },
+    {
+      "type": 16,
+      "id": 1,
+      "language": 1041,
+      "size": 792,
+      "sha256": "e98e6a5b68217402bac4d6edf0b384df82aaf9e003e89e3f1f852e8fd7ded6a4"
+    }
+  ],
+  "callbacks": [
+    {
+      "registration": "WNDCLASS in 0x46DBD0",
+      "target": "0x46DD70"
+    },
+    {
+      "registration": "0x46DD60 stores 0x438D70 at 0x026AB018",
+      "target": "0x438D70"
+    },
+    {
+      "registration": "DialogBoxParamA in 0x4245F0, resource 109",
+      "target": "0x4243E0"
+    }
+  ],
+  "loader_policy": "0x423AA0: loose file first, then slots 8 down to 0 for base; first match wins; archive reopen failure returns failure",
+  "state_edges": [
+    {
+      "source": 8,
+      "target": 9,
+      "site": "0x4396DE",
+      "condition": "boot update returns 3"
+    },
+    {
+      "source": 8,
+      "target": 2,
+      "site": "0x4396F4",
+      "condition": "boot update returns 2"
+    },
+    {
+      "source": 9,
+      "target": 2,
+      "site": "0x439A70",
+      "condition": "movie update returns 2"
+    }
+  ],
+  "implementation_obligations": [
+    "Win32/COM/vtable services and callback ABI",
+    "image/font/audio/video decoding and device initialization",
+    "SEH/CRT constructors, timing and original input behavior",
+    "runtime comparison against original pending; no claim of visible title"
+  ],
+  "original_unchanged": true
+}

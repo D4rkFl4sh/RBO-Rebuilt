@@ -1,0 +1,32 @@
+// Real AOT allocation/reinitialization probe; no device polling or input capture.
+mod generated;
+use rbo_runtime::{Machine,Result,DeterministicHost,image::{load_image,digest},machine::INITIAL_SP};
+use std::{io::Read,path::Path};
+fn main(){if let Err(e)=run(){eprintln!("Device array probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()>{
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;
+    let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;let mut output=vec![];
+    for case in cases.as_array().ok_or("Expected case array")?{
+        let (memory,image)=load_image(&root.join("image"))?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;let mut runs=vec![];
+        if case["dirty_heap"].as_bool().unwrap_or(false){m.memory.write(rbo_runtime::machine::HEAP_BASE,&vec![0xa5;0x20000])?;}
+        for count in case["counts"].as_array().ok_or("Expected count sequence")?{
+            let count=count.as_u64().filter(|&n|n<=8).ok_or("Only bounded device state counts 0..8")? as u32;
+            m.pc=0x436a90;m.regs[4]=INITIAL_SP;
+            m.memory.write32(INITIAL_SP,0xfffffffe)?;m.memory.write32(INITIAL_SP+4,count)?;
+            let report=m.run(generated::dispatch,0xfffffffe,&mut DeterministicHost)?;
+            let contents=report.allocations.iter().filter(|(p,_)|!report.released_allocations.contains(p)).map(|(p,n)|{
+                Ok(serde_json::json!({"address":p,"size":n,"sha256":digest(m.memory.read(*p,*n as usize)?)}))
+            }).collect::<Result<Vec<_>>>()?;
+            runs.push(serde_json::json!({"count":count,"report":report,"contents":contents,
+                "state_sha256":digest(m.memory.read(0xd7bfc0,0x5c)?),"services":m.services,
+                "stack_sha256":digest(m.memory.read(INITIAL_SP-128,144)?)}));
+        }
+        output.push(runs);
+    }
+    println!("{}",serde_json::to_string(&output).map_err(|e|e.to_string())?);Ok(())
+}

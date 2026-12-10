@@ -1,0 +1,46 @@
+// Bounded real timer gate AOT; clock samples are explicit test inputs.
+mod generated;
+use rbo_runtime::{Machine,Host,Request,Result,services::Reply,image::{load_image,digest},machine::INITIAL_SP};
+use std::{collections::VecDeque,io::Read,path::Path};
+struct Clock {frequency:Option<i64>,qpc:VecDeque<i64>,ms:VecDeque<i64>}
+impl Host for Clock {
+    fn invoke(&mut self,request:&Request)->Result<Reply>{match request {
+        Request::PerformanceFrequency{destination}=>Ok(match self.frequency{Some(value)=>Reply::with_bytes(1,*destination,value.to_le_bytes().to_vec()),None=>Reply::failure(0,87)}),
+        Request::PerformanceCounter{destination}=>Ok(Reply::with_bytes(1,*destination,self.qpc.pop_front().ok_or("QPC test samples exhausted")?.to_le_bytes().to_vec())),
+        Request::TimeGetTime=>Ok(Reply::value(self.ms.pop_front().ok_or("Millisecond samples exhausted")? as u32)),
+        _=>Err(format!("Unexpected timer service {request:?}")),
+    }}
+}
+fn field(case:&serde_json::Value,name:&str)->Result<i64>{case[name].as_i64().ok_or(format!("Missing/invalid {name}"))}
+fn main(){if let Err(e)=run(){eprintln!("Timer gate probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()> {
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;
+    let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;
+    let mut observations=vec![];
+    for case in cases.as_array().ok_or("Expected case array")? {
+        let(memory,image)=load_image(&root.join("image"))?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+        m.memory.map(0x72000000,0x1000,rbo_runtime::Permission::ReadWrite,"timer gate",&[])?;
+        m.fpu.control=u16::try_from(field(case,"control")?).map_err(|_|"Invalid x87 control")?;
+        let samples=|key:&str|case[key].as_array().ok_or(format!("Missing {key}"))?.iter().map(|v|v.as_i64().ok_or("Invalid clock sample".into())).collect::<Result<VecDeque<i64>>>();
+        let mut host=Clock{frequency:case["frequency"].as_i64(),qpc:samples("qpc")?,ms:samples("ms")?};
+        let mut states=vec![];let queries=case["queries"].as_u64().ok_or("Missing query count")?;
+        if queries>1024{return Err("Query limit exceeded".into());}
+        for index in 0..=queries {
+            m.regs[4]=INITIAL_SP;m.memory.write32(INITIAL_SP,0xfffffffe)?;
+            m.memory.write32(INITIAL_SP+4,0x72000000)?;
+            m.memory.write32(INITIAL_SP+8,field(case,"units")? as u32)?;
+            m.memory.write32(INITIAL_SP+12,field(case,"rate")? as u32)?;
+            m.pc=if index==0{0x45f720}else{0x45f900};
+            let report=m.run(generated::dispatch,0xfffffffe,&mut host)?;
+            states.push(serde_json::json!({"registers":report.registers,"flags":report.flags,"gate":m.memory.read(0x72000000,56)?,"fpu_status":m.fpu.status,"fpu_control":m.fpu.control,"fpu_depth":m.fpu.len()}));
+        }
+        if !host.qpc.is_empty()||!host.ms.is_empty(){return Err("Unused clock samples in test case".into());}
+        observations.push(serde_json::json!({"states":states,"services":m.services}));
+    }
+    println!("{}",serde_json::to_string(&observations).map_err(|e|e.to_string())?);Ok(())
+}

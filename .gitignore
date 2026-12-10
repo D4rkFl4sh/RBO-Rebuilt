@@ -1,0 +1,96 @@
+# Build output
+/build/
+/cmake-build-*/
+/out/
+/Portable/
+/Portable.rar
+/bin/
+/obj/
+/target/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Local game installations and user data (never commit)
+/game/
+/games/
+/RBO/
+/RBO-*
+/assets-user/
+/user-data/
+/cache/
+*.pak
+*.dat
+*.arc
+*.spr
+*.act
+*.pac
+*.exe
+*.dll
+__pycache__/
+*.wav
+*.ogg
+*.mp3
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# User-supplied local presentation artwork; not a distributed game resource.
+/Ragnarok Chibi Battle Frame.png
+
+# Local builds, updates, and support evidence
+/rbo_testers/
+/artifacts/
+/dist/
+/.releases/
+/.updates/
+/UserData/
+**/target/
+**/UserData/
+*.pdb
+*.ilk
+*.dmp
+*.etl
+*.etl.zip
+*.profraw
+*.profdata
+*.sav
+*.rep
+*.sim
+*.cnf
+*.cg
+*.fob
+*.avi
+*.mp4
+*.rar
+*.zip
+*.7z
+*.bin
+
+# Credentials and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.snk

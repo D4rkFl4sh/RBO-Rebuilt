@@ -1,0 +1,1003 @@
+//! Group: guest memory. Virtual guest addresses never become host pointers.
+use crate::Result;
+pub const TEXTURE_LOCK_SHADOW: u32 = 0x7c000000;
+pub const MAX_TEXTURE_LOCK_BYTES: usize = 8 * 1024 * 1024;
+use serde::{Deserialize, Serialize};
+
+const PAGE_EMPTY: u32 = u32::MAX;
+const PAGE_SHARED: u32 = 1 << 31;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Permission {
+    ReadOnly,
+    ReadWrite,
+}
+
+#[derive(Debug)]
+pub struct Region {
+    pub base: u32,
+    pub name: String,
+    pub permission: Permission,
+    bytes: Vec<u8>,
+}
+
+#[derive(Debug, Default)]
+pub struct Memory {
+    regions: Vec<Region>,
+    // Host-only 64 KiB page index. The high bit marks shared pages and the
+    // remaining bits identify their contiguous range of sorted regions.
+    // Every hit still checks the actual region bounds; quarantine and write
+    // permissions are checked independently and are never cached away.
+    page_regions: Vec<u32>,
+    shared_page_regions: Vec<std::ops::Range<usize>>,
+    total: usize,
+    // Sorted disjoint nonempty intervals. Binary lookup preserves quarantine
+    // without scanning hundreds of freed temporaries on every resource byte.
+    released: Vec<(u32, u32)>,
+    // A zero entry proves that a single-page access cannot hit quarantine.
+    // Positive entries remain conservative and use the exact interval search.
+    released_pages: Vec<u8>,
+}
+
+impl Memory {
+    /// Attempt a whole-span RAM copy. On any failed precondition, leave memory
+    /// untouched so the caller can retain precise per-iteration fault effects.
+    pub(crate) fn try_copy_disjoint(&mut self, source: u32, destination: u32, bytes: u32) -> bool {
+        let len = bytes as usize;
+        if bytes == 0
+            || !(u64::from(source) + u64::from(bytes) <= u64::from(destination)
+                || u64::from(destination) + u64::from(bytes) <= u64::from(source))
+        {
+            return false;
+        }
+        let Ok((si, so)) = self.locate(source, len) else {
+            return false;
+        };
+        let Ok((di, doff)) = self.locate(destination, len) else {
+            return false;
+        };
+        if self.regions[di].permission != Permission::ReadWrite {
+            return false;
+        }
+        if si == di {
+            self.regions[si].bytes.copy_within(so..so + len, doff);
+        } else if si < di {
+            let (left, right) = self.regions.split_at_mut(di);
+            right[0].bytes[doff..doff + len].copy_from_slice(&left[si].bytes[so..so + len]);
+        } else {
+            let (left, right) = self.regions.split_at_mut(si);
+            left[di].bytes[doff..doff + len].copy_from_slice(&right[0].bytes[so..so + len]);
+        }
+        true
+    }
+    pub(crate) fn try_fill_pattern(
+        &mut self,
+        destination: u32,
+        bytes: u32,
+        pattern: &[u8],
+    ) -> bool {
+        if bytes == 0 || pattern.is_empty() || bytes as usize % pattern.len() != 0 {
+            return false;
+        }
+        let Ok((i, o)) = self.locate(destination, bytes as usize) else {
+            return false;
+        };
+        if self.regions[i].permission != Permission::ReadWrite {
+            return false;
+        }
+        let dest = &mut self.regions[i].bytes[o..o + bytes as usize];
+        if pattern.len() == 1 {
+            dest.fill(pattern[0]);
+        } else {
+            for chunk in dest.chunks_exact_mut(pattern.len()) {
+                chunk.copy_from_slice(pattern);
+            }
+        }
+        true
+    }
+    fn reindex(&mut self) {
+        self.page_regions.resize(65536, PAGE_EMPTY);
+        self.page_regions.fill(PAGE_EMPTY);
+        self.shared_page_regions.clear();
+        for (index, region) in self.regions.iter().enumerate() {
+            let first = region.base as usize >> 16;
+            let last = ((u64::from(region.base) + region.bytes.len() as u64 - 1) >> 16) as usize;
+            for entry in &mut self.page_regions[first..=last] {
+                if *entry == PAGE_EMPTY {
+                    // At least one byte per region and a 128 MiB total map
+                    // guarantee the index fits below the shared-page tag.
+                    *entry = index as u32;
+                } else if *entry & PAGE_SHARED == 0 {
+                    let first = *entry as usize;
+                    *entry = PAGE_SHARED | self.shared_page_regions.len() as u32;
+                    self.shared_page_regions.push(first..index + 1);
+                } else {
+                    self.shared_page_regions[(*entry & !PAGE_SHARED) as usize].end = index + 1;
+                }
+            }
+        }
+    }
+    pub fn map(
+        &mut self,
+        base: u32,
+        size: u32,
+        permission: Permission,
+        name: &str,
+        initial: &[u8],
+    ) -> Result<()> {
+        let end = u64::from(base) + u64::from(size);
+        if size == 0 || end > (1u64 << 32) || initial.len() > size as usize {
+            return Err(format!("Invalid region {name}"));
+        }
+        if self
+            .total
+            .checked_add(size as usize)
+            .ok_or("Map size overflow")?
+            > 128 * 1024 * 1024
+        {
+            return Err("Guest map exceeds 128 MiB experiment limit".into());
+        }
+        if self.regions.iter().any(|r| {
+            u64::from(base) < u64::from(r.base) + r.bytes.len() as u64 && u64::from(r.base) < end
+        }) {
+            return Err(format!("Overlapping guest region {name}"));
+        }
+        let mut bytes = vec![0; size as usize];
+        bytes[..initial.len()].copy_from_slice(initial);
+        self.regions.push(Region {
+            base,
+            name: name.into(),
+            permission,
+            bytes,
+        });
+        self.regions.sort_by_key(|r| r.base);
+        self.reindex();
+        self.total += size as usize;
+        Ok(())
+    }
+    #[inline]
+    fn locate(&self, address: u32, size: usize) -> Result<(usize, usize)> {
+        let end = u64::from(address) + size as u64;
+        if end > (1u64 << 32) {
+            return Err(Self::wrap_error(address, size));
+        }
+        if size != 0 {
+            let page = address as usize >> 16;
+            let one_page = page == ((end - 1) >> 16) as usize;
+            let clean = one_page && self.released_pages.get(page) == Some(&0);
+            if !clean && !self.released.is_empty() {
+                self.check_quarantine(address, end)?;
+            }
+            if let Some(&index) = self.page_regions.get(page) {
+                if let Some(region) = self.regions.get(index as usize) {
+                    if address >= region.base
+                        && end <= u64::from(region.base) + region.bytes.len() as u64
+                    {
+                        return Ok((index as usize, (address - region.base) as usize));
+                    }
+                }
+            }
+        }
+        self.locate_region_slow(address, size, end)
+    }
+
+    fn locate_shared_page(&self, entry: u32, address: u32, end: u64) -> Option<(usize, usize)> {
+        let range = &self.shared_page_regions[(entry & !PAGE_SHARED) as usize];
+        let candidates = &self.regions[range.clone()];
+        let local_index = if candidates.len() <= 4 {
+            candidates
+                .iter()
+                .rposition(|region| region.base <= address)?
+        } else {
+            candidates
+                .partition_point(|region| region.base <= address)
+                .checked_sub(1)?
+        };
+        let region = &candidates[local_index];
+        if end <= u64::from(region.base) + region.bytes.len() as u64 {
+            return Some((range.start + local_index, (address - region.base) as usize));
+        }
+        None
+    }
+    #[cold]
+    fn wrap_error(address: u32, size: usize) -> String {
+        format!("Guest address wraps: {address:08x}+{size}")
+    }
+    fn check_quarantine(&self, address: u32, end: u64) -> Result<()> {
+        if self
+            .released
+            .first()
+            .is_some_and(|&(base, _)| end > u64::from(base))
+            && self
+                .released
+                .last()
+                .is_some_and(|&(base, len)| u64::from(address) < u64::from(base) + u64::from(len))
+        {
+            let index = self
+                .released
+                .partition_point(|&(base, _)| u64::from(base) < end);
+            if index > 0 {
+                let (base, len) = self.released[index - 1];
+                if u64::from(address) < u64::from(base) + u64::from(len) {
+                    return Err(
+                        "Access after guest release is outside the bounded allocator contract"
+                            .into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+    #[cold]
+    fn locate_region_slow(&self, address: u32, size: usize, end: u64) -> Result<(usize, usize)> {
+        // A nonempty access can only belong to a region intersecting its
+        // first page, even if that region extends into later pages.
+        if size != 0 {
+            let page = address as usize >> 16;
+            let entry = self.page_regions.get(page).copied().unwrap_or(PAGE_EMPTY);
+            if entry != PAGE_EMPTY && entry & PAGE_SHARED != 0 {
+                if let Some(hit) = self.locate_shared_page(entry, address, end) {
+                    return Ok(hit);
+                }
+            } else {
+                // Retain the general search for partial pages and unindexed maps.
+                let next = self.regions.partition_point(|region| region.base <= address);
+                if next != 0 {
+                    let index = next - 1;
+                    let region = &self.regions[index];
+                    if end <= u64::from(region.base) + region.bytes.len() as u64 {
+                        return Ok((index, (address - region.base) as usize));
+                    }
+                }
+            }
+            return Err(format!("Unmapped or cross-region guest access: {address:08x}+{size}"));
+        }
+        self.regions.iter().enumerate().find_map(|(i,r)|{
+            (address>=r.base&&end<=u64::from(r.base)+r.bytes.len()as u64).then_some((i,address.wrapping_sub(r.base)as usize))
+        }).ok_or_else(||format!("Unmapped or cross-region guest access: {address:08x}+{size}"))
+    }
+
+    fn mark_released_pages(&mut self, address: u32, size: u32) {
+        if size == 0 {
+            return;
+        }
+        self.released_pages.resize(65536, 0);
+        let first = (address >> 16) as usize;
+        let last = ((u64::from(address) + u64::from(size) - 1) >> 16) as usize;
+        self.released_pages[first..=last].fill(1);
+    }
+    fn refresh_released_pages(&mut self,address:u32,size:u32){
+        // Reactivation can only clear protection within its own span. Refresh
+        // those pages against the exact remaining intervals, not all65536 pages.
+        let first=(address>>16)as usize;let last=((u64::from(address)+u64::from(size)-1)>>16)as usize;
+        for page in first..=last{
+            let base=(page as u64)<<16;let end=base+65536;
+            let index=self.released.partition_point(|&(start,_)|u64::from(start)<end);
+            self.released_pages[page]=(index>0&&{let(start,len)=self.released[index-1];u64::from(start)+u64::from(len)>base})as u8;
+        }
+    }
+    #[inline]
+    pub fn read(&self, address: u32, size: usize) -> Result<&[u8]> {
+        let (i, o) = self.locate(address, size)?;
+        Ok(&self.regions[i].bytes[o..o + size])
+    }
+    pub(crate) fn thread_slot_available(&self, index: u32) -> bool {
+        if index >= 16 {
+            return false;
+        }
+        let ranges: [(u32, u32); 2] = [
+            (0x60000000 + index * 0x20000, 0x10000),
+            (0x68000000 + index * 0x2000, 0x1000),
+        ];
+        ranges.iter().all(|(base, size)| {
+            !self.regions.iter().any(|r| {
+                u64::from(*base) < u64::from(r.base) + r.bytes.len() as u64
+                    && u64::from(r.base) < u64::from(*base) + u64::from(*size)
+            })
+        })
+    }
+    pub(crate) fn map_thread_slot(&mut self, index: u32) -> Result<(u32, u32)> {
+        if !self.thread_slot_available(index) || self.total + 0x11000 > 128 * 1024 * 1024 {
+            return Err("Thread slot unavailable or memory budget exceeded".into());
+        }
+        let stack = 0x60000000 + index * 0x20000;
+        let teb = 0x68000000 + index * 0x2000;
+        self.map(stack, 0x10000, Permission::ReadWrite, "thread stack", &[])?;
+        self.map(teb, 0x1000, Permission::ReadWrite, "thread TEB", &[])?;
+        Ok((stack, teb))
+    }
+    pub(crate) fn retire_thread_slot(&mut self, index: u32) -> Result<()> {
+        if index >= 16 {
+            return Err("Unknown thread slot".into());
+        }
+        let expected = [
+            (0x60000000 + index * 0x20000, 0x10000, "thread stack"),
+            (0x68000000 + index * 0x2000, 0x1000, "thread TEB"),
+        ];
+        let mut found = vec![];
+        for (base, size, name) in expected {
+            found.push(
+                self.regions
+                    .iter()
+                    .position(|r| {
+                        r.base == base
+                            && r.bytes.len() == size
+                            && r.name == name
+                            && r.permission == Permission::ReadWrite
+                    })
+                    .ok_or("Not an exact owned thread region")?,
+            );
+        }
+        found.sort_unstable();
+        for i in found.into_iter().rev() {
+            self.total -= self.regions[i].bytes.len();
+            self.regions.remove(i);
+            self.reindex();
+        }
+        Ok(())
+    }
+    /// One owned texture lock at a time. No arbitrary guest mapping removal.
+    pub fn map_texture_lock(&mut self, bytes: &[u8]) -> Result<()> {
+        if bytes.is_empty() || bytes.len() > MAX_TEXTURE_LOCK_BYTES {
+            return Err("Invalid texture lock size".into());
+        }
+        self.map(
+            TEXTURE_LOCK_SHADOW,
+            bytes.len() as u32,
+            Permission::ReadWrite,
+            "host texture lock shadow",
+            bytes,
+        )
+    }
+    pub fn texture_lock_bytes(&self) -> Result<&[u8]> {
+        self.regions
+            .iter()
+            .find(|r| {
+                r.base == TEXTURE_LOCK_SHADOW
+                    && r.name == "host texture lock shadow"
+                    && r.permission == Permission::ReadWrite
+            })
+            .map(|r| r.bytes.as_slice())
+            .ok_or("No owned texture lock mapping".into())
+    }
+    pub fn unmap_texture_lock(&mut self, bytes: u32) -> Result<()> {
+        let index = self
+            .regions
+            .iter()
+            .position(|r| {
+                r.base == TEXTURE_LOCK_SHADOW
+                    && r.bytes.len() == bytes as usize
+                    && r.name == "host texture lock shadow"
+                    && r.permission == Permission::ReadWrite
+            })
+            .ok_or("Not the exact texture lock shadow")?;
+        self.regions.remove(index);
+        self.reindex();
+        self.total -= bytes as usize;
+        Ok(())
+    }
+    /// Only the host audio bridge may create this bounded writable shadow.
+    /// Lifetime ends after successful native Unlock; arbitrary regions cannot
+    /// be removed through this narrow interface.
+    pub fn map_audio_lock(&mut self, bytes: &[u8]) -> Result<()> {
+        if bytes.is_empty() || bytes.len() > crate::audio::MAX_BUFFER_BYTES as usize {
+            return Err("Invalid audio shadow length".into());
+        }
+        self.map(
+            crate::audio::LOCK_SHADOW,
+            bytes.len() as u32,
+            Permission::ReadWrite,
+            "host audio lock shadow",
+            bytes,
+        )
+    }
+    pub fn unmap_audio_lock(&mut self, bytes: u32) -> Result<()> {
+        self.unmap_audio_lock_at(crate::audio::LOCK_SHADOW, bytes)
+    }
+    /// Each outstanding native buffer Lock gets a separate, bounded lease.
+    pub fn lease_audio_lock(&mut self, bytes: &[u8]) -> Result<u32> {
+        if bytes.is_empty() || bytes.len() > crate::audio::MAX_BUFFER_BYTES as usize {
+            return Err("Invalid audio shadow length".into());
+        }
+        for slot in 0..8 {
+            let base = crate::audio::LOCK_SHADOW + slot * crate::audio::MAX_BUFFER_BYTES;
+            if self.regions.iter().any(|r| {
+                u64::from(base) < u64::from(r.base) + r.bytes.len() as u64
+                    && u64::from(r.base) < u64::from(base) + bytes.len() as u64
+            }) {
+                continue;
+            }
+            self.map(
+                base,
+                bytes.len() as u32,
+                Permission::ReadWrite,
+                "host audio lock shadow",
+                bytes,
+            )?;
+            return Ok(base);
+        }
+        Err("Concurrent audio shadow capacity exhausted".into())
+    }
+    pub fn unmap_audio_lock_at(&mut self, base: u32, bytes: u32) -> Result<()> {
+        if base < crate::audio::LOCK_SHADOW
+            || base >= TEXTURE_LOCK_SHADOW
+            || (base - crate::audio::LOCK_SHADOW) % crate::audio::MAX_BUFFER_BYTES != 0
+        {
+            return Err("Invalid audio shadow identity".into());
+        }
+        let index = self
+            .regions
+            .iter()
+            .position(|r| {
+                r.base == base
+                    && r.bytes.len() == bytes as usize
+                    && r.name == "host audio lock shadow"
+                    && r.permission == Permission::ReadWrite
+            })
+            .ok_or("Not the exact audio lock shadow")?;
+        self.regions.remove(index);
+        self.reindex();
+        self.total -= bytes as usize;
+        Ok(())
+    }
+    /// Host callback scratch only: never remove a writable or partial region.
+    pub fn unmap_readonly(&mut self, address: u32, size: u32) -> Result<()> {
+        let index = self
+            .regions
+            .iter()
+            .position(|r| {
+                r.base == address
+                    && r.bytes.len() == size as usize
+                    && r.permission == Permission::ReadOnly
+            })
+            .ok_or("Not an exact read-only mapping")?;
+        self.regions.remove(index);
+        self.reindex();
+        self.total -= size as usize;
+        Ok(())
+    }
+    pub(crate) fn release_range(&mut self, address: u32, size: u32) -> Result<()> {
+        self.validate_write(address, size as usize)?;
+        // A zero-length release previously blocked no access. Do not insert an
+        // empty interval inside a quarantined range and violate disjointness.
+        if size != 0 {
+            let index = self.released.partition_point(|&(base, _)| base < address);
+            self.released.insert(index, (address, size));
+            self.mark_released_pages(address, size);
+        }
+        Ok(())
+    }
+    /// Allocator-only transition to a new lifetime. Require the entire span to
+    /// be quarantined, including adjacent frees, before removing any protection.
+    /// Bytes remain unspecified until the new owner initializes them.
+    pub(crate) fn reactivate_range(&mut self, address: u32, size: u32) -> Result<()> {
+        let end = u64::from(address) + u64::from(size);
+        if size == 0 || end > (1u64 << 32) {
+            return Err("Invalid heap reactivation extent".into());
+        }
+        if !self.regions.iter().any(|region| {
+            region.permission == Permission::ReadWrite
+                && address >= region.base
+                && end <= u64::from(region.base) + region.bytes.len() as u64
+        }) {
+            return Err("Heap reactivation requires one writable mapping".into());
+        }
+        let mut cursor = u64::from(address);
+        for &(base, len) in &self.released {
+            let first = u64::from(base);
+            let last = first + u64::from(len);
+            if last <= cursor {
+                continue;
+            }
+            if first > cursor {
+                break;
+            }
+            cursor = last.min(end);
+            if cursor == end {
+                break;
+            }
+        }
+        if cursor != end {
+            return Err("Heap reactivation includes bytes that were not released".into());
+        }
+        let mut retained = Vec::with_capacity(self.released.len() + 1);
+        for &(base, len) in &self.released {
+            let first = u64::from(base);
+            let last = first + u64::from(len);
+            if last <= u64::from(address) || first >= end {
+                retained.push((base, len));
+                continue;
+            }
+            if base < address {
+                retained.push((base, address - base));
+            }
+            if last > end {
+                retained.push((end as u32, (last - end) as u32));
+            }
+        }
+        self.released = retained;
+        self.refresh_released_pages(address,size);
+        Ok(())
+    }
+    pub fn validate_write(&self, address: u32, size: usize) -> Result<()> {
+        let (i, _) = self.locate(address, size)?;
+        if self.regions[i].permission != Permission::ReadWrite {
+            return Err(format!(
+                "Write to read-only guest region {}",
+                self.regions[i].name
+            ));
+        }
+        Ok(())
+    }
+    // Expose fixed-width source stores to the caller's optimizer. All range,
+    // quarantine and permission checks remain in locate()/this same body.
+    #[inline]
+    pub fn write(&mut self, address: u32, bytes: &[u8]) -> Result<()> {
+        self.writable_bytes(address, bytes.len())?.copy_from_slice(bytes);
+        Ok(())
+    }
+
+    /// A checked destination held for one uninterrupted calculation. The
+    /// borrow prevents region, quarantine or permission changes before commit.
+    #[inline]
+    pub(crate) fn writable_bytes(&mut self, address: u32, size: usize) -> Result<&mut [u8]> {
+        let (i, o) = self.locate(address, size)?;
+        if self.regions[i].permission != Permission::ReadWrite {
+            return Err(format!(
+                "Write to read-only guest region {} at {address:08x}",
+                self.regions[i].name
+            ));
+        }
+        Ok(&mut self.regions[i].bytes[o..o + size])
+    }
+    #[inline]
+    pub fn read8(&self, a: u32) -> Result<u8> {
+        Ok(self.read(a, 1)?[0])
+    }
+    #[inline]
+    pub fn read16(&self, a: u32) -> Result<u16> {
+        Ok(u16::from_le_bytes(self.read(a, 2)?.try_into().unwrap()))
+    }
+    #[inline]
+    pub fn read32(&self, a: u32) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.read(a, 4)?.try_into().unwrap()))
+    }
+    #[inline]
+    pub fn write8(&mut self, a: u32, v: u8) -> Result<()> {
+        self.write(a, &[v])
+    }
+    #[inline]
+    pub fn write16(&mut self, a: u32, v: u16) -> Result<()> {
+        self.write(a, &v.to_le_bytes())
+    }
+    #[inline]
+    pub fn write32(&mut self, a: u32, v: u32) -> Result<()> {
+        self.write(a, &v.to_le_bytes())
+    }
+    pub fn c_string(&self, a: u32, limit: usize) -> Result<Vec<u8>> {
+        let mut result = Vec::new();
+        for i in 0..limit {
+            let at = a.checked_add(i as u32).ok_or("String address overflow")?;
+            let byte = self.read8(at)?;
+            if byte == 0 {
+                return Ok(result);
+            }
+            result.push(byte);
+        }
+        Err(format!("Guest string missing terminator at {a:08x}"))
+    }
+    pub fn mapped_bytes(&self) -> usize {
+        self.total
+    }
+}
+
+#[cfg(test)]
+mod indexed_lookup_tests {
+    use super::*;
+    fn compare(m: &mut Memory) {
+        for address in [
+            0xfff,
+            0x1000,
+            0x1ffe,
+            0x2000,
+            0x2fff,
+            0x3000,
+            0x3fff,
+            0x4000,
+            0x30000000,
+            0x30000020,
+            0x30000024,
+            0x3000002b,
+            0x3000002f,
+            0x30000030,
+            0x3000ffff,
+            0x3001fffe,
+            0x30020000,
+            u32::MAX,
+        ] {
+            for length in [0, 1, 2, 4, 17] {
+                let fast = m.read(address, length).map(|v| v.to_vec());
+                let pages = std::mem::take(&mut m.page_regions);
+                let slow = m.read(address, length).map(|v| v.to_vec());
+                m.page_regions = pages;
+                assert_eq!(fast, slow, "read{address:08x}+{length}");
+            }
+            let fast = m.write32(address, 0x11223344);
+            let pages = std::mem::take(&mut m.page_regions);
+            let slow = m.write32(address, 0x11223344);
+            m.page_regions = pages;
+            assert_eq!(fast, slow, "write{address:08x}");
+        }
+    }
+    #[test]
+    fn page_index_preserves_holes_boundaries_permissions_quarantine_and_unmapping() {
+        let mut m = Memory::default();
+        m.map(
+            0x1000,
+            0x1000,
+            Permission::ReadOnly,
+            "read only",
+            &[0x11; 32],
+        )
+        .unwrap();
+        m.map(
+            0x3000,
+            0x1000,
+            Permission::ReadWrite,
+            "shared page",
+            &[0x22; 32],
+        )
+        .unwrap();
+        m.map(
+            0x30000000,
+            0x20000,
+            Permission::ReadWrite,
+            "heap",
+            &[0x33; 64],
+        )
+        .unwrap();
+        compare(&mut m);
+        m.release_range(0x30000020, 16).unwrap();
+        compare(&mut m);
+        m.reactivate_range(0x30000024, 8).unwrap();
+        compare(&mut m);
+        m.unmap_readonly(0x1000, 0x1000).unwrap();
+        compare(&mut m);
+        m.map(
+            0x1000,
+            0x1000,
+            Permission::ReadOnly,
+            "replacement",
+            &[0x99; 32],
+        )
+        .unwrap();
+        compare(&mut m);
+        assert_eq!(m.read8(0x1000).unwrap(), 0x99);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn heap_reactivation_requires_full_coverage_and_preserves_adjacent_quarantine() {
+        let mut m = Memory::default();
+        m.map(
+            0x1000,
+            64,
+            Permission::ReadWrite,
+            "own reuse fixture",
+            &[0x5a; 64],
+        )
+        .unwrap();
+        m.release_range(0x1010, 16).unwrap();
+        m.release_range(0x1020, 16).unwrap();
+        m.reactivate_range(0x1018, 16).unwrap();
+        assert_eq!(m.read(0x1018, 16).unwrap(), [0x5a; 16]);
+        assert!(m.read8(0x1017).is_err());
+        assert!(m.read8(0x1028).is_err());
+        let before = m.released.clone();
+        for (address, size) in [(0x1010, 32), (0x1010, 0), (0x1038, 16), (u32::MAX, 2)] {
+            assert!(m.reactivate_range(address, size).is_err());
+            assert_eq!(m.released, before);
+        }
+        assert_eq!(m.read32(0x1000).unwrap(), 0x5a5a5a5a);
+        m.reactivate_range(0x1010, 8).unwrap();
+        m.reactivate_range(0x1028, 8).unwrap();
+        assert!(m.released.is_empty());
+    }
+    #[test]
+    fn quarantine_binary_lookup_matches_byte_oracle_for_disjoint_out_of_order_frees() {
+        let mut m = Memory::default();
+        m.map(
+            0x1000,
+            256,
+            Permission::ReadWrite,
+            "own quarantine oracle",
+            &[],
+        )
+        .unwrap();
+        let mut blocked = [false; 256];
+        for (offset, size) in [(200u32, 20u32), (32, 16), (180, 20), (0, 4), (80, 50)] {
+            m.release_range(0x1000 + offset, size).unwrap();
+            blocked[offset as usize..(offset + size) as usize].fill(true);
+        }
+        m.release_range(0x1028, 0).unwrap();
+        assert!(m.release_range(0x1020, 4).is_err());
+        for offset in 0..=256 {
+            for size in 0..=24 {
+                let end = offset + size;
+                let valid = end <= 256 && (size == 0 || !blocked[offset..end].iter().any(|&b| b));
+                assert_eq!(
+                    m.read(0x1000 + offset as u32, size).is_ok(),
+                    valid,
+                    "offset={offset},size={size}"
+                );
+            }
+        }
+        assert!(m.read(u32::MAX, 2).is_err());
+    }
+    #[test]
+    fn permissions_bss_and_overlap_are_enforced() {
+        let mut m = Memory::default();
+        m.map(0x1000, 16, Permission::ReadOnly, "image", &[7, 8])
+            .unwrap();
+        assert_eq!(m.read32(0x1000).unwrap(), 0x807);
+        assert!(m.write8(0x1000, 9).is_err());
+        assert!(m
+            .map(0x100f, 16, Permission::ReadWrite, "overlap", &[])
+            .is_err());
+        assert!(m.read8(0).is_err());
+        assert!(m.read32(u32::MAX).is_err());
+    }
+    #[test]
+    fn simultaneous_audio_leases_preserve_independent_bytes_and_lifetimes() {
+        let mut m = Memory::default();
+        let a = m.lease_audio_lock(&[1, 2, 3, 4]).unwrap();
+        let b = m.lease_audio_lock(&[5, 6, 7, 8]).unwrap();
+        assert_ne!(a, b);
+        m.write32(a, 0xaabbccdd).unwrap();
+        assert_eq!(m.read(b, 4).unwrap(), [5, 6, 7, 8]);
+        m.unmap_audio_lock_at(a, 4).unwrap();
+        assert!(m.read8(a).is_err());
+        assert_eq!(m.read(b, 4).unwrap(), [5, 6, 7, 8]);
+        assert_eq!(m.lease_audio_lock(&[9; 4]).unwrap(), a);
+        assert_eq!(m.read(b, 4).unwrap(), [5, 6, 7, 8]);
+    }
+    #[test]
+    fn audio_lease_capacity_is_bounded_without_overwriting_live_locks() {
+        let mut m = Memory::default();
+        let baseline = m.mapped_bytes();
+        let mut bases = Vec::new();
+        for i in 0..8 {
+            bases.push(m.lease_audio_lock(&[i; 8]).unwrap());
+        }
+        assert!(m.lease_audio_lock(&[9; 8]).is_err());
+        for (i, b) in bases.into_iter().enumerate() {
+            assert_eq!(m.read(b, 8).unwrap(), [i as u8; 8]);
+            m.unmap_audio_lock_at(b, 8).unwrap();
+        }
+        assert_eq!(m.mapped_bytes(), baseline);
+    }
+    #[test]
+    fn audio_lease_release_rejects_partial_and_foreign_regions() {
+        let mut m = Memory::default();
+        let a = m.lease_audio_lock(&[1; 8]).unwrap();
+        assert!(m.unmap_audio_lock_at(a + 1, 7).is_err());
+        assert!(m.unmap_audio_lock_at(a, 7).is_err());
+        assert!(m.unmap_audio_lock_at(TEXTURE_LOCK_SHADOW, 8).is_err());
+        assert_eq!(m.read(a, 8).unwrap(), [1; 8]);
+        m.unmap_audio_lock_at(a, 8).unwrap();
+        assert!(m.unmap_audio_lock_at(a, 8).is_err());
+    }
+    #[test]
+    fn callback_mapping_removal_is_exact_and_releases_budget() {
+        let mut m = Memory::default();
+        m.map(0x1000, 580, Permission::ReadOnly, "own callback", &[1, 2])
+            .unwrap();
+        assert!(m.unmap_readonly(0x1001, 579).is_err());
+        assert_eq!(m.mapped_bytes(), 580);
+        m.unmap_readonly(0x1000, 580).unwrap();
+        assert_eq!(m.mapped_bytes(), 0);
+        assert!(m.read8(0x1000).is_err());
+        m.map(0x1000, 580, Permission::ReadWrite, "own writable", &[])
+            .unwrap();
+        assert!(m.unmap_readonly(0x1000, 580).is_err());
+    }
+    #[test]
+    fn audio_shadow_is_temporary_bounded_and_cannot_remove_other_regions() {
+        let mut m = Memory::default();
+        assert!(m.map_audio_lock(&[]).is_err());
+        m.map_audio_lock(&[1, 2, 3, 4]).unwrap();
+        assert!(m.map_audio_lock(&[0; 4]).is_err());
+        assert!(m.unmap_audio_lock(3).is_err());
+        m.write32(crate::audio::LOCK_SHADOW, 7).unwrap();
+        m.unmap_audio_lock(4).unwrap();
+        assert!(m.read32(crate::audio::LOCK_SHADOW).is_err());
+        m.map(
+            crate::audio::LOCK_SHADOW,
+            4,
+            Permission::ReadWrite,
+            "unrelated",
+            &[],
+        )
+        .unwrap();
+        assert!(m.unmap_audio_lock(4).is_err());
+    }
+    #[test]
+    fn texture_shadow_is_bounded_exact_and_disjoint_from_audio() {
+        let mut m = Memory::default();
+        assert!(m.map_texture_lock(&[]).is_err());
+        m.map_texture_lock(&[1, 2, 3, 4]).unwrap();
+        m.map_audio_lock(&[9, 8]).unwrap();
+        assert!(m.map_texture_lock(&[0; 4]).is_err());
+        assert!(m.unmap_texture_lock(3).is_err());
+        assert!(m.write32(TEXTURE_LOCK_SHADOW + 2, 0).is_err());
+        m.unmap_texture_lock(4).unwrap();
+        assert!(m.read8(TEXTURE_LOCK_SHADOW).is_err());
+        assert_eq!(m.read(crate::audio::LOCK_SHADOW, 2).unwrap(), [9, 8]);
+        assert!(m.unmap_texture_lock(4).is_err());
+    }
+    #[test]
+    fn failed_write_does_not_modify_partial_destination() {
+        let mut m = Memory::default();
+        m.map(0x2000, 4, Permission::ReadWrite, "stack", &[1, 2, 3, 4])
+            .unwrap();
+        assert!(m.write32(0x2002, 0).is_err());
+        assert_eq!(m.read(0x2000, 4).unwrap(), &[1, 2, 3, 4]);
+    }
+}
+
+#[cfg(test)]
+mod quarantine_fast_tests {
+    use super::*;
+    #[test]
+    fn fast_quarantine_bounds_match_exhaustive_interval_lookup() {
+        let mut m = Memory::default();
+        m.map(0x1000, 0x40000, Permission::ReadWrite, "test", &[])
+            .unwrap();
+        for i in 0..128 {
+            m.release_range(0x10000 + i * 1024, 17 + i % 13).unwrap();
+        }
+        for i in (0..128).step_by(3) {
+            m.reactivate_range(0x10000 + i * 1024, 17 + i % 13).unwrap();
+        }
+        for a in (0xff0..0x41010).step_by(7) {
+            for n in [0usize, 1, 2, 4, 17, 1025] {
+                let end = a as u64 + n as u64;
+                let expected = a >= 0x1000
+                    && end <= 0x41000
+                    && (n == 0
+                        || !m.released.iter().any(|&(b, len)| {
+                            (a as u64) < (b as u64 + len as u64) && (b as u64) < end
+                        }));
+                assert_eq!(m.read(a, n).is_ok(), expected, "address{a:x} size{n}");
+            }
+        }
+        for a in [0xfffffff0u32, 0xffffffff] {
+            assert!(m.read(a, 32).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod quarantine_page_tests {
+    use super::*;
+    fn matches_model(m: &Memory, address: u32, size: usize) {
+        let end = u64::from(address) + size as u64;
+        let expected = if end > (1u64 << 32) {
+            Err(format!("Guest address wraps: {address:08x}+{size}"))
+        } else if size != 0
+            && m.released.iter().any(|&(b, n)| {
+                u64::from(address) < u64::from(b) + u64::from(n) && u64::from(b) < end
+            })
+        {
+            Err("Access after guest release is outside the bounded allocator contract".into())
+        } else {
+            m.regions
+                .iter()
+                .enumerate()
+                .find_map(|(i, r)| {
+                    (address >= r.base && end <= u64::from(r.base) + r.bytes.len() as u64)
+                        .then_some((i, (address.wrapping_sub(r.base)) as usize))
+                })
+                .ok_or_else(|| {
+                    format!("Unmapped or cross-region guest access: {address:08x}+{size}")
+                })
+        };
+        assert_eq!(
+            m.locate(address, size),
+            expected,
+            "at{address:08x} size{size}"
+        );
+    }
+    #[test]
+    fn page_filter_tracks_cross_page_release_partial_reactivation_and_last_address() {
+        let mut m = Memory::default();
+        m.map(0x10000, 0x40000, Permission::ReadWrite, "fixture", &[])
+            .unwrap();
+        m.map(0xffff0000, 0x10000, Permission::ReadWrite, "last", &[])
+            .unwrap();
+        for phase in 0..6 {
+            match phase {
+                0 => {}
+                1 => {
+                    m.release_range(0x1fff8, 32).unwrap();
+                    m.release_range(0x30010, 8).unwrap();
+                    m.release_range(0xfffffffc, 4).unwrap();
+                }
+                2 => m.reactivate_range(0x20000, 8).unwrap(),
+                3 => {
+                    m.reactivate_range(0x1fff8, 8).unwrap();
+                    m.reactivate_range(0x20008, 16).unwrap();
+                }
+                4 => m.reactivate_range(0xfffffffc, 4).unwrap(),
+                _ => m.reactivate_range(0x30010, 8).unwrap(),
+            }
+            for a in [
+                0xffff, 0x10000, 0x1fff0, 0x1fff8, 0x1ffff, 0x20000, 0x20007, 0x20008, 0x20017,
+                0x20018, 0x30000, 0x30010, 0x30018, 0x4ffff, 0x50000, 0xffff0000, 0xfffffff8,
+                0xfffffffc, 0xffffffff,
+            ] {
+                for n in [0, 1, 2, 4, 8, 16, 32, 65536] {
+                    matches_model(&m, a, n);
+                }
+            }
+            if !m.released_pages.is_empty() {
+                for page in [1usize, 2, 3, 4, 65535] {
+                    let start = (page as u64) << 16;
+                    let end = start + 65536;
+                    let marked = m
+                        .released
+                        .iter()
+                        .any(|&(b, n)| u64::from(b) < end && u64::from(b) + u64::from(n) > start);
+                    assert_eq!(m.released_pages[page] != 0, marked);
+                }
+            }
+        }
+        assert!(m.released_pages.iter().all(|v| *v == 0));
+    }
+    #[test]
+    fn region_cache_misses_keep_holes_boundaries_zero_length_and_permissions() {
+        let mut m = Memory::default();
+        m.map(0x1001, 17, Permission::ReadOnly, "one", &[]).unwrap();
+        m.map(0x1020, 23, Permission::ReadWrite, "two", &[])
+            .unwrap();
+        m.release_range(0x1028, 3).unwrap();
+        for a in 0xff0..0x1040 {
+            for n in [0usize, 1, 2, 4, 17, 24] {
+                matches_model(&m, a, n);
+            }
+        }
+        assert!(m.write32(0x1001, 0).is_err());
+        assert!(m.write32(0x1028, 0).is_err());
+        m.reactivate_range(0x1028, 3).unwrap();
+        assert!(m.write32(0x1028, 0).is_ok());
+    }
+
+    #[test]
+    fn shared_page_reindex_preserves_all_owners_and_quarantine() {
+        let mut m = Memory::default();
+        let bases = [0x11000, 0x12000, 0x13000, 0x14000, 0x15000, 0x16000];
+        for base in bases {
+            m.map(base, 0x800, Permission::ReadWrite, "fixture", &[])
+                .unwrap();
+        }
+        m.release_range(0x12008, 8).unwrap();
+        // This insertion shifts every saved region index on the shared page.
+        m.map(0x10100, 0x100, Permission::ReadOnly, "temporary", &[])
+            .unwrap();
+        for remove in [false, true] {
+            if remove {
+                m.unmap_readonly(0x10100, 0x100).unwrap();
+            }
+            for base in [0x10100].into_iter().chain(bases) {
+                for offset in [0, 7, 8, 15, 16, 0x7fc, 0x7ff, 0x800] {
+                    for size in [0, 1, 4, 8, 0x10000] {
+                        matches_model(&m, base + offset, size);
+                    }
+                }
+            }
+        }
+    }
+}

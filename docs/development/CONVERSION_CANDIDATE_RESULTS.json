@@ -1,0 +1,1609 @@
+{
+  "source_sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+  "address": "0x47010c",
+  "cases": 96,
+  "passed": 96,
+  "failures": [],
+  "reference_only": false,
+  "translated_helper_validated": false,
+  "scope": "finite binary64 input, original helper truncates to int64; preserves caller CW/EBP/ESP",
+  "original_unchanged": true,
+  "candidate": {
+    "commit": "837e037f4cde5f077e47033875df48d224185a01",
+    "cases": 96,
+    "passed": 6,
+    "failures": [
+      {
+        "case": 0,
+        "value": 0.0,
+        "control": 127,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 1,
+        "value": -0.0,
+        "control": 127,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 2,
+        "value": 1.5,
+        "control": 127,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 3,
+        "value": -1.5,
+        "control": 127,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 4,
+        "value": 2147483648.0,
+        "control": 127,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 5,
+        "value": -2147483649.0,
+        "control": 127,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 6,
+        "value": 1099511627776.5,
+        "control": 127,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 7,
+        "value": -1099511627776.5,
+        "control": 127,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 127,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 8,
+        "value": 0.0,
+        "control": 1151,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 9,
+        "value": -0.0,
+        "control": 1151,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 10,
+        "value": 1.5,
+        "control": 1151,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 11,
+        "value": -1.5,
+        "control": 1151,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 12,
+        "value": 2147483648.0,
+        "control": 1151,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 13,
+        "value": -2147483649.0,
+        "control": 1151,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 14,
+        "value": 1099511627776.5,
+        "control": 1151,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 15,
+        "value": -1099511627776.5,
+        "control": 1151,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1151,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 16,
+        "value": 0.0,
+        "control": 2175,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 17,
+        "value": -0.0,
+        "control": 2175,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 18,
+        "value": 1.5,
+        "control": 2175,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 19,
+        "value": -1.5,
+        "control": 2175,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 20,
+        "value": 2147483648.0,
+        "control": 2175,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 21,
+        "value": -2147483649.0,
+        "control": 2175,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 22,
+        "value": 1099511627776.5,
+        "control": 2175,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 23,
+        "value": -1099511627776.5,
+        "control": 2175,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2175,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 24,
+        "value": 0.0,
+        "control": 3199,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 25,
+        "value": -0.0,
+        "control": 3199,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 26,
+        "value": 1.5,
+        "control": 3199,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 27,
+        "value": -1.5,
+        "control": 3199,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 28,
+        "value": 2147483648.0,
+        "control": 3199,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 29,
+        "value": -2147483649.0,
+        "control": 3199,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 30,
+        "value": 1099511627776.5,
+        "control": 3199,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 31,
+        "value": -1099511627776.5,
+        "control": 3199,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3199,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3199,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 34,
+        "value": 1.5,
+        "control": 639,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          }
+        }
+      },
+      {
+        "case": 35,
+        "value": -1.5,
+        "control": 639,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          }
+        }
+      },
+      {
+        "case": 40,
+        "value": 0.0,
+        "control": 1663,
+        "differences": {
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 41,
+        "value": -0.0,
+        "control": 1663,
+        "differences": {
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 42,
+        "value": 1.5,
+        "control": 1663,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 43,
+        "value": -1.5,
+        "control": 1663,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 44,
+        "value": 2147483648.0,
+        "control": 1663,
+        "differences": {
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 45,
+        "value": -2147483649.0,
+        "control": 1663,
+        "differences": {
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 46,
+        "value": 1099511627776.5,
+        "control": 1663,
+        "differences": {
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 47,
+        "value": -1099511627776.5,
+        "control": 1663,
+        "differences": {
+          "saved_control": {
+            "expected": 1663,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 48,
+        "value": 0.0,
+        "control": 2687,
+        "differences": {
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 49,
+        "value": -0.0,
+        "control": 2687,
+        "differences": {
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 50,
+        "value": 1.5,
+        "control": 2687,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 51,
+        "value": -1.5,
+        "control": 2687,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 52,
+        "value": 2147483648.0,
+        "control": 2687,
+        "differences": {
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 53,
+        "value": -2147483649.0,
+        "control": 2687,
+        "differences": {
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 54,
+        "value": 1099511627776.5,
+        "control": 2687,
+        "differences": {
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 55,
+        "value": -1099511627776.5,
+        "control": 2687,
+        "differences": {
+          "saved_control": {
+            "expected": 2687,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 56,
+        "value": 0.0,
+        "control": 3711,
+        "differences": {
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 57,
+        "value": -0.0,
+        "control": 3711,
+        "differences": {
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 58,
+        "value": 1.5,
+        "control": 3711,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 59,
+        "value": -1.5,
+        "control": 3711,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 60,
+        "value": 2147483648.0,
+        "control": 3711,
+        "differences": {
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 61,
+        "value": -2147483649.0,
+        "control": 3711,
+        "differences": {
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 62,
+        "value": 1099511627776.5,
+        "control": 3711,
+        "differences": {
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 63,
+        "value": -1099511627776.5,
+        "control": 3711,
+        "differences": {
+          "saved_control": {
+            "expected": 3711,
+            "observed": 639
+          }
+        }
+      },
+      {
+        "case": 64,
+        "value": 0.0,
+        "control": 895,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 65,
+        "value": -0.0,
+        "control": 895,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 66,
+        "value": 1.5,
+        "control": 895,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 67,
+        "value": -1.5,
+        "control": 895,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 68,
+        "value": 2147483648.0,
+        "control": 895,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 69,
+        "value": -2147483649.0,
+        "control": 895,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 70,
+        "value": 1099511627776.5,
+        "control": 895,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 71,
+        "value": -1099511627776.5,
+        "control": 895,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 895,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 72,
+        "value": 0.0,
+        "control": 1919,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 73,
+        "value": -0.0,
+        "control": 1919,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 74,
+        "value": 1.5,
+        "control": 1919,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 75,
+        "value": -1.5,
+        "control": 1919,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 76,
+        "value": 2147483648.0,
+        "control": 1919,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 77,
+        "value": -2147483649.0,
+        "control": 1919,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 78,
+        "value": 1099511627776.5,
+        "control": 1919,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 79,
+        "value": -1099511627776.5,
+        "control": 1919,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 1919,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 80,
+        "value": 0.0,
+        "control": 2943,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 81,
+        "value": -0.0,
+        "control": 2943,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 82,
+        "value": 1.5,
+        "control": 2943,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 83,
+        "value": -1.5,
+        "control": 2943,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 84,
+        "value": 2147483648.0,
+        "control": 2943,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 85,
+        "value": -2147483649.0,
+        "control": 2943,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 86,
+        "value": 1099511627776.5,
+        "control": 2943,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 87,
+        "value": -1099511627776.5,
+        "control": 2943,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 2943,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 88,
+        "value": 0.0,
+        "control": 3967,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 89,
+        "value": -0.0,
+        "control": 3967,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 90,
+        "value": 1.5,
+        "control": 3967,
+        "differences": {
+          "eax": {
+            "expected": 1,
+            "observed": 2
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 91,
+        "value": -1.5,
+        "control": 3967,
+        "differences": {
+          "eax": {
+            "expected": 4294967295,
+            "observed": 4294967294
+          },
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 92,
+        "value": 2147483648.0,
+        "control": 3967,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 93,
+        "value": -2147483649.0,
+        "control": 3967,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 94,
+        "value": 1099511627776.5,
+        "control": 3967,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      },
+      {
+        "case": 95,
+        "value": -1099511627776.5,
+        "control": 3967,
+        "differences": {
+          "defined_flags": {
+            "expected": 4,
+            "observed": 0
+          },
+          "saved_control": {
+            "expected": 3967,
+            "observed": 639
+          },
+          "temporary_control": {
+            "expected": 3967,
+            "observed": 3711
+          }
+        }
+      }
+    ],
+    "limitation": "Candidate has no caller CW state; comparison includes observable saved CW memory, not an invented CW implementation"
+  }
+}

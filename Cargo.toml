@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/rbo-recomp", "crates/rbo-x87-experiment", "crates/rbo-bridge-experiment", "crates/rbo-runtime", "crates/rbo-host-win32", "crates/rbo-numeric-x87", "crates/rbo-render-vulkan", "crates/rbo-diagnostics", "crates/rbo-update"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"
+version = "0.2.0"
+
+[profile.release]
+overflow-checks = true

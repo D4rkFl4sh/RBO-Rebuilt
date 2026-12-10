@@ -1,0 +1,53 @@
+// Bounded real window procedure AOT probe; not game startup.
+mod generated;
+use rbo_runtime::{Machine,Host,Request,Result,services::Reply,image::{load_image,digest},machine::CALLBACK_RETURN};
+use std::{io::Read,path::Path};
+struct ReferenceHost;
+impl Host for ReferenceHost {
+    fn invoke(&mut self,request:&Request)->Result<Reply>{match request {
+        Request::DefWindowProc{..}=>Ok(Reply::value(0x87654321)),
+        Request::ShowCursor{..}=>Ok(Reply::value(1)),
+        Request::PostQuitMessage{..}=>Ok(Reply::value(0)),
+        _=>Err(format!("Unexpected callback test service {request:?}")),
+    }}
+}
+fn main(){if let Err(e)=run(){eprintln!("Window procedure probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()> {
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    let native_engine=std::env::args().nth(1).as_deref()==Some("--native-engine-probe");
+    if native_engine || std::env::args().nth(1).as_deref()==Some("--native-probe") {
+        let(memory,image)=load_image(&root.join("image"))?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+        m.memory.write(0x26AB018,&vec![0;0x2118])?;
+        if native_engine {m.memory.write32(0x26ab018,0x438d70)?;m.memory.write32(0xd7d104,1)?;m.memory.write32(0x4940b0,1)?;}
+        let mut messages=vec![(0x8001,0,0),(0x200,0,0xFEDC1234),(0x201,1,0x80007FFF),(0x202,0,0x0001FFFF),(0x100,0x41,0)];
+        if native_engine {messages.push((0x1c,1,0));}
+        let(m,observations)=rbo_host_win32::callback_probe::probe_window_procedure(m,generated::dispatch,0x46DD70,&messages)?;
+        println!("{}",serde_json::json!({"game_started":false,"scope":"real AOT WndProc via own message-only window; scalar messages only","handler_installed":native_engine,"handler_flags":[m.memory.read32(0xd7d0fc)?,m.memory.read32(0xd7d100)?],"messages":observations.iter().map(|v|serde_json::json!({"message":v.message,"value":v.value,"state_restored":v.interrupted_state_restored})).collect::<Vec<_>>(),"services":m.services,"memory_sha256":digest(m.memory.read(0x26AB018,0x2118)?)}));
+        return Ok(());
+    }
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;
+    let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;
+    let mut observations=vec![];
+    for case in cases.as_array().ok_or("Expected case array")? {
+        let(memory,image)=load_image(&root.join("image"))?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+        m.memory.write(0x26AB018,&vec![0;0x2118])?;
+        for patch in case["patches"].as_array().ok_or("Missing patches")? {
+            let address=patch[0].as_u64().ok_or("Invalid patch address")? as u32;
+            let value=patch[1].as_u64().ok_or("Invalid patch value")? as u32;
+            m.memory.write32(address,value)?;
+        }
+        let args=case["args"].as_array().ok_or("Missing args")?.iter().map(|v|v.as_u64().map(|v|v as u32).ok_or("Invalid callback argument".into())).collect::<Result<Vec<u32>>>()?;
+        if args.len()!=4{return Err("Expected four callback arguments".into());}
+        let saved=m.begin_callback(0x46DD70,&args)?;
+        let report=m.run(generated::dispatch,CALLBACK_RETURN,&mut ReferenceHost)?;
+        let memory=digest(m.memory.read(0x26AB018,0x2118)?);
+        let value=m.end_callback(saved,true)?;
+        observations.push(serde_json::json!({"value":value,"registers":report.registers,"flags":report.flags,"handler_state":[m.memory.read32(0xd7d104)?,m.memory.read32(0xd7d108)?,m.memory.read32(0xd7d0fc)?,m.memory.read32(0xd7d100)?],"memory_sha256":memory,"services":m.services}));
+    }
+    println!("{}",serde_json::to_string(&observations).map_err(|e|e.to_string())?);Ok(())
+}

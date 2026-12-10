@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-23",
+  "phase": "F3",
+  "earned": 15,
+  "denominator": 15,
+  "accepted_scope": "Bounded native execution context and minimum services, not title startup/gameplay",
+  "source_sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+  "final_build": "out/f3-init/engine-i4-final-20261123-001",
+  "aot_functions": 288,
+  "prefix_stop": "0x439D10",
+  "rust_tests_passed": 104,
+  "python_tests_passed": 10,
+  "explicit_local_audio_test_passed": true,
+  "integration_cases_passed": 33,
+  "integration_cases_total": 33,
+  "integration_reports": [
+    {
+      "report": "i4-composition-normal-differential-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-composition-fault-buffer-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-composition-fault-notify-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-composition-fault-positions-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-composition-fault-thread-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-graphics-fault-primary-surface-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-graphics-fault-render-buffer-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-graphics-fault-depth-surface-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-graphics-fault-device-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-graphics-fault-transform-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-graphics-fault-viewport-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "final_create_failure_revision_rechecks": [
+    {
+      "report": "i4-final-composition-normal-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    },
+    {
+      "report": "i4-final-composition-thread-fault-20261123-001/results.json",
+      "passed": 3,
+      "total": 3
+    }
+  ],
+  "source_inventory_files": 183,
+  "source_inventory_matches_previous_checkpoint": true,
+  "source_inventory_report": "out/f3-init/source-audit-f3-final-20261123-001.json",
+  "intentional_differences": [
+    "Approved FOB destroyed-context guard",
+    "Approved obsolete update-notice omission",
+    "Reviewed Direct3D7 to Direct3D9 platform facade"
+  ],
+  "game_started": false,
+  "verified_playable_progress_percent": 0,
+  "next_phase": "F4"
+}

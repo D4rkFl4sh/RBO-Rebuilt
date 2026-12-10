@@ -1,0 +1,300 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16",
+  "synthetic_only": true,
+  "gameplay_supported": false,
+  "fixture_sha256": "60b1af19a00b2a5509aef137a86e67bdcb8452981b26e376f3907f98ebf6446c",
+  "oracle": {
+    "engine": "Unicorn 2.1.4 x86-32",
+    "cases": {
+      "constant": {
+        "state": {
+          "eax": 42,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 0,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "wrap32": {
+        "state": {
+          "eax": 0,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 85,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "carry_adc": {
+        "state": {
+          "eax": 1,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 0,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "signed_branch": {
+        "state": {
+          "eax": 1,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 2068,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "stack_and_memory": {
+        "state": {
+          "eax": 42,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179660,
+          "ebp": 0,
+          "flags": 16,
+          "memory": 42
+        },
+        "flag_mask": 2261
+      },
+      "loop": {
+        "state": {
+          "eax": 15,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 68,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "direct_call": {
+        "state": {
+          "eax": 42,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 0,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "indirect_call": {
+        "state": {
+          "eax": 42,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 0,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "byte_width": {
+        "state": {
+          "eax": 305419776,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 85,
+          "memory": 0
+        },
+        "flag_mask": 2261
+      },
+      "rotate_memory": {
+        "state": {
+          "eax": 573785105,
+          "ebx": 0,
+          "ecx": 0,
+          "edx": 0,
+          "esi": 0,
+          "edi": 1052672,
+          "esp": 1179652,
+          "ebp": 0,
+          "flags": 1,
+          "memory": 573785105
+        },
+        "flag_mask": 213
+      }
+    }
+  },
+  "translators": {
+    "theseus": {
+      "translation_seconds": 0.078,
+      "build_and_run_seconds": 16.328,
+      "cases": [
+        {
+          "case": "constant",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "wrap32",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 85,
+              "observed": 69
+            }
+          }
+        },
+        {
+          "case": "carry_adc",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "signed_branch",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 2068,
+              "observed": 2052
+            }
+          }
+        },
+        {
+          "case": "stack_and_memory",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 16,
+              "observed": 0
+            }
+          }
+        },
+        {
+          "case": "loop",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "direct_call",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "indirect_call",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "byte_width",
+          "passed": false,
+          "differences": {
+            "flags": {
+              "expected": 85,
+              "observed": 69
+            }
+          }
+        },
+        {
+          "case": "rotate_memory",
+          "passed": true,
+          "differences": {}
+        }
+      ],
+      "passed": 6,
+      "total": 10
+    },
+    "pcrecomp": {
+      "translation_seconds": null,
+      "build_and_run_seconds": 0.875,
+      "cases": [
+        {
+          "case": "constant",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "wrap32",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "carry_adc",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "signed_branch",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "stack_and_memory",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "loop",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "direct_call",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "indirect_call",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "byte_width",
+          "passed": true,
+          "differences": {}
+        },
+        {
+          "case": "rotate_memory",
+          "passed": true,
+          "differences": {}
+        }
+      ],
+      "passed": 10,
+      "total": 10
+    }
+  }
+}

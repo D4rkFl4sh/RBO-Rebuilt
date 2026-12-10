@@ -1,0 +1,38 @@
+// Own harness around source resolver and member reader. No game instructions at runtime.
+mod generated;
+use rbo_runtime::{Machine,Result,image::{load_image,digest},machine::INITIAL_SP};
+use std::{io::Read,path::Path};
+const BASE:u32=0x72000000;
+fn frame(m:&mut Machine,args:&[u32])->Result<()>{m.regs[4]=INITIAL_SP;m.memory.write32(INITIAL_SP,0xfffffffe)?;for (i,v) in args.iter().enumerate(){m.memory.write32(INITIAL_SP+4+i as u32*4,*v)?;}Ok(())}
+fn main(){if let Err(e)=run(){eprintln!("Resource read failed: {e}");std::process::exit(1);}}
+fn run()->Result<()>{
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Manifest changed".into());}
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;let mut output=vec![];
+    for case in cases.as_array().ok_or("Expected cases")?{
+        let(memory,image)=load_image(&root.join("image"))?;let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+        m.memory.map(BASE,0x20000,rbo_runtime::Permission::ReadWrite,"own resource fixture",&[])?;
+        let name=case["name"].as_str().ok_or("Missing name")?;if !name.is_ascii() || name.len()>512{return Err("Invalid resource name".into());}m.memory.write(BASE,name.as_bytes())?;
+        let archives=case["archives"].as_array().ok_or("Missing archives")?;if archives.len()>3{return Err("Fixture archive cap".into());}
+        m.memory.write32(0xab2224,archives.len() as u32)?;m.memory.write32(0xab2228,BASE+0x500)?;m.memory.write32(0xab222c,BASE+0x1000)?;
+        for (slot,archive) in archives.iter().enumerate(){
+            let descriptor=BASE+0x1000+slot as u32*36;let directory=BASE+0x2000+slot as u32*0x4000;
+            let path=archive["path"].as_str().ok_or("Missing archive path")?;if !path.is_ascii() || path.len()>259{return Err("Invalid archive path".into());}m.memory.write(BASE+0x504+slot as u32*264,path.as_bytes())?;
+            let entries=archive["entries"].as_array().ok_or("Missing entries")?;if entries.len()>200{return Err("Fixture entry cap".into());}
+            m.memory.write32(descriptor+12,archive["flags"].as_u64().unwrap_or(1) as u32)?;m.memory.write32(descriptor+16,entries.len() as u32)?;m.memory.write32(descriptor+24,directory)?;
+            for (index,entry) in entries.iter().enumerate(){let at=directory+index as u32*68;let name=entry["name"].as_str().ok_or("Missing member")?;if !name.is_ascii() || name.len()>55{return Err("Invalid member".into());}m.memory.write(at,name.as_bytes())?;m.memory.write32(at+60,entry["offset"].as_u64().ok_or("Missing offset")? as u32)?;m.memory.write32(at+64,entry["size"].as_u64().ok_or("Missing size")? as u32)?;}
+        }
+        let mut host=rbo_host_win32::NativeHost::new(Some(Path::new(case["root"].as_str().ok_or("Missing fixture root")?)))?;
+        frame(&mut m,&[BASE+0x300])?;m.pc=0x423a70;m.run(generated::dispatch,0xfffffffe,&mut host)?;
+        frame(&mut m,&[BASE+0x300,BASE])?;m.pc=0x423aa0;let resolve=m.run(generated::dispatch,0xfffffffe,&mut host)?;
+        let descriptor=m.memory.read(BASE+0x300,36)?.to_vec();let mut reads=vec![];
+        if resolve.registers[0]<=1 {
+            let counts=case["reads"].as_array().ok_or("Missing reads")?;
+            for count in counts{let count=count.as_u64().ok_or("Invalid count")? as u32;if count>4096{return Err("Read cap".into());}m.memory.write(BASE+0x10000,&[0xa5;4096])?;
+                frame(&mut m,&[BASE+0x300,BASE+0x10000,count])?;m.pc=0x423c60;let read=m.run(generated::dispatch,0xfffffffe,&mut host)?;
+                reads.push(serde_json::json!({"report":read,"bytes":m.memory.read(BASE+0x10000,4096)?,"position":m.memory.read32(BASE+0x31c)?,"count":m.memory.read32(BASE+0x320)?}));}
+        }
+        output.push(serde_json::json!({"resolve":resolve,"descriptor":descriptor,"reads":reads,"services":m.services}));
+    }
+    println!("{}",serde_json::to_string(&output).map_err(|e|e.to_string())?);Ok(())
+}

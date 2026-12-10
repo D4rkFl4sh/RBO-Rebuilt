@@ -1,0 +1,1056 @@
+{
+  "schema_version": 1,
+  "consulted_on": "2026-11-16",
+  "scope": "DOS and Win32 static recompilation research; documentary review and selective code inspection only; no third-party project executed",
+  "repository_count": 22,
+  "pinned_file_count": 90,
+  "repositories": [
+    {
+      "repository": "evmar/theseus",
+      "url": "https://github.com/evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "apache-2.0",
+        "name": "Apache License 2.0",
+        "spdx_id": "Apache-2.0",
+        "url": "https://api.github.com/licenses/apache-2.0",
+        "node_id": "MDc6TGljZW5zZTI="
+      },
+      "pushed_at": "2026-11-06T19:02:17Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "M-HT/SR",
+      "url": "https://github.com/M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "default_branch": "master",
+      "archived": false,
+      "license_api": null,
+      "pushed_at": "2026-08-27T18:37:42Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "url": "https://github.com/sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-11-14T13:49:59Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "notaz/ia32rtools",
+      "url": "https://github.com/notaz/ia32rtools",
+      "commit": "75b4a70dafd7faf3c27b963fa8e67462538f91d4",
+      "default_branch": "master",
+      "archived": false,
+      "license_api": {
+        "key": "bsd-3-clause",
+        "name": "BSD 3-Clause \"New\" or \"Revised\" License",
+        "spdx_id": "BSD-3-Clause",
+        "url": "https://api.github.com/licenses/bsd-3-clause",
+        "node_id": "MDc6TGljZW5zZTU="
+      },
+      "pushed_at": "2015-11-28T16:24:29Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "sp00nznet/encarta",
+      "url": "https://github.com/sp00nznet/encarta",
+      "commit": "349f39f2aa30bf76f3435c19af15c1dea3778f5a",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-10-22T05:14:23Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "codepdbh/nfsu2-recompiled",
+      "url": "https://github.com/codepdbh/nfsu2-recompiled",
+      "commit": "defb614e6b636a69b6b2f3ee2bca43f0e54bd38e",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": null,
+      "pushed_at": "2026-11-13T21:21:53Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "sp00nznet/crazytaxi-recomp",
+      "url": "https://github.com/sp00nznet/crazytaxi-recomp",
+      "commit": "b71881cfda79688d949a34c55d9f44dddf3dd754",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-11-14T13:08:43Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "sp00nznet/tribes2-recomp",
+      "url": "https://github.com/sp00nznet/tribes2-recomp",
+      "commit": "17097418dea23888131067acc547303289d26409",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-11-14T05:00:08Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "sp00nznet/jazz-recomp",
+      "url": "https://github.com/sp00nznet/jazz-recomp",
+      "commit": "cb89e1665d61dfbaec4c379576ee0770b0b27ad5",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-11-14T13:50:01Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "lifting-bits/remill",
+      "url": "https://github.com/lifting-bits/remill",
+      "commit": "66c488c9911fd9b368e4d0c9647d74239f8bba8b",
+      "default_branch": "master",
+      "archived": false,
+      "license_api": {
+        "key": "apache-2.0",
+        "name": "Apache License 2.0",
+        "spdx_id": "Apache-2.0",
+        "url": "https://api.github.com/licenses/apache-2.0",
+        "node_id": "MDc6TGljZW5zZTI="
+      },
+      "pushed_at": "2026-11-10T22:51:27Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "lifting-bits/mcsema",
+      "url": "https://github.com/lifting-bits/mcsema",
+      "commit": "26368053f761be05dab708bc28fb97090c64b2be",
+      "default_branch": "master",
+      "archived": true,
+      "license_api": {
+        "key": "agpl-3.0",
+        "name": "GNU Affero General Public License v3.0",
+        "spdx_id": "AGPL-3.0",
+        "url": "https://api.github.com/licenses/agpl-3.0",
+        "node_id": "MDc6TGljZW5zZTE="
+      },
+      "pushed_at": "2022-04-26T13:43:28Z",
+      "tree_truncated": false
+    },
+    {
+      "repository": "sp00nznet/redalert2-recomp",
+      "url": "https://github.com/sp00nznet/redalert2-recomp",
+      "commit": "4ecdea4dd12729696d5fe0a4296c49202695bc3e",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-10-28T07:36:29Z"
+    },
+    {
+      "repository": "sp00nznet/tiberiansun-recomp",
+      "url": "https://github.com/sp00nznet/tiberiansun-recomp",
+      "commit": "baa27b7a593eb20a71f598ef7e1fb5f3f6faa8cb",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2026-10-21T21:26:14Z"
+    },
+    {
+      "repository": "sp00nznet/civ3",
+      "url": "https://github.com/sp00nznet/civ3",
+      "commit": "672038e48cb295b703a4ab87aa93ce4acd822614",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "other",
+        "name": "Other",
+        "spdx_id": "NOASSERTION",
+        "url": null,
+        "node_id": "MDc6TGljZW5zZTA="
+      },
+      "pushed_at": "2026-11-03T17:31:13Z"
+    },
+    {
+      "repository": "codepdbh/nfsu1-recompiled",
+      "url": "https://github.com/codepdbh/nfsu1-recompiled",
+      "commit": "07dadcf1097b1b3ca47efd6f0a35d14f3080fbd3",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": null,
+      "pushed_at": "2026-11-13T21:22:05Z"
+    },
+    {
+      "repository": "ACR-GD/quarantine-recomp",
+      "url": "https://github.com/ACR-GD/quarantine-recomp",
+      "commit": "bed657fca42f7590764ad61c1892a76ffa484159",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": null,
+      "pushed_at": "2026-11-04T04:22:28Z"
+    },
+    {
+      "repository": "k4zmu2a/SpaceCadetPinball",
+      "url": "https://github.com/k4zmu2a/SpaceCadetPinball",
+      "commit": "cb9b7b886244a27773f66b0b19fdc2998392565e",
+      "default_branch": "master",
+      "archived": false,
+      "license_api": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdx_id": "MIT",
+        "url": "https://api.github.com/licenses/mit",
+        "node_id": "MDc6TGljZW5zZTEz"
+      },
+      "pushed_at": "2024-08-21T06:56:55Z"
+    },
+    {
+      "repository": "evmar/retrowin32",
+      "url": "https://github.com/evmar/retrowin32",
+      "commit": "7c9243072755da54054bcaa9e1351371af638ded",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "apache-2.0",
+        "name": "Apache License 2.0",
+        "spdx_id": "Apache-2.0",
+        "url": "https://api.github.com/licenses/apache-2.0",
+        "node_id": "MDc6TGljZW5zZTI="
+      },
+      "pushed_at": "2026-05-11T16:25:54Z"
+    },
+    {
+      "repository": "mkalkhoven-po/wolf3d-x64",
+      "url": "https://github.com/mkalkhoven-po/wolf3d-x64",
+      "commit": "68084da3ad47e175bffb05a2239304b82c4a561b",
+      "default_branch": "main",
+      "archived": false,
+      "license_api": {
+        "key": "gpl-2.0",
+        "name": "GNU General Public License v2.0",
+        "spdx_id": "GPL-2.0",
+        "url": "https://api.github.com/licenses/gpl-2.0",
+        "node_id": "MDc6TGljZW5zZTg="
+      },
+      "pushed_at": "2026-11-03T22:22:09Z"
+    },
+    {
+      "repository": "j0braun/overbright",
+      "url": "https://github.com/j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "default_branch": "main",
+      "license_declared": "GPL-3.0-or-later",
+      "review_scope": "Documentary and selected source inspection; not built or run"
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "url": "https://github.com/N0zoM1z0/th04",
+      "commit": "d21200a0605c1e65f507847e98840f4acffb4024",
+      "default_branch": "main",
+      "license_declared": "MIT",
+      "review_scope": "Documentary and selected source inspection; not installed, built or run",
+      "additional_branches": [
+        {
+          "branch": "port/modern-64",
+          "commit": "1ba710725be2f8cf6229985bf59d494e61063797"
+        }
+      ]
+    },
+    {
+      "repository": "morluto/rea",
+      "url": "https://github.com/morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "default_branch": "main",
+      "license_declared": "MIT",
+      "review_scope": "Documentary and selected source inspection; not installed, built or run",
+      "additional_branches": []
+    }
+  ],
+  "files": [
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/README.md",
+      "sha256": "0ca5b35360296d61b4e11af535b97b744f6c56e5ca28de1de101d1bf3442aa38",
+      "bytes": 1707
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "doc/development.md",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/doc/development.md",
+      "sha256": "46d02cf710cd9f375d183d000c8f5a36a5b1ba86768d9836a687ad9d9c5a9278",
+      "bytes": 1091
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "runtime/src/memory.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/runtime/src/memory.rs",
+      "sha256": "7534dde0ee8e3c258646f2056b2b8548cec0d4c7d5ff5c41977ed284a947e078",
+      "bytes": 5227
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "runtime/src/machine.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/runtime/src/machine.rs",
+      "sha256": "922a13a36d21b88325af08e26fa7f49d5be4da616615b89718f39406016fcf7a",
+      "bytes": 6297
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "runtime/src/fpu.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/runtime/src/fpu.rs",
+      "sha256": "10d9491e841acbed2095ba46e22962725ecf211f6790b22330f4b005e864ebda",
+      "bytes": 4593
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "runtime/src/flags.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/runtime/src/flags.rs",
+      "sha256": "d13ff6b98fca1c0936192605f045809e88662eb78a0168e2e3832ad61bd51da0",
+      "bytes": 686
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "tc/src/lib.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/tc/src/lib.rs",
+      "sha256": "61d73c0a3e87de6700aed62420d5bb6b8c0883a33d869ec131498d2d40d4d398",
+      "bytes": 10359
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "tc/src/gather/mod.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/tc/src/gather/mod.rs",
+      "sha256": "0abc2d08e642625bc900ac91bfdd6cfb44b134cab17e263a46da7c2831338ff0",
+      "bytes": 12918
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "tc/src/codegen/mod.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/tc/src/codegen/mod.rs",
+      "sha256": "ddd258f962bf12d81687c0a6196e1905901cfaef33a3e784bf520f4d57896f2c",
+      "bytes": 20702
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "win32/winapi/src/ddraw/ddraw7.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/win32/winapi/src/ddraw/ddraw7.rs",
+      "sha256": "f64eb65a386d6d3182a69443ea27441e38ac2d93d37007f34564480bb8c0c59c",
+      "bytes": 18924
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "win32/winapi/src/dinput.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/win32/winapi/src/dinput.rs",
+      "sha256": "e16a992cef6d13e960a5c081767f4b99bae9547882537afcdd7ee17caca7e62e",
+      "bytes": 15451
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "win32/winapi/src/dsound.rs",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/win32/winapi/src/dsound.rs",
+      "sha256": "4e114aa9b1bbb8d721405a3e939c0e89ac7d60980310868cdc965a6553b11311",
+      "bytes": 34235
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "host/Cargo.toml",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/host/Cargo.toml",
+      "sha256": "98f82077454d14305478c9b3dc5897000a8191842e403f3d7b67a8908b73ea96",
+      "bytes": 559
+    },
+    {
+      "repository": "evmar/theseus",
+      "commit": "33ca29dc44cb914f7443aa5df90e8081820d1f67",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/evmar/theseus/33ca29dc44cb914f7443aa5df90e8081820d1f67/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/README.md",
+      "sha256": "f4121e5b62c32799c5f389daa48c8b8b23eea5b7d4f5816669e3770d448cf4be",
+      "bytes": 3518
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "SR/README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/SR/README.md",
+      "sha256": "8db897c4c0db024cf4cc0688adfe876ce82dc6d1cc39bea919cc11033498d28b",
+      "bytes": 1380
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "SRW/README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/SRW/README.md",
+      "sha256": "763805508e183cbe9090ba58f79f37eb47d941ac3ebd42b3435293776c053bef",
+      "bytes": 1351
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "SR-games/README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/SR-games/README.md",
+      "sha256": "0d2efb3040e7b1d03b445e7f4991753ccfcc5d76c31fd3000ddb6a53f1d71da8",
+      "bytes": 7238
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "SRW-games/README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/SRW-games/README.md",
+      "sha256": "8ba4ddbfea4995845d5d7c2002c11cacddf8e68cc124c9d7801aeb5af9b5afdf",
+      "bytes": 2686
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "games/README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/games/README.md",
+      "sha256": "41496c8ebd36a15f7fe283b9488b7b9287c58468144556127021194e0ea5762d",
+      "bytes": 1001
+    },
+    {
+      "repository": "M-HT/SR",
+      "commit": "ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3",
+      "path": "llasm/README.md",
+      "url": "https://raw.githubusercontent.com/M-HT/SR/ac690ddf3010bc3d2c875cb1b5e8da4f53a8d5b3/llasm/README.md",
+      "sha256": "a539ee5965a62f3e4575e5cfc349718f7b685f69ca7f00b0417b07cdbf6e1b3b",
+      "bytes": 171
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/README.md",
+      "sha256": "b2e0a6c91db082fe6246358f5d368d34798bbada0b5b4702cc60b3aea8824b8c",
+      "bytes": 54496
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "docs/PIPELINE.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/docs/PIPELINE.md",
+      "sha256": "32f58a23e7deb8cbf62d5b3cc95705f722d2470996fdecae8143df29df0dc2b7",
+      "bytes": 27247
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "docs/PROJECTS.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/docs/PROJECTS.md",
+      "sha256": "49dd368c74a8146d2e0dba5cb35e809b0b4456f777a454ad45f2bf2781bf7335",
+      "bytes": 42772
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "docs/PORTS.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/docs/PORTS.md",
+      "sha256": "5699b823aba559268af94e916c0bda259bf142ac28db6eb47f210110c213a89d",
+      "bytes": 3861
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "docs/HYBRID.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/docs/HYBRID.md",
+      "sha256": "0bd439aafd01dea9b1315ef98e6a556c668871c558b6f1c8a577a4c7fbd65cae",
+      "bytes": 8986
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "docs/PUBLISHING.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/docs/PUBLISHING.md",
+      "sha256": "eedd5ee6318668d0ce85069420b822dc15e10d718e661d202fc9005deee8864d",
+      "bytes": 4694
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "runtime/win32hle/README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/runtime/win32hle/README.md",
+      "sha256": "fc4191695b9c5e477a0904e11a6392eed96b229f7073ee81ba4b867e3c60411f",
+      "bytes": 11131
+    },
+    {
+      "repository": "sp00nznet/pcrecomp",
+      "commit": "837e037f4cde5f077e47033875df48d224185a01",
+      "path": "tools/lift/lift32_cpu.py",
+      "url": "https://raw.githubusercontent.com/sp00nznet/pcrecomp/837e037f4cde5f077e47033875df48d224185a01/tools/lift/lift32_cpu.py",
+      "sha256": "45a292abe090aea4d67db1a0e84bb0bb78a4921f9a0d4334bf81107bb2f4a5f0",
+      "bytes": 94149
+    },
+    {
+      "repository": "notaz/ia32rtools",
+      "commit": "75b4a70dafd7faf3c27b963fa8e67462538f91d4",
+      "path": "COPYING",
+      "url": "https://raw.githubusercontent.com/notaz/ia32rtools/75b4a70dafd7faf3c27b963fa8e67462538f91d4/COPYING",
+      "sha256": "a3d4b8fe9916ec4a01fde53d251e5592b5d5c12b19a799d92fcc4aa75a9f90cb",
+      "bytes": 1510
+    },
+    {
+      "repository": "notaz/ia32rtools",
+      "commit": "75b4a70dafd7faf3c27b963fa8e67462538f91d4",
+      "path": "tools/translate.c",
+      "url": "https://raw.githubusercontent.com/notaz/ia32rtools/75b4a70dafd7faf3c27b963fa8e67462538f91d4/tools/translate.c",
+      "sha256": "474bddca2cc693b120c39b5a54cbaea95f15aa0913895aaabce8df0f61d98f58",
+      "bytes": 277824
+    },
+    {
+      "repository": "notaz/ia32rtools",
+      "commit": "75b4a70dafd7faf3c27b963fa8e67462538f91d4",
+      "path": "tools/asmproc.c",
+      "url": "https://raw.githubusercontent.com/notaz/ia32rtools/75b4a70dafd7faf3c27b963fa8e67462538f91d4/tools/asmproc.c",
+      "sha256": "90bd629b14ad1fc2fabb3b357c9ed9330a99e3eb14c06b427ad421d5140a7e14",
+      "bytes": 8172
+    },
+    {
+      "repository": "notaz/ia32rtools",
+      "commit": "75b4a70dafd7faf3c27b963fa8e67462538f91d4",
+      "path": "winelib.mak",
+      "url": "https://raw.githubusercontent.com/notaz/ia32rtools/75b4a70dafd7faf3c27b963fa8e67462538f91d4/winelib.mak",
+      "sha256": "af56d879acb45c9da393433e4a3683541ff83ed659180fb422abf4af3834dc0c",
+      "bytes": 1001
+    },
+    {
+      "repository": "notaz/ia32rtools",
+      "commit": "75b4a70dafd7faf3c27b963fa8e67462538f91d4",
+      "path": "run_sed.sh",
+      "url": "https://raw.githubusercontent.com/notaz/ia32rtools/75b4a70dafd7faf3c27b963fa8e67462538f91d4/run_sed.sh",
+      "sha256": "d6722e3131efc9e7d967eacee50fbddd25717172c36727a55b59f444ec516793",
+      "bytes": 822
+    },
+    {
+      "repository": "lifting-bits/remill",
+      "commit": "66c488c9911fd9b368e4d0c9647d74239f8bba8b",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/lifting-bits/remill/66c488c9911fd9b368e4d0c9647d74239f8bba8b/README.md",
+      "sha256": "d242383d59bd4be3af9c611cd394a7b885f391c3ccaa35c3d108499136cd1502",
+      "bytes": 4652
+    },
+    {
+      "repository": "lifting-bits/mcsema",
+      "commit": "26368053f761be05dab708bc28fb97090c64b2be",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/lifting-bits/mcsema/26368053f761be05dab708bc28fb97090c64b2be/README.md",
+      "sha256": "18d36d966d2e1ffd45559c759d9d3801a0b1fe4200db46f1e91924810cdb364e",
+      "bytes": 22048
+    },
+    {
+      "repository": "codepdbh/nfsu2-recompiled",
+      "commit": "defb614e6b636a69b6b2f3ee2bca43f0e54bd38e",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/codepdbh/nfsu2-recompiled/defb614e6b636a69b6b2f3ee2bca43f0e54bd38e/README.md",
+      "sha256": "b7c4dc14c81a120e382cf1868884b120ea8a3fc65cdb58f96ab8c0129be4c96d",
+      "bytes": 13887
+    },
+    {
+      "repository": "codepdbh/nfsu2-recompiled",
+      "commit": "defb614e6b636a69b6b2f3ee2bca43f0e54bd38e",
+      "path": "docs/ISSUE_REVIEW_2026_10_16.md",
+      "url": "https://raw.githubusercontent.com/codepdbh/nfsu2-recompiled/defb614e6b636a69b6b2f3ee2bca43f0e54bd38e/docs/ISSUE_REVIEW_2026_10_16.md",
+      "sha256": "3801c7bdf9674b160f00aa776b64a5c7a49e5edae371d9d8f7675a6d24ac6bf1",
+      "bytes": 5117
+    },
+    {
+      "repository": "sp00nznet/encarta",
+      "commit": "349f39f2aa30bf76f3435c19af15c1dea3778f5a",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/encarta/349f39f2aa30bf76f3435c19af15c1dea3778f5a/README.md",
+      "sha256": "504da250b37d00e7b963b988c0eeee906c0faa0a9b360b5e6687100f92481d84",
+      "bytes": 16418
+    },
+    {
+      "repository": "sp00nznet/encarta",
+      "commit": "349f39f2aa30bf76f3435c19af15c1dea3778f5a",
+      "path": "ROADMAP.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/encarta/349f39f2aa30bf76f3435c19af15c1dea3778f5a/ROADMAP.md",
+      "sha256": "c24131dd59511dbf24c2a43f0c22c507860d50252446f17cb576884d51b2975e",
+      "bytes": 18164
+    },
+    {
+      "repository": "sp00nznet/crazytaxi-recomp",
+      "commit": "b71881cfda79688d949a34c55d9f44dddf3dd754",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/crazytaxi-recomp/b71881cfda79688d949a34c55d9f44dddf3dd754/README.md",
+      "sha256": "c2a5599e0b070c89085c657bf8269bafd5f89e7fe54f7a8b19321e8a94135abd",
+      "bytes": 4274
+    },
+    {
+      "repository": "sp00nznet/crazytaxi-recomp",
+      "commit": "b71881cfda79688d949a34c55d9f44dddf3dd754",
+      "path": "docs/lifting.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/crazytaxi-recomp/b71881cfda79688d949a34c55d9f44dddf3dd754/docs/lifting.md",
+      "sha256": "d54f419abf845a5755e5b33e86447465ebeeb37790e06bf36edc3dc3f639374a",
+      "bytes": 2419
+    },
+    {
+      "repository": "sp00nznet/tribes2-recomp",
+      "commit": "17097418dea23888131067acc547303289d26409",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/tribes2-recomp/17097418dea23888131067acc547303289d26409/README.md",
+      "sha256": "8c75289ba8ae265c1ec6709bc55780d032cfba8183e12abdd9cb413eb1a1e84f",
+      "bytes": 4381
+    },
+    {
+      "repository": "sp00nznet/jazz-recomp",
+      "commit": "cb89e1665d61dfbaec4c379576ee0770b0b27ad5",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/jazz-recomp/cb89e1665d61dfbaec4c379576ee0770b0b27ad5/README.md",
+      "sha256": "08439e878fbfa50f462d4bd0fb30d4c0254a38e4c8f46bf5a56b1807de7ec98b",
+      "bytes": 4348
+    },
+    {
+      "repository": "sp00nznet/redalert2-recomp",
+      "commit": "4ecdea4dd12729696d5fe0a4296c49202695bc3e",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/redalert2-recomp/4ecdea4dd12729696d5fe0a4296c49202695bc3e/README.md",
+      "sha256": "e78d801b84b23ead587f962c84e5190010152a27f2603be5322c660ca639c5d8",
+      "bytes": 7021
+    },
+    {
+      "repository": "sp00nznet/tiberiansun-recomp",
+      "commit": "baa27b7a593eb20a71f598ef7e1fb5f3f6faa8cb",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/tiberiansun-recomp/baa27b7a593eb20a71f598ef7e1fb5f3f6faa8cb/README.md",
+      "sha256": "412e6d53014340ec8caba19789a8305b1b8d08dd0a7e84a1032343460cd48e95",
+      "bytes": 18679
+    },
+    {
+      "repository": "sp00nznet/civ3",
+      "commit": "672038e48cb295b703a4ab87aa93ce4acd822614",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/sp00nznet/civ3/672038e48cb295b703a4ab87aa93ce4acd822614/README.md",
+      "sha256": "393e2da078ba19cc8256adfc4d320c83351c61030ea2e2098ed23751eee9de9e",
+      "bytes": 15810
+    },
+    {
+      "repository": "codepdbh/nfsu1-recompiled",
+      "commit": "07dadcf1097b1b3ca47efd6f0a35d14f3080fbd3",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/codepdbh/nfsu1-recompiled/07dadcf1097b1b3ca47efd6f0a35d14f3080fbd3/README.md",
+      "sha256": "a33c1315129534545e9fd3694d9ffd0a62b83a4f328304ef6fe818c16b92796e",
+      "bytes": 7983
+    },
+    {
+      "repository": "ACR-GD/quarantine-recomp",
+      "commit": "bed657fca42f7590764ad61c1892a76ffa484159",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/ACR-GD/quarantine-recomp/bed657fca42f7590764ad61c1892a76ffa484159/README.md",
+      "sha256": "f07191eb723e299ae74964f1ede94e225c5191e6a96c7abccd0f0d0afd618cf0",
+      "bytes": 9713
+    },
+    {
+      "repository": "k4zmu2a/SpaceCadetPinball",
+      "commit": "cb9b7b886244a27773f66b0b19fdc2998392565e",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/k4zmu2a/SpaceCadetPinball/cb9b7b886244a27773f66b0b19fdc2998392565e/README.md",
+      "sha256": "a5c0b3677ee1b0569a59f86c102fa6f104d1f084d2ba088533997f758171d7fd",
+      "bytes": 5993
+    },
+    {
+      "repository": "evmar/retrowin32",
+      "commit": "7c9243072755da54054bcaa9e1351371af638ded",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/evmar/retrowin32/7c9243072755da54054bcaa9e1351371af638ded/README.md",
+      "sha256": "c767aeb22f83e2a205e9e048391365abe23b33e2509913cbc765ab7c44a7cbfc",
+      "bytes": 3029
+    },
+    {
+      "repository": "mkalkhoven-po/wolf3d-x64",
+      "commit": "68084da3ad47e175bffb05a2239304b82c4a561b",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/mkalkhoven-po/wolf3d-x64/68084da3ad47e175bffb05a2239304b82c4a561b/README.md",
+      "sha256": "5609729ae0e2d0964b97b30ed7f2980fb0e4226da59461622da6366a97560e8e",
+      "bytes": 8457
+    },
+    {
+      "repository": "mkalkhoven-po/wolf3d-x64",
+      "commit": "68084da3ad47e175bffb05a2239304b82c4a561b",
+      "path": "docs/adr/002-faithful-fixed-point-port.md",
+      "url": "https://raw.githubusercontent.com/mkalkhoven-po/wolf3d-x64/68084da3ad47e175bffb05a2239304b82c4a561b/docs/adr/002-faithful-fixed-point-port.md",
+      "sha256": "57ebe1e4465a06edb25732b82a25cf7bd5c3dd3cc708ab9962ef44b0f86c3759",
+      "bytes": 3662
+    },
+    {
+      "repository": "mkalkhoven-po/wolf3d-x64",
+      "commit": "68084da3ad47e175bffb05a2239304b82c4a561b",
+      "path": "docs/qa/GO_NO_GO.md",
+      "url": "https://raw.githubusercontent.com/mkalkhoven-po/wolf3d-x64/68084da3ad47e175bffb05a2239304b82c4a561b/docs/qa/GO_NO_GO.md",
+      "sha256": "0beb2ae82999eb8e3a1064b6e23bcbc32c9d6ab00a3bd9e06419ca1ac6ecbcd7",
+      "bytes": 3370
+    },
+    {
+      "repository": "mkalkhoven-po/wolf3d-x64",
+      "commit": "68084da3ad47e175bffb05a2239304b82c4a561b",
+      "path": "CMakeLists.txt",
+      "url": "https://raw.githubusercontent.com/mkalkhoven-po/wolf3d-x64/68084da3ad47e175bffb05a2239304b82c4a561b/CMakeLists.txt",
+      "sha256": "de7be8e1b90a22f131e521de8f310e5af95f7385911fd4d310fe8ec3721a08cb",
+      "bytes": 12586
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "ARCHITECTURE.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/ARCHITECTURE.md",
+      "sha256": "d363e5d827b5ae5b88009432f4981626d90a149a354cc37f3a702dd35e37a8cb",
+      "bytes": 8318
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "Cargo.toml",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/Cargo.toml",
+      "sha256": "8e010d3707b57962e82e50dd55f03327eab652c041104df3fa8d7d1f6195cdb2",
+      "bytes": 4689
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "build.rs",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/build.rs",
+      "sha256": "3f80810e2c7baf3c7fd25c7726b627352d22f46b09f526842baee601f104756f",
+      "bytes": 4861
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "docs/provenance.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/docs/provenance.md",
+      "sha256": "c678ca394581bdf0e4a8798792707b3374cba10fa846ca39746064b5e17cadae",
+      "bytes": 2145
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "docs/parity-harness.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/docs/parity-harness.md",
+      "sha256": "24cfe3c7010d52a4ada1a3a24406cf69aa270a26aceae22d15b37e531817ddcd",
+      "bytes": 36680
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "docs/parity-workflow.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/docs/parity-workflow.md",
+      "sha256": "71b6244901f17bb711229847daec3d055deff8558e7c46722494e39d38ab44b1",
+      "bytes": 27614
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "docs/native-deviations.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/docs/native-deviations.md",
+      "sha256": "fd16a51dfeb77a2f0929cae9cc4f40549cb774716edff91c7fd59c82c83375c5",
+      "bytes": 21685
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "docs/game-fingerprint.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/docs/game-fingerprint.md",
+      "sha256": "4327ba87fb429314e9abb6c43c864ea70f576079c9ad3db3036c8330091d5e27",
+      "bytes": 2937
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/README.md",
+      "sha256": "e7adae2031240e942578c5c2eb6cd3ec8822d69674dadcdd689c977da4f2d2c3",
+      "bytes": 11955
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "src/drive/integrate.rs",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/src/drive/integrate.rs",
+      "sha256": "4b03211d3711e44faf1419763c3bb8a282a97d0805236ad710dfc5a5f2a4bb5d",
+      "bytes": 9628
+    },
+    {
+      "repository": "j0braun/overbright",
+      "commit": "021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f",
+      "path": "src/frame_clock.rs",
+      "url": "https://raw.githubusercontent.com/j0braun/overbright/021bc5e3fc9d1b1c3a87cb04dabe476fd5f45b4f/src/frame_clock.rs",
+      "sha256": "be9744bb64d1edf01f942ce36d882d7e9628c11cfc45d64eb24c6bd28e22232d",
+      "bytes": 24658
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/README.md",
+      "sha256": "5a0a899aa50a041b285dbf3e264bc25a47a4ff75e7d122d9cca66e0c0492c7c0",
+      "bytes": 8943
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/LICENSE",
+      "sha256": "64a2bfa2af0a3e1d2e5229ee14f3a6d0077450d7508c7adc90b45695822b7bf8",
+      "bytes": 1065
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "docs/ARCHITECTURE.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/docs/ARCHITECTURE.md",
+      "sha256": "ed363a78bccf9cf0896875fe4e351a0b5b3975caa0cfe2b26c5cbb2e154471e8",
+      "bytes": 9818
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "docs/PROGRESS.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/docs/PROGRESS.md",
+      "sha256": "ecab6a5f90b40643dd2a8637fa3ba168ef5f5796af3b2899c08fde256eb6c73e",
+      "bytes": 1881
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "docs/RE_WORKFLOW.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/docs/RE_WORKFLOW.md",
+      "sha256": "f9ac7f8b5291549884cac300cdea5ff513ac41e97904c07dd9a31578db7cfa11",
+      "bytes": 3399
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "port64/README.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/port64/README.md",
+      "sha256": "addb6e71f633a812c75d1486b8923b202318f5a038838a6bb82f7fe0222c02ae",
+      "bytes": 953
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "port64/CMakeLists.txt",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/port64/CMakeLists.txt",
+      "sha256": "7f2d5bfdf6a5b1c1222a02b4a2ea9d3c56fef88d001afe37d2cb811418a69797",
+      "bytes": 27118
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "port64/prepare_assets.py",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/port64/prepare_assets.py",
+      "sha256": "af8a80ec8d8f4b412d24a9d90fc4058be6f7a5f185d2077b2eb895eb7687fe5b",
+      "bytes": 10823
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "docs/RE_HANDOFF.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/docs/RE_HANDOFF.md",
+      "sha256": "ce12f11670b8b3d291abe6537a0481fc195b9672caa4ca17c46e61b3cdbbb915",
+      "bytes": 8654
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "1ba710725be2f8cf6229985bf59d494e61063797",
+      "path": "docs/PORTABLE.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/1ba710725be2f8cf6229985bf59d494e61063797/docs/PORTABLE.md",
+      "sha256": "980cd00dcd0e8bffb5b15bc0bc33e652c0b0346f03ed504a268c9ad47e5bf06a",
+      "bytes": 7043
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "d21200a0605c1e65f507847e98840f4acffb4024",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/d21200a0605c1e65f507847e98840f4acffb4024/README.md",
+      "sha256": "c929a6cb4e410dc92e03fb05e322985690f4262caf932e2434c10a85a8d7b537",
+      "bytes": 9095
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "d21200a0605c1e65f507847e98840f4acffb4024",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/d21200a0605c1e65f507847e98840f4acffb4024/LICENSE",
+      "sha256": "64a2bfa2af0a3e1d2e5229ee14f3a6d0077450d7508c7adc90b45695822b7bf8",
+      "bytes": 1065
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "d21200a0605c1e65f507847e98840f4acffb4024",
+      "path": "docs/ARCHITECTURE.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/d21200a0605c1e65f507847e98840f4acffb4024/docs/ARCHITECTURE.md",
+      "sha256": "91f3de0fe87bf3c4150381bc5cf228039bd0cb9995065cd21d55bfddace70374",
+      "bytes": 12870
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "d21200a0605c1e65f507847e98840f4acffb4024",
+      "path": "docs/PROGRESS.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/d21200a0605c1e65f507847e98840f4acffb4024/docs/PROGRESS.md",
+      "sha256": "ecab6a5f90b40643dd2a8637fa3ba168ef5f5796af3b2899c08fde256eb6c73e",
+      "bytes": 1881
+    },
+    {
+      "repository": "N0zoM1z0/th04",
+      "commit": "d21200a0605c1e65f507847e98840f4acffb4024",
+      "path": "docs/RE_WORKFLOW.md",
+      "url": "https://raw.githubusercontent.com/N0zoM1z0/th04/d21200a0605c1e65f507847e98840f4acffb4024/docs/RE_WORKFLOW.md",
+      "sha256": "1cb6db62e44b20ce9d78f76705dcc1e749452838ad3944746a416faa81fdeca7",
+      "bytes": 4004
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/README.md",
+      "sha256": "67eae8610dec9a721962dbccf92a53718acb1d1f5888ffc183ab93d4eb95e240",
+      "bytes": 33036
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/LICENSE",
+      "sha256": "798f9e4d18e49b30bf2f12696c8ced73dc4e1413da375a333d01281543a1ea8b",
+      "bytes": 1064
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "docs/reconstruction-coverage.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/docs/reconstruction-coverage.md",
+      "sha256": "83c6a0227be1c70d4d3045c7ef4b6aaae5139776e92ef2196f9eaab8d393c597",
+      "bytes": 4864
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "docs/reference/reconstruction-obligation-ledgers.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/docs/reference/reconstruction-obligation-ledgers.md",
+      "sha256": "54e93101d6e40f2f4fc7e95647a05199e06dcc8a3db6b0853c8f81790c758bec",
+      "bytes": 15182
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "website/evidence/touhou-reconstruction-method.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/website/evidence/touhou-reconstruction-method.md",
+      "sha256": "58ef72459d7e9e440c1445b7c1991f44a1ba5c708689040816660b89fa188b1b",
+      "bytes": 19099
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "website/evidence/th04-bullet-ring.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/website/evidence/th04-bullet-ring.md",
+      "sha256": "0e0765083748ada3068c4951d4dbfec9f7a032800dec0f52b15169d46ecba171",
+      "bytes": 8692
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "docs/getting-started/installation.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/docs/getting-started/installation.md",
+      "sha256": "48f003eb79c37f5b278414c858963adc9834ca863f03b8a2767df923319091d7",
+      "bytes": 133832
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "package.json",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/package.json",
+      "sha256": "5d6835e8cc5d1fd022ca7878cec80d470f244450007fa52b1ffa13a61de30355",
+      "bytes": 29596
+    },
+    {
+      "repository": "morluto/rea",
+      "commit": "ddd0d6d4a4e7a4c967977d6f35e59e81f958b997",
+      "path": "docs/providers/windows-ghidra-p0.md",
+      "url": "https://raw.githubusercontent.com/morluto/rea/ddd0d6d4a4e7a4c967977d6f35e59e81f958b997/docs/providers/windows-ghidra-p0.md",
+      "sha256": "efa59f65f764564f39a917e61d017e1269937ffdaa6ad6d9e0b3313cfbe6be9c",
+      "bytes": 17706
+    }
+  ],
+  "additional_primary_articles": [
+    {
+      "url": "https://neugierig.org/software/blog/2026/04/theseus.html",
+      "read_via": "web",
+      "description": "Author explanation of Theseus; not cached or commit-pinned"
+    },
+    {
+      "url": "https://neugierig.org/software/blog/2026/05/theseus-wasm.html",
+      "read_via": "web",
+      "description": "Follow-up consulted; not used to certify RBO compatibility"
+    }
+  ],
+  "failed_primary_requests": [
+    {
+      "url": "https://notaz.gp2x.de/starcraft.php",
+      "result": "HTTP 404; historical port details not verified from this proposed URL"
+    },
+    {
+      "url": "https://notaz.gp2x.de/diablo2.php",
+      "result": "HTTP 404; historical port details not verified from this proposed URL"
+    }
+  ]
+}

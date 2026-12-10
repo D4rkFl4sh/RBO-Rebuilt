@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "source_sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+  "address": "0x45ff80",
+  "length": 85,
+  "function_sha256": "97c30ef3f886d6e66aa3e2e19715d4380a151f37959a9b4990deb1a6ee84f0da",
+  "translator": "pcrecomp",
+  "commit": "837e037f4cde5f077e47033875df48d224185a01",
+  "oracle": "Unicorn 2.1.4 isolated function; independent state-update model",
+  "cases": 361,
+  "passed": 361,
+  "failures": [],
+  "instruction_addresses": 33,
+  "covered_instruction_addresses": 33,
+  "compared": "8 registers, defined arithmetic flags, 6 object words, all other bytes in 256 KiB data/stack arena",
+  "original_unchanged": true,
+  "gameplay_supported": false
+}

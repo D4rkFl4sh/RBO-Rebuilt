@@ -1,0 +1,944 @@
+{
+  "schema_version": 1,
+  "method": "read-only SHA-256; no execution or extraction",
+  "file_count": 183,
+  "total_bytes": 2869708558,
+  "extensions": {
+    ".bat": 1,
+    ".bmp": 6,
+    ".dat": 4,
+    ".end": 4,
+    ".exe": 14,
+    ".fob": 36,
+    ".gif": 44,
+    ".htm": 6,
+    ".ico": 1,
+    ".img": 9,
+    ".ini": 4,
+    ".jpg": 27,
+    ".mpg": 1,
+    ".pac": 12,
+    ".rv4": 4,
+    ".txt": 5,
+    ".url": 2,
+    ".v4": 3
+  },
+  "skipped_links": [],
+  "files": [
+    {
+      "path": "about.url",
+      "size": 69,
+      "sha256": "5da9a03f2c7ee34634c6ade30c59ffeb0c9358c2dcd2b4196831135138ec4342"
+    },
+    {
+      "path": "bbs.url",
+      "size": 48,
+      "sha256": "587855464dcd829aef89818a56e17ffed7c351ca0a293bacd522fe7a3a32ff33"
+    },
+    {
+      "path": "Config.exe",
+      "size": 65536,
+      "sha256": "2ea8d5c4981cd48fca6572e8b8491811b543896a63d6c5559a73533004f106f3"
+    },
+    {
+      "path": "DATA/_NOTICE.TXT",
+      "size": 3394,
+      "sha256": "eba0b15b90511d2cca9250b65831ddb647246972a2e5aac208a4205419911e84"
+    },
+    {
+      "path": "DATA/BG01.PAC",
+      "size": 271846592,
+      "sha256": "fa3aa2a3d2245cf533b7d8b2ae294724a89e07f8ff76785c6bcd406749b6c193"
+    },
+    {
+      "path": "DATA/BG02.PAC",
+      "size": 227675592,
+      "sha256": "dd634140fb9611c275702f17f5ee3defbb9e91a21d3134e9ca948ccc1578a019"
+    },
+    {
+      "path": "DATA/BGM.PAC",
+      "size": 222532606,
+      "sha256": "abc7775ac7ee831cf9d18826275bfa8c6c3776e2907b41f279e69d291e795fa5"
+    },
+    {
+      "path": "DATA/CG/CharaSel/LOBBY.IMG",
+      "size": 4194324,
+      "sha256": "4dd98b6d536701cf3e400228e8b5194d83a44aad4a2a3bdaac2815f7cc2f8bee"
+    },
+    {
+      "path": "DATA/CG/CharaSel/SKILL_NAME01.IMG",
+      "size": 1048596,
+      "sha256": "f6cc6ae438b517fccbaf787eeb3188597873c9b296765507263a9029eebdad0f"
+    },
+    {
+      "path": "DATA/CG/CharaSel/SKILL_NAME02.IMG",
+      "size": 1048596,
+      "sha256": "fa78a1e6e7b5e7ceb287239f61a86264d693ddd6fbbe014e88d73e8925cbfdc1"
+    },
+    {
+      "path": "DATA/CG/CharaSel/SKILL_NAME03.IMG",
+      "size": 1048596,
+      "sha256": "42565cd453adf4815121d6f72cad4f86cc0a4558b277582be4050634e6e17fb7"
+    },
+    {
+      "path": "DATA/CG/GameMain/SYSTEM.IMG",
+      "size": 4194324,
+      "sha256": "cdee444c0cb09383f820702741266ebf95934b34e37ed66b41e336d751dfa3bc"
+    },
+    {
+      "path": "DATA/CG/Result/RESULT.IMG",
+      "size": 4194324,
+      "sha256": "9ab6c7ad8eac0572d009d71c3662fe9cb76efa39a8dc7d47201bb9bbb4d9c455"
+    },
+    {
+      "path": "DATA/CG/StageSelect/ST_SELECT.IMG",
+      "size": 4194324,
+      "sha256": "75e1fc96266d51286650b3eff3b95c4ac10564e93e098123653deac3255c4f2f"
+    },
+    {
+      "path": "DATA/CG/Title/Boot/CAUTION01.IMG",
+      "size": 983060,
+      "sha256": "844dac555e3589342bbc159f78f0a75bc774c67fa7afb66e32af6c4030c3934b"
+    },
+    {
+      "path": "DATA/CG/Title/Boot/caution02.img",
+      "size": 1049620,
+      "sha256": "04afaa6d6b02cb89cc71e06b6bd7ae4d8f2243840cde399fcd0c6dbb9f1fa3cb"
+    },
+    {
+      "path": "DATA/CG.PAC",
+      "size": 144186952,
+      "sha256": "013d37dc951314557131e948550426bc30eecfbab03454fd461fe3b2d3354473"
+    },
+    {
+      "path": "DATA/Chara/Enemy/enemy_bot/ENEMY_BOT.FOB",
+      "size": 38312,
+      "sha256": "57aac95900140dcc4f3c09f57268a7ff7f1f33807f88613f16bb8f6f82136e1e"
+    },
+    {
+      "path": "DATA/Chara/Object/amatsu_aco_chu/AMATSU_ACO_CHU.FOB",
+      "size": 21218,
+      "sha256": "df74cf14ed5e4c6105256f93879689d8bf822134a406601d3d82deaa1b38d898"
+    },
+    {
+      "path": "DATA/Chara/Object/mor_bot/MOR_BOT.FOB",
+      "size": 28730,
+      "sha256": "f3d55243ffbe6cb54b2116c16cbf959029bba3c5a134ee67ed25d328da3b348d"
+    },
+    {
+      "path": "DATA/Chara/Object/pyramid_npc2/PYRAMID_NPC2.FOB",
+      "size": 18386,
+      "sha256": "0acc96b5a7b76ecc662857606ce76324f4b118ff747fc64390064ca7c10dcba2"
+    },
+    {
+      "path": "DATA/Chara/Player/acolyte_f/ACOLYTE_F.FOB",
+      "size": 92738,
+      "sha256": "4855ab0dc0ec50468983731de78fff7214ce3bce229e3df6c3f38655b9861af7"
+    },
+    {
+      "path": "DATA/Chara/Player/acolyte_m/ACOLYTE_M.FOB",
+      "size": 73902,
+      "sha256": "6a6c3d97af06a0fa506366004518bee80e2eb39e32077e1bece4dd6b14b6585d"
+    },
+    {
+      "path": "DATA/Chara/Player/archer_f/ARCHER_F.FOB",
+      "size": 45368,
+      "sha256": "4649dadfab772c9c4f92c7995b8383bc9a7c7f69907b3ca3d80a8d88fcb4714c"
+    },
+    {
+      "path": "DATA/Chara/Player/archer_m/ARCHER_M.FOB",
+      "size": 48928,
+      "sha256": "85ef216edf0da5ca0e2eca3bd43a0af433d68734469425e57f5c93be8b2db624"
+    },
+    {
+      "path": "DATA/Chara/Player/magician_f/MAGICIAN_F.FOB",
+      "size": 66296,
+      "sha256": "9b49267729b359d8cf8f78addc072fda43af6cf90b2959ba1e070b2ada939bf6"
+    },
+    {
+      "path": "DATA/Chara/Player/magician_m/MAGICIAN_M.FOB",
+      "size": 66002,
+      "sha256": "ee7134b55035248c9c26197bf81088dcd158ce2bd9837404a51b714934aac979"
+    },
+    {
+      "path": "DATA/Chara/Player/merchant_f/MERCHANT_F.FOB",
+      "size": 61452,
+      "sha256": "e22870e3d73fd141d52af08d4d9ec17300df366ca9fbcf4b4c927046dc709658"
+    },
+    {
+      "path": "DATA/Chara/Player/merchant_m/MERCHANT_M.FOB",
+      "size": 60880,
+      "sha256": "80920549305ffecdf9c58b134fb3259c7a06e63f85751ab37bf2d0a6979c7913"
+    },
+    {
+      "path": "DATA/Chara/Player/novice_f/NOVICE_F.FOB",
+      "size": 42174,
+      "sha256": "c32c5417e55972d14ce3e39d241c3b3b6b6befc723f135c9023b1a6a6bf509a2"
+    },
+    {
+      "path": "DATA/Chara/Player/novice_m/NOVICE_M.FOB",
+      "size": 42036,
+      "sha256": "e0b61296cd934c7976442a2aaad7e549b886a130dbab31289ae40b5efa87be35"
+    },
+    {
+      "path": "DATA/Chara/Player/swordman_f/SWORDMAN_F.FOB",
+      "size": 52364,
+      "sha256": "8e2d59525c458e3520f812a830bf5dd044a0ec9c91b4ad869d97c17d62694ba8"
+    },
+    {
+      "path": "DATA/Chara/Player/swordman_m/SWORDMAN_M.FOB",
+      "size": 60620,
+      "sha256": "26970866e1abb47dea4e95989a60f693312f3029463da39581a2ceb73dd9dab5"
+    },
+    {
+      "path": "DATA/Chara/Player/thief_f/THIEF_F.FOB",
+      "size": 88716,
+      "sha256": "93b77613d097af0080b2c0ab3e0f110cc205684632fd3d54c4c5d5061d8fb345"
+    },
+    {
+      "path": "DATA/Chara/Player/thief_m/THIEF_M.FOB",
+      "size": 80470,
+      "sha256": "7f5428b33feb28dab558e5475f93d4fc6b4ac87fc435190a333bff16533696b4"
+    },
+    {
+      "path": "DATA/DATA01.PAC",
+      "size": 261271254,
+      "sha256": "3f888eb163ef4d5f27702ba0b0c3b1cc5df50e4bbfe55891eb2b2d58aecb4ef0"
+    },
+    {
+      "path": "DATA/DATA02.PAC",
+      "size": 257798142,
+      "sha256": "76b4dc0ac56b2fc6f0dd0fa5d912c1e06a16f848da0d023275ffe3405e5db691"
+    },
+    {
+      "path": "DATA/etc/_dammy_etc.txt",
+      "size": 258,
+      "sha256": "4535acfad40f7d0128b9cd876ba5d232e8927ea65eaad9fa0e5ae2cd220f4306"
+    },
+    {
+      "path": "DATA/etc/ex3_chr_convert.end",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "DATA/etc/ex3_old_arena_flag.end",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "DATA/etc/ex3_old_config_copy.end",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "DATA/etc/ex3_old_rbo_path.end",
+      "size": 2,
+      "sha256": "d092bea41c65bd0f46af8642f88e2e4f8f1759918211a2fea18f0f3ead1ac516"
+    },
+    {
+      "path": "DATA/ETC.PAC",
+      "size": 18433299,
+      "sha256": "9ab3eb5cde5c3282cdcc210d8a3178341d89ddb4b21159492c3940d533eb28c3"
+    },
+    {
+      "path": "DATA/Ex1Disc.PAC",
+      "size": 434929804,
+      "sha256": "c5114e679b0d0866280144a82d34107333a103b678d16302925e0d88c48df4d8"
+    },
+    {
+      "path": "DATA/Ex2Disc.PAC",
+      "size": 489335848,
+      "sha256": "ae52a7dcef3421c62ad870fb7a93004f52de90cc6cf1c4d5658772270dd45b6e"
+    },
+    {
+      "path": "DATA/Ex3Disc.pac",
+      "size": 331411268,
+      "sha256": "248306a0c116053799e2cfe8ea49bc007268c938568ac0a13b167fc259602e25"
+    },
+    {
+      "path": "DATA/Movie/opening.mpg",
+      "size": 63434756,
+      "sha256": "67a6e701dc7504d1735ffecfd812d5c310088179713239effecde9009eac9200"
+    },
+    {
+      "path": "DATA/SaveData/AreaRecordTime.rv4",
+      "size": 3484,
+      "sha256": "6b4f6c28cb9465c06e17146efae9a40f77ada6e17c6e29d2838029589bf2b70b"
+    },
+    {
+      "path": "DATA/SaveData/ArenaInfo.rv4",
+      "size": 2812,
+      "sha256": "9a72d780d01d3be53d44cd9caf96817d72ac54a2aec34f02f77bbfc580ca97f4"
+    },
+    {
+      "path": "DATA/SaveData/ArenaRecord.rv4",
+      "size": 15365204,
+      "sha256": "c59193a41ea6a22b82010f01e13b1da9ab441b640956fff5cd47927d4285080f"
+    },
+    {
+      "path": "DATA/SaveData/KeyConfig.v4",
+      "size": 328,
+      "sha256": "a1d52bb20fbe7dac642b2d15d751629ab5bbefda507465285045357790eaca17"
+    },
+    {
+      "path": "DATA/SaveData/SystemConfig.v4",
+      "size": 80,
+      "sha256": "e432fb547a360c7847672a9f128236e32605b7a1509b43cb13ea6f68d208b874"
+    },
+    {
+      "path": "DATA/SaveData/SystemData.v4",
+      "size": 92,
+      "sha256": "e50d0d8124a2ff9816e7a34d803006313d1959481c68f08a6240806637eadc86"
+    },
+    {
+      "path": "DATA/SaveData/TARanking.rv4",
+      "size": 46786748,
+      "sha256": "ff124df2f0d307955cbc11234f6a6d68da7a99f301aa5b3f70a5a78f763a63d8"
+    },
+    {
+      "path": "DATA/Script/ARENA50.FOB",
+      "size": 99638,
+      "sha256": "8f8a1e8ec20cfcf306ca4f271bf5ccd4e6e5c591935efe37f8633eccc48c6df8"
+    },
+    {
+      "path": "DATA/Script/ARENAINFO.FOB",
+      "size": 11466,
+      "sha256": "3ef504147e96edec59e060f3471e0a97ffd805268c6cca718eddf8a92413a461"
+    },
+    {
+      "path": "DATA/Script/STAGE01.FOB",
+      "size": 159790,
+      "sha256": "ecd8f45a6bd761fe62d7004bd36ed1d8b680ca0ee3c9d3190b0ef2266ca67c2a"
+    },
+    {
+      "path": "DATA/Script/STAGE02.FOB",
+      "size": 151334,
+      "sha256": "2e1ebccb1e98f1c27440358409ad2c7cb345c932e1183209b13e9824768bdb68"
+    },
+    {
+      "path": "DATA/Script/STAGE03.FOB",
+      "size": 162226,
+      "sha256": "0c4a101046f47dce65b4dc5a223f1407dfeea76fa728a680b5de496d872d612b"
+    },
+    {
+      "path": "DATA/Script/STAGE04.FOB",
+      "size": 153134,
+      "sha256": "5531b80311b237b1eca23a843497968bb6d538b54cdc20eee7f09ab9e091b39a"
+    },
+    {
+      "path": "DATA/Script/STAGE05.FOB",
+      "size": 161678,
+      "sha256": "b576a9d7ba09c3188aa332cfe27a231964a185df075a62023b928925001be4e1"
+    },
+    {
+      "path": "DATA/Script/STAGE06.FOB",
+      "size": 138910,
+      "sha256": "198c349d293020a986bbec95eacb275cb2030c7a4b119c793f641c8b634f7012"
+    },
+    {
+      "path": "DATA/Script/STAGE07.FOB",
+      "size": 187906,
+      "sha256": "bfa17ba77885bfb2e34f6f775197c57d782d7e6829cdf311c7d8222f08ddb143"
+    },
+    {
+      "path": "DATA/Script/STAGE08.FOB",
+      "size": 162830,
+      "sha256": "bf8149c05699b02350064fa444e845731e4eacc7c17d271b2b2eb07c1803625f"
+    },
+    {
+      "path": "DATA/Script/STAGE09.FOB",
+      "size": 89124,
+      "sha256": "f614b1541a51c359033df07bde15b5da1c2fecde375ba9d9def0c7a23fc4e11a"
+    },
+    {
+      "path": "DATA/Script/STAGE10.FOB",
+      "size": 132358,
+      "sha256": "216fc23a7ff392d73c55e7b6f902b75686b6e041ff65306779d9418e4dedccf6"
+    },
+    {
+      "path": "DATA/Script/STAGE11.FOB",
+      "size": 170408,
+      "sha256": "2e9ef8b852e80ffab6bf61bf81390cd8a1dc5a85b914402b830bc1c0ec38db69"
+    },
+    {
+      "path": "DATA/Script/STAGE12.FOB",
+      "size": 184908,
+      "sha256": "c2eddb4472a0f74ae7a0e447ced342e412a9530f7c86df77a7059e60e551e054"
+    },
+    {
+      "path": "DATA/Script/STAGE13.FOB",
+      "size": 181104,
+      "sha256": "69a884a02b7bc901f24a869c0bc13e3a68fff5fda9e47f3a0c3669e6c427f940"
+    },
+    {
+      "path": "DATA/Script/STAGE14.FOB",
+      "size": 182840,
+      "sha256": "27721bbbcccb33e13c6c472120345974ece3c05f1e55e35a123cb9d5fa661809"
+    },
+    {
+      "path": "DATA/Script/STAGE15.FOB",
+      "size": 189736,
+      "sha256": "e20c250632d80d4d155832af649db3808e3c27f1a4355620ef13fbf782a61095"
+    },
+    {
+      "path": "DATA/Script/SYSTEMTIMEMESSAGE.FOB",
+      "size": 5430,
+      "sha256": "ffe6458f0a249588f71154ef6a4d8efd9ac8966e638419e74547b465e78c8f09"
+    },
+    {
+      "path": "DATA/SE.PAC",
+      "size": 11361664,
+      "sha256": "dce4e4bd99a9aff0b3f5480e16447a88ec9091a2ea265325f853c9d1f64c53a8"
+    },
+    {
+      "path": "DATA/Update01.PAC",
+      "size": 36860530,
+      "sha256": "1d446c4020ea994030067c48d9c4f311eade5122426f72b98ca34a86b350df9c"
+    },
+    {
+      "path": "manual/image/aco_f.gif",
+      "size": 8569,
+      "sha256": "378bb5dec17eede635683d8fd1932833b32505e16c215b357f0296ab87ea5989"
+    },
+    {
+      "path": "manual/image/aco_m.gif",
+      "size": 9097,
+      "sha256": "0ab6a8ccc2f48630318c30972ec98edf1c236c3f068ae8c473d586ff181878ea"
+    },
+    {
+      "path": "manual/image/act_setume.jpg",
+      "size": 222896,
+      "sha256": "a5686443f70266822b2d4c4ca91ef68bd8b1fc808ba2949e951e8b352e450751"
+    },
+    {
+      "path": "manual/image/atya_f.gif",
+      "size": 8657,
+      "sha256": "bf6ab65e52a753b10e33cef7d0e35c09609ce32650589e0f955d4dde650c437d"
+    },
+    {
+      "path": "manual/image/atya_m.gif",
+      "size": 8768,
+      "sha256": "410040948c403646bda739045c1592e6d23c6034014d754b73d06e7f88aa189f"
+    },
+    {
+      "path": "manual/image/boot_txt.jpg",
+      "size": 75866,
+      "sha256": "c80bd3ce7818dafc69e8882fb4142ab2b64f7542357d76440f58f5b97e900422"
+    },
+    {
+      "path": "manual/image/c_1.gif",
+      "size": 74,
+      "sha256": "ac371f84eb5bca7a787c0705b2c429ec798b65e7bf088a71d5896b113fe79373"
+    },
+    {
+      "path": "manual/image/c_2.gif",
+      "size": 76,
+      "sha256": "daa41e389e1503272afcb159a9f19c6d6ec9173201d5404ef7989e93abe67e30"
+    },
+    {
+      "path": "manual/image/c_2.jpg",
+      "size": 5512,
+      "sha256": "4794e8f664ade07dda329b828c1527111dec4269f17c1d0e2ca7ecc92364f67f"
+    },
+    {
+      "path": "manual/image/c_3.gif",
+      "size": 75,
+      "sha256": "06afbc51ec82741f4744e5814fe7f8bf8df13c0ffc4dee373e0ad91732269c1e"
+    },
+    {
+      "path": "manual/image/c_3.jpg",
+      "size": 5586,
+      "sha256": "432a37f4190fce431815c77db43cf02fc0210c2f4f066b6741ddcc45c9186d1f"
+    },
+    {
+      "path": "manual/image/c_4.gif",
+      "size": 77,
+      "sha256": "11aab01849a32e1924e75b0a2be4113cd29f2020dabbba60f08b71807dab5db8"
+    },
+    {
+      "path": "manual/image/c_4.jpg",
+      "size": 5528,
+      "sha256": "d72e6f7d2dc1d99d00790987cd3864f2526ae550c5f76f170123f710853b9674"
+    },
+    {
+      "path": "manual/image/c_6.gif",
+      "size": 76,
+      "sha256": "4560b688362f5d16974ba35f50542254224f2d822a2ec5c483381e3d28755f8b"
+    },
+    {
+      "path": "manual/image/c_6.jpg",
+      "size": 5507,
+      "sha256": "673614ba03f29f4b29c576ea89f01d6fae2497d69f8259702257507e4f6dc324"
+    },
+    {
+      "path": "manual/image/c_8.gif",
+      "size": 74,
+      "sha256": "7aef996f7408de20a191925f339128b4315030b5f9cdcc3719ef700deccd637e"
+    },
+    {
+      "path": "manual/image/c_8.jpg",
+      "size": 5527,
+      "sha256": "ae537110332a076409ddde37808ee7d327218efd798d831d335ed0e191385840"
+    },
+    {
+      "path": "manual/image/c_9.gif",
+      "size": 74,
+      "sha256": "8ab3d52ff9a9abd9fbb9d23e45888adfdffe218889ed7fc543141be6978fcbb7"
+    },
+    {
+      "path": "manual/image/c_9.jpg",
+      "size": 5579,
+      "sha256": "eb31d70ef6ad3edccbc5b240330f5d06a9f26ae6c20655864dfc3fe3fbee2fa7"
+    },
+    {
+      "path": "manual/image/c_make.jpg",
+      "size": 185079,
+      "sha256": "d9c850965cdeb9d41ce79d3a4b261e7cb05a2ba126c485afce638ba77e10c1dd"
+    },
+    {
+      "path": "manual/image/config.jpg",
+      "size": 65669,
+      "sha256": "20dabbbfb1d596a499e3a09bf71f8f7bbded5c9ddf97935b8a18c7d5b63e92e7"
+    },
+    {
+      "path": "manual/image/french_ban.gif",
+      "size": 8460,
+      "sha256": "90f7f7688dfbd721776bd68f4b49dde75780788307c46b6576d66bb457981e47"
+    },
+    {
+      "path": "manual/image/gameover.jpg",
+      "size": 99163,
+      "sha256": "2744c5c96c58528d83c71519ad2051e06ed304ce7cdfb174824efac648d07904"
+    },
+    {
+      "path": "manual/image/inst.jpg",
+      "size": 72710,
+      "sha256": "68d9e59919929cb132854b46aef9412ed24dc391514c7739364e8b79f2fea7dd"
+    },
+    {
+      "path": "manual/image/kensi_f.gif",
+      "size": 10542,
+      "sha256": "bbe0c0907e7cb426b2f4455326c6d57d761987677ff31c3c3917fc40884d4cae"
+    },
+    {
+      "path": "manual/image/kensi_m.gif",
+      "size": 9434,
+      "sha256": "f92ba472f60ac4439b19fba987d74de432424d126c2185729b457082bfbe623b"
+    },
+    {
+      "path": "manual/image/machan_f.gif",
+      "size": 8389,
+      "sha256": "ab61e6704faa572d4016cb54396c9698406d7130cf13d67e1da0b0b98264f601"
+    },
+    {
+      "path": "manual/image/machan_m.gif",
+      "size": 8133,
+      "sha256": "6d06b9f02d23a894510c5ad6e333d8fe035420e44237295992210e761db1e14c"
+    },
+    {
+      "path": "manual/image/magi_f.gif",
+      "size": 10183,
+      "sha256": "c54139ef746d5014a65ac8c7630cb4aa84d874a369fc3850654557b9078fc7f7"
+    },
+    {
+      "path": "manual/image/magi_m.gif",
+      "size": 9398,
+      "sha256": "ff6f565318c7316551d2b5bc132257a8aba0c9c9cea55222bba8e49d8da6e1b5"
+    },
+    {
+      "path": "manual/image/map.jpg",
+      "size": 245070,
+      "sha256": "3cdd95beb6cb59c1d7f8c877d8fd08b6e548dcdb3d542a87602f5aa42bfc49ab"
+    },
+    {
+      "path": "manual/image/no_ban.gif",
+      "size": 1116,
+      "sha256": "ca210f2a2ab17341df52e7bb711002a11a1a537616c0ab4d928a55a4a8bb250d"
+    },
+    {
+      "path": "manual/image/novi_f.gif",
+      "size": 9738,
+      "sha256": "0115c3a0f97d9072d0f3fc69bfb0f09b4bb4a452f723ee1f44882874a910657b"
+    },
+    {
+      "path": "manual/image/novi_m.gif",
+      "size": 8043,
+      "sha256": "e67171a57d907f67436a6efc3ec7213252aa1f06b658fff7c3189f040106451c"
+    },
+    {
+      "path": "manual/image/rbo.gif",
+      "size": 1773,
+      "sha256": "755692e478705e81cf2e8a49eb7a31f73db0b293924988b4c09fa0417d03d25b"
+    },
+    {
+      "path": "manual/image/rbo_logo.gif",
+      "size": 22259,
+      "sha256": "f5ae0a8b75facfebb2ce2298847a1af714796c4047c86b4ceeb78c01e26f8eb3"
+    },
+    {
+      "path": "manual/image/sakaba.jpg",
+      "size": 180982,
+      "sha256": "da701da79c2163863b4f2498ce47f58230605ca2456541409a1b7750b07f8cdc"
+    },
+    {
+      "path": "manual/image/set_icon.jpg",
+      "size": 9195,
+      "sha256": "e18e197e69a897af527df410d2564d52d5856e8800b9ff81ca7d337a5b7ddaa3"
+    },
+    {
+      "path": "manual/image/st_clear01.jpg",
+      "size": 195775,
+      "sha256": "0bdbef57d730db1a4c67d4a458b10085d2c0d7281a02a7e032fd029430ed9f9c"
+    },
+    {
+      "path": "manual/image/st_clear02.jpg",
+      "size": 138362,
+      "sha256": "794c4f6ce5391ebbdc9ba6788592665a8735d5d10b86c63730e1a23b967bbcdc"
+    },
+    {
+      "path": "manual/image/start_menu.jpg",
+      "size": 67296,
+      "sha256": "d105a0a26fd2b9bbcc1bf173909b38f3d7ec3bab80143a81610ca7c3ca91babc"
+    },
+    {
+      "path": "manual/image/sute.jpg",
+      "size": 195584,
+      "sha256": "b15986fd056d511392180ecb446d87d0a8b0050aedbcbea8b4e7f04730946e70"
+    },
+    {
+      "path": "manual/image/syun_bn.gif",
+      "size": 7229,
+      "sha256": "5504a19d23566cac9178814cedc9ab1f55f87b21f349bcd934983bfcf78ee9d2"
+    },
+    {
+      "path": "manual/image/thief_f.gif",
+      "size": 9798,
+      "sha256": "5235817b5c4e86968f1a6c0eba1438873d9b3597be270769b50271607b0744e9"
+    },
+    {
+      "path": "manual/image/thief_m.gif",
+      "size": 8120,
+      "sha256": "65467f567020597d448db61c98c13aaa541bff6fcb6c7618e8444059bee6bdf4"
+    },
+    {
+      "path": "manual/image/title.jpg",
+      "size": 225320,
+      "sha256": "7eb13cb31d3d0dfc8b4786a4213eaae5bd023eac61e53dae2cfb02ab300b5979"
+    },
+    {
+      "path": "manual/image/tuika_sakuzyo.jpg",
+      "size": 93773,
+      "sha256": "21cd0b701e5e578a28535168bbdfcf0103b732f9a7d74ccf09a3e3ee9c76a9e4"
+    },
+    {
+      "path": "manual/image/wall.gif",
+      "size": 147,
+      "sha256": "7fb5428e297e7c8cbc888d721a5bab6329218b905c3e7f0da8af60d66649bf0c"
+    },
+    {
+      "path": "manual/index.htm",
+      "size": 309,
+      "sha256": "d94f19efc283bc34df6b773211d84b3e18d7aab64fc7a61cc1917ab58e253d11"
+    },
+    {
+      "path": "manual/main.htm",
+      "size": 56472,
+      "sha256": "287a685f4a4fb17505e3f75a53f9f2d7a8ee90bf692da81bcbc8c8420d008cf8"
+    },
+    {
+      "path": "manual/sub.htm",
+      "size": 2053,
+      "sha256": "01fff665ca4f6464ac1c279b0ce283f667fc1c0384eefec539c8fead1d7e99a6"
+    },
+    {
+      "path": "manual_ex1/image/french_ban.gif",
+      "size": 8460,
+      "sha256": "90f7f7688dfbd721776bd68f4b49dde75780788307c46b6576d66bb457981e47"
+    },
+    {
+      "path": "manual_ex1/image/inst.jpg",
+      "size": 191013,
+      "sha256": "9740a63368293f936531357f3b1496ca32bc06b355c259a89a86c6c38de9b1ab"
+    },
+    {
+      "path": "manual_ex1/image/new_icon.jpg",
+      "size": 14862,
+      "sha256": "174370a8c144d845b2180fc237217a347657c8430a37efb2eb9c8f767e653a3c"
+    },
+    {
+      "path": "manual_ex1/image/rboex1_logo.gif",
+      "size": 27300,
+      "sha256": "b591bb28a346c9f9fe63f4727d85a735e819af70082bb4b11bfa4b70c456436d"
+    },
+    {
+      "path": "manual_ex1/image/syun_bn.gif",
+      "size": 7229,
+      "sha256": "5504a19d23566cac9178814cedc9ab1f55f87b21f349bcd934983bfcf78ee9d2"
+    },
+    {
+      "path": "manual_ex1/image/wall.gif",
+      "size": 147,
+      "sha256": "7fb5428e297e7c8cbc888d721a5bab6329218b905c3e7f0da8af60d66649bf0c"
+    },
+    {
+      "path": "manual_ex1/index.htm",
+      "size": 5624,
+      "sha256": "09023785394c03e3b6e2ddb38340327784631dcd9ec2a41fe66874eae04a97b0"
+    },
+    {
+      "path": "manual_ex2/image/french_ban.gif",
+      "size": 8460,
+      "sha256": "90f7f7688dfbd721776bd68f4b49dde75780788307c46b6576d66bb457981e47"
+    },
+    {
+      "path": "manual_ex2/image/inst.jpg",
+      "size": 182596,
+      "sha256": "cd4a742cff53cb262da122b5d3c1c121582d02f4b2c16c30243cd844b6378597"
+    },
+    {
+      "path": "manual_ex2/image/new_icon.jpg",
+      "size": 17508,
+      "sha256": "7fd05ad432206607d102e00e36acca142242b2c1201e00d91e370f961a83bfda"
+    },
+    {
+      "path": "manual_ex2/image/rboex1_logo.gif",
+      "size": 27300,
+      "sha256": "b591bb28a346c9f9fe63f4727d85a735e819af70082bb4b11bfa4b70c456436d"
+    },
+    {
+      "path": "manual_ex2/image/rboex2_logo.bmp",
+      "size": 216056,
+      "sha256": "344d50767795dacf95939ea87f27e6484c74d0efdbb1dcf8dcb61b0e78908917"
+    },
+    {
+      "path": "manual_ex2/image/rboex2_logo.gif",
+      "size": 32605,
+      "sha256": "e8d30b2131b0e9c87f51ec2645347dcda53168695575186b8f5dafce06867c26"
+    },
+    {
+      "path": "manual_ex2/image/syun_bn.gif",
+      "size": 7229,
+      "sha256": "5504a19d23566cac9178814cedc9ab1f55f87b21f349bcd934983bfcf78ee9d2"
+    },
+    {
+      "path": "manual_ex2/image/wall.gif",
+      "size": 147,
+      "sha256": "d1f95ee5ed33437a4bdd9a6ec8f7d20250e2fe20bf70eeaeb63fadd1e97fe8e2"
+    },
+    {
+      "path": "manual_ex2/image/yam_logo.gif",
+      "size": 23264,
+      "sha256": "c9628dba67690247f3a98f78e0d3afc9f45ef96ad1724b7ed12ce47a5ad32398"
+    },
+    {
+      "path": "manual_ex2/index.htm",
+      "size": 6143,
+      "sha256": "d03848422ef93d3f82d3eec1b3f07d4f93081d97a5afb6271e840134eaedcd13"
+    },
+    {
+      "path": "manual_ex3/image/french_ban.gif",
+      "size": 8460,
+      "sha256": "90f7f7688dfbd721776bd68f4b49dde75780788307c46b6576d66bb457981e47"
+    },
+    {
+      "path": "manual_ex3/image/inst.jpg",
+      "size": 198001,
+      "sha256": "e8d14103c563084b26110f0b992e4dd1f72f1b3ed208455f3f6bd48914901215"
+    },
+    {
+      "path": "manual_ex3/image/new_icon.jpg",
+      "size": 22397,
+      "sha256": "3de772f923b04399f3f2f0d7c69486a42f977a6489d67b1e0c9442a258c386aa"
+    },
+    {
+      "path": "manual_ex3/image/rboex1_logo.gif",
+      "size": 27300,
+      "sha256": "b591bb28a346c9f9fe63f4727d85a735e819af70082bb4b11bfa4b70c456436d"
+    },
+    {
+      "path": "manual_ex3/image/rboex2_logo.bmp",
+      "size": 216056,
+      "sha256": "344d50767795dacf95939ea87f27e6484c74d0efdbb1dcf8dcb61b0e78908917"
+    },
+    {
+      "path": "manual_ex3/image/rboex2_logo.gif",
+      "size": 32605,
+      "sha256": "e8d30b2131b0e9c87f51ec2645347dcda53168695575186b8f5dafce06867c26"
+    },
+    {
+      "path": "manual_ex3/image/rboex3_logo.gif",
+      "size": 32727,
+      "sha256": "b0fc52491f9e7daeaab169b25aede35b7d55dab4fde630140d45a00d1ba80815"
+    },
+    {
+      "path": "manual_ex3/image/syun_bn.gif",
+      "size": 7229,
+      "sha256": "5504a19d23566cac9178814cedc9ab1f55f87b21f349bcd934983bfcf78ee9d2"
+    },
+    {
+      "path": "manual_ex3/image/wall.gif",
+      "size": 147,
+      "sha256": "59f5535fc6fc6b842b6a3ab5aa619d7d7ed3393088e741fad19de9067dbc8bba"
+    },
+    {
+      "path": "manual_ex3/image/yam_logo.gif",
+      "size": 23264,
+      "sha256": "c9628dba67690247f3a98f78e0d3afc9f45ef96ad1724b7ed12ce47a5ad32398"
+    },
+    {
+      "path": "manual_ex3/index.htm",
+      "size": 5713,
+      "sha256": "360750b126083db83537014b91bf90564b7770ccacba6d660291b38375c6b28d"
+    },
+    {
+      "path": "rbo.bmp",
+      "size": 337654,
+      "sha256": "953b6ecec55bacbfd0f73d3fd5ab49960601626f28b8333c2af799973d924ff7"
+    },
+    {
+      "path": "rbo.exe",
+      "size": 614400,
+      "sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3"
+    },
+    {
+      "path": "rbo.INI",
+      "size": 73,
+      "sha256": "fa0eb4c0380603868b54d9f57bb8104ea98f69b08bf11cc85fb8b5f58f29f921"
+    },
+    {
+      "path": "RBO.txt",
+      "size": 9400,
+      "sha256": "914d32041c3ac486c6137cb9a51f06c4c746b276082c1f1bbf037b24ce29df2c"
+    },
+    {
+      "path": "rbo_ex1.bmp",
+      "size": 86478,
+      "sha256": "fa05c31ceb1560b1783685b4685d11a6a18aa4f7b5376e460bf2122f44437ac7"
+    },
+    {
+      "path": "rbo_ex1.exe",
+      "size": 655360,
+      "sha256": "6b62bda3e718d3164aeaebb527772ae9e47518278034fda9168ef9d331f4a5fb"
+    },
+    {
+      "path": "rbo_ex1.INI",
+      "size": 76,
+      "sha256": "eb44f2ed811f06925e367b113402a7cf682dc5fee3149f2d0fa1002851539f47"
+    },
+    {
+      "path": "RBO_ex1.txt",
+      "size": 9460,
+      "sha256": "f5ce3e33143833f7013050beb0bba1f7df50aac5fee4c83bcc15513313e03ec3"
+    },
+    {
+      "path": "rbo_ex2.bmp",
+      "size": 48802,
+      "sha256": "0e95dc4bad6a8453201d64c5627c24a7d56c64ee7e4ff9d8ff37bbfb516f261f"
+    },
+    {
+      "path": "rbo_ex2.exe",
+      "size": 671744,
+      "sha256": "b41a9428be0560f461d412c1ed930421866c6262b352824140b142c6fdac555b"
+    },
+    {
+      "path": "rbo_ex2.INI",
+      "size": 76,
+      "sha256": "66b260ac7f8524bee800051a98b1dbdc89705fabc6da14514ad7803ea2686982"
+    },
+    {
+      "path": "rbo_ex3.bmp",
+      "size": 48802,
+      "sha256": "1ced39e84a10173188e8a53261739d6c9b97b533bac5bf0bc325814032234301"
+    },
+    {
+      "path": "RBO_Ex3.exe",
+      "size": 671948,
+      "sha256": "7126d21bc8fa672dca1fbc660c19dc09b2c3a4866334baae18db016f39d6edb5"
+    },
+    {
+      "path": "rbo_ex3.INI",
+      "size": 76,
+      "sha256": "bf6597acc0be4b59d5beb0ce02899a2cb69b736e8c19eb77ed4521c296b2e7a0"
+    },
+    {
+      "path": "RBO_Ex3J.exe",
+      "size": 671744,
+      "sha256": "05b14b047e49dabb026c96150f8d5aab497d20d9b2d52f5e59a8aef1af5b8dc0"
+    },
+    {
+      "path": "RBOConfig.exe",
+      "size": 65536,
+      "sha256": "50d6d73e35514fa57c4f7acebeeee7ca838a64da650bb843cd71272637b85996"
+    },
+    {
+      "path": "RBOEx2Config.exe",
+      "size": 65536,
+      "sha256": "ef31d94aa862303fa3f083e72971ffcc4b56a5a62d11acfbece83593aca9d531"
+    },
+    {
+      "path": "RBOEx3Config.exe",
+      "size": 65704,
+      "sha256": "bbb942324a98829263fb759590e530dd8aa224de188ecfc3460ce83482767e9f"
+    },
+    {
+      "path": "RBOEx3ConfigJ.exe",
+      "size": 65536,
+      "sha256": "b8dc7b0dcc56be0c4e427fb9d51a9eb7414476e230d460cde1ae1253172f791b"
+    },
+    {
+      "path": "Translation Patch Readme.txt",
+      "size": 1975,
+      "sha256": "af0da3543df2b737ba9320bffda9de88465f16d967ed7c313c9d1a96844d5c93"
+    },
+    {
+      "path": "unins000.dat",
+      "size": 13315,
+      "sha256": "d3a5ff07a93124db5deed5f08508f374e10d159000614de4bc8b435041dc95c6"
+    },
+    {
+      "path": "unins000.exe",
+      "size": 754476,
+      "sha256": "84adfa235475652ff6d34a938c5c809662fb242e7e96ad8dfbd715163e55f832"
+    },
+    {
+      "path": "unins001.dat",
+      "size": 5296,
+      "sha256": "35356c1c94fb06bc9a948c432e58096b8296f929faffbe15bedfa2a8b4e153ed"
+    },
+    {
+      "path": "unins001.exe",
+      "size": 754477,
+      "sha256": "1484c3eeca24508a755d2021db8dfffc247544d16010da59e97e7212372d560d"
+    },
+    {
+      "path": "unins002.dat",
+      "size": 9197,
+      "sha256": "b72c01e62611bdd0c0a9005ecee009245c4541d5764caabb368d6b4e681631a1"
+    },
+    {
+      "path": "unins002.exe",
+      "size": 755493,
+      "sha256": "9e4ec1eb96994ddb68c73cc7b7ed47575c083d031d4861960e70216788219ccc"
+    },
+    {
+      "path": "unins003.dat",
+      "size": 9293,
+      "sha256": "daf66b0ed6450d4a08d8ca0a3b34dbd6397f5a878f1d0081bed6e1f376cae676"
+    },
+    {
+      "path": "unins003.exe",
+      "size": 755493,
+      "sha256": "57cb8e7bbd6510a693f44673d59ed6d9f97a1578d205379d1cc5f942468e0525"
+    },
+    {
+      "path": "uninstall.ico",
+      "size": 102134,
+      "sha256": "4041abe93045762a44fae61acb1f0a482b7a6e54729bbf4844f7149b75ba9669"
+    },
+    {
+      "path": "unpatch.bat",
+      "size": 432,
+      "sha256": "51b5dc0a0115e17730c24ee661b8a3e69602fb6f62187cc52db7910a7809caf2"
+    }
+  ]
+}

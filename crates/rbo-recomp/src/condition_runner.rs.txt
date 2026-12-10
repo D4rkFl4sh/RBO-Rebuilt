@@ -1,0 +1,24 @@
+// Diagnostic instruction fragments only, not replacement game functions.
+mod generated;
+use rbo_runtime::{Machine,Memory,Result,DeterministicHost,image::{load_image,digest}};
+use std::{io::Read,path::Path};
+fn main(){if let Err(e)=run(){eprintln!("Condition fragment probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()>{
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    // Verify image once. These register-only fragments do not reference PE data.
+    drop(load_image(&root.join("image"))?);
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;
+    let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;let mut output=vec![];
+    for case in cases.as_array().ok_or("Expected case array")?{
+        let (entry,stop)=match case["op"].as_str(){Some("ge")=>(0x415ec6,0x415ec9),Some("ne")=>(0x438d0a,0x438d0d),Some("gedl")=>(0x416658,0x41665b),Some("edl")=>(0x4277cf,0x4277d2),Some("lebl")=>(0x427a6a,0x427a6d),Some("lbl")=>(0x427aa4,0x427aa7),Some("gbl")=>(0x427ac1,0x427ac4),_=>return Err("Unknown condition fragment".into())};
+        let mut m=Machine::from_image(Memory::default(),vec![],b"",false)?;m.pc=entry;
+        m.flags=case["flags"].as_u64().ok_or("Missing flags")? as u32;
+        m.regs[if case["op"].as_str().unwrap_or("").ends_with("bl"){3}else if case["op"]=="gedl" || case["op"]=="edl"{2}else{1}]=case["ecx"].as_u64().ok_or("Missing ECX")? as u32;
+        let report=m.run(generated::dispatch,stop,&mut DeterministicHost)?;
+        output.push(serde_json::json!({"registers":report.registers,"flags":report.flags,"stop_pc":report.stop_pc}));
+    }
+    println!("{}",serde_json::to_string(&output).map_err(|e|e.to_string())?);Ok(())
+}

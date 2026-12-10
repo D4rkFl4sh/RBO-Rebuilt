@@ -1,0 +1,21 @@
+// Source audio worker, terminal event path only; no sound device/stream emulation.
+mod generated;
+use rbo_runtime::{Machine,Host,Request,Result,Permission,image::{load_image,digest},threads::Process};
+use std::{path::Path,sync::Arc};
+fn main(){if let Err(e)=run(){eprintln!("Audio thread probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()>{
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Manifest changed".into());}
+    let(memory,image)=load_image(&root.join("image"))?;let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+    m.memory.map(0x72000000,0x1000,Permission::ReadWrite,"own audio object fixture",&[])?;
+    let mut host=rbo_host_win32::NativeHost::new(None)?;let mut events=vec![];
+    for index in 0..3{let token=host.invoke(&Request::CreateEvent{manual_reset:false,initial_state:false,name:None})?.value;if token==0{return Err("Event creation failed".into());}events.push(token);m.memory.write32(0x72000400+index*4,token)?;}
+    m.memory.write32(0x72000220,0x72000400)?;m.memory.write32(0x72000224,3)?;
+    let process=Arc::new(Process::new(m,generated::dispatch));let context=process.create_context(0,0x417f20,0x72000000)?;
+    let mut threads=rbo_host_win32::threads::NativeThreads::default();let(token,id)=threads.create(process.clone(),context,Box::new(host.experimental_thread_host()?))?;
+    host.invoke(&Request::SetEvent{handle:events[2]})?;
+    let wait=threads.wait(token,2000)?;if wait!=0{return Err("Source terminal event path did not exit".into());}let exit=threads.exit_code(token)?;let status=process.read32(0x720001f0)?;
+    threads.close(token)?;for event in events{host.invoke(&Request::CloseHandle{handle:event})?;}
+    if exit!=1 || status!=2{return Err("Source audio exit/status mismatch".into());}
+    println!("{}",serde_json::json!({"source_sha256":build["source_sha256"],"exit_code":exit,"status":status,"native_thread_id_nonzero":id!=0,"wait_result":wait,"game_started":false,"scope":"Source 0x417F20 terminal event path only, no audio buffer callbacks"}));Ok(())
+}

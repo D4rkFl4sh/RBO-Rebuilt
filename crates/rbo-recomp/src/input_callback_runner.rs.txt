@@ -1,0 +1,45 @@
+// Isolated original callback 0x416190; explicit test replies, not production COM.
+mod generated;
+use rbo_runtime::{Machine,Host,Request,Result,services::Reply,image::{load_image,digest}};
+use std::{path::Path,io::Read};
+const BASE:u32=0x72000000;
+struct FixtureHost{create:u32,property:u32,id:u32}
+impl Host for FixtureHost{
+    fn invoke(&mut self,request:&Request)->Result<Reply>{match request{
+        Request::DirectInputCreateDevice8{destination,..}=>Ok(Reply::with_bytes(self.create,*destination,if self.create&0x80000000==0{0x76000004u32}else{0}.to_le_bytes().to_vec())),
+        Request::SetInputAxisRange{..}=>Ok(Reply::value(self.property)),
+        Request::DirectInputDeviceRelease{..}=>Ok(Reply::value(0)),
+        Request::GetInputJoystickId{destination,initial,..}=>{let mut bytes=initial.clone();if self.property&0x80000000==0{bytes[16..20].copy_from_slice(&self.id.to_le_bytes());}Ok(Reply::with_bytes(self.property,*destination,bytes))},
+        _=>Err("Unexpected isolated callback service".into()),
+    }}
+}
+fn main(){if let Err(e)=run(){eprintln!("Input callback fixture failed: {e}");std::process::exit(1);}}
+fn run()->Result<()>{
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;
+    let mut output=vec![];
+    for case in cases.as_array().ok_or("Expected cases")?{
+        let field=|key:&str|->Result<u32>{Ok(case[key].as_u64().ok_or_else(||format!("Missing {key}"))? as u32)};
+        let (mut memory,image)=load_image(&root.join("image"))?;
+        memory.map(BASE,0x1000,rbo_runtime::Permission::ReadWrite,"own callback fixture",&[])?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;
+        // Pointer-free fake instance, manager and context; no installed game data modified.
+        m.memory.write32(BASE,580)?;m.memory.write(BASE+4,&[0x31;16])?;
+        m.memory.write32(BASE+0x300,0x76000000)?;
+        for (index,value) in [BASE+0x300,BASE+0x380,BASE+0x400,field("selector")?,field("index")?].iter().enumerate(){m.memory.write32(BASE+0x340+index as u32*4,*value)?;}
+        m.memory.write(BASE+0x400,&[0xa5;16])?;
+        m.memory.write32(0x76000000,rbo_runtime::com32::INPUT_VTABLE)?;m.memory.write32(0x76000004,rbo_runtime::com32::DEVICE_VTABLE)?;
+        m.memory.write32(m.regs[4],0xfffffffe)?;m.memory.write32(m.regs[4]+4,BASE)?;m.memory.write32(m.regs[4]+8,BASE+0x340)?;
+        m.pc=if case["axis"].as_bool().unwrap_or(false){
+            m.memory.write32(BASE,316)?;m.memory.write32(BASE+24,case["object_id"].as_u64().unwrap_or(0x10003) as u32)?;
+            m.memory.write32(BASE+0x340+0x18,0x76000004)?;0x416800
+        }else{0x416190};
+        let mut host=FixtureHost{create:field("create_result")?,property:field("property_result")?,id:field("property_value")?};
+        let report=m.run(generated::dispatch,0xfffffffe,&mut host)?;
+        output.push(serde_json::json!({"report":report,"fixture":m.memory.read(BASE,0x420)?,"stack":m.memory.read(m.regs[4]-128,160)?,"services":m.services}));
+    }
+    println!("{}",serde_json::to_string(&output).map_err(|e|e.to_string())?);Ok(())
+}

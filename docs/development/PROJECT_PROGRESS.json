@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "updated_on": "2026-12-01",
+  "scope": "Windows 11 x86-64 1.0.0: complete base + Ex1/Ex2/Ex3, faithful gameplay, Japanese and editable/importable/exportable dialogue system",
+  "metric": "Weighted deliverable checkpoints with documented F3 service submilestones; not code coverage or remaining time",
+  "total_weight": 100,
+  "earned_points": 40,
+  "estimated_progress_percent": 40,
+  "verified_playable_progress_percent": 0,
+  "game_starts_from_recompiled_executable": true,
+  "phases": [
+    {
+      "id": "F0",
+      "name": "Foundation and source protection",
+      "weight": 4,
+      "earned": 4,
+      "status": "complete_within_defined_scope"
+    },
+    {
+      "id": "F1",
+      "name": "Reference and startup audit",
+      "weight": 6,
+      "earned": 6,
+      "status": "complete_static_audit_scope"
+    },
+    {
+      "id": "F2",
+      "name": "Translation viability",
+      "weight": 10,
+      "earned": 10,
+      "status": "complete_bounded_viability_scope"
+    },
+    {
+      "id": "F3",
+      "name": "Execution context and minimum services",
+      "weight": 15,
+      "earned": 15,
+      "status": "complete_bounded_execution_context_and_minimum_services",
+      "submilestones": {
+        "cpu_memory": 5,
+        "local_builder": 2,
+        "import_boundary": 1,
+        "required_callbacks": 1,
+        "minimum_com_devices": 1,
+        "initialization_composition": 1,
+        "readonly_file_services": 1,
+        "resource_resolution": 1,
+        "host_clocks": 1,
+        "threads_synchronization": 1
+      }
+    },
+    {
+      "id": "F4",
+      "name": "Built game startup and title",
+      "weight": 15,
+      "earned": 5,
+      "status": "title_and_startup_observed_start_game_and_demonstration_pending",
+      "accepted_deliverables": {
+        "translated_startup_to_original_title": 5
+      },
+      "acceptance_document": "F4_ACCEPTANCE.md"
+    },
+    {
+      "id": "F5",
+      "name": "Playable base section and complete base content for alpha/beta",
+      "weight": 18,
+      "earned": 0,
+      "status": "initial_start_scene_translation_in_progress_no_playable_acceptance"
+    },
+    {
+      "id": "F6",
+      "name": "Launcher, controls, persistence and dialogue/language system",
+      "weight": 12,
+      "earned": 0,
+      "status": "pending"
+    },
+    {
+      "id": "F7",
+      "name": "Expansions",
+      "weight": 12,
+      "earned": 0,
+      "status": "pending"
+    },
+    {
+      "id": "F8",
+      "name": "Stable fidelity acceptance",
+      "weight": 8,
+      "earned": 0,
+      "status": "pending"
+    }
+  ],
+  "next_work": "User tests selected depth-clear-20261201-001 and reports completion/closure. Read saved logs after report, no live polling or automatic input. Previous run000636 passed4153A0 then failed at untranslated40F220/caller411169. New static clear translation and depth-only bridge checked headlessly. Tavern/gameplay remain unverified.",
+  "evidence_document": "STATIC_RECOMP_EXPERIMENT.md",
+  "plan_document": "PROJECT_PHASES.md",
+  "limitations": [
+    "Run000636:1600x900,10% volume, logos skipped manually by user, Start Game then about30 seconds black (user estimate), exit1/untranslated40F220. Build-only retry passes97 core tests,1 fake-native bridge test,6 synthetic AOT cases; actual rendering and tavern not verified.",
+    "Own Rust AOT runtime selected by ADR-0003; verified bounded CPU/memory/application-window/PAC/timer cuts only; not whole-game compatibility",
+    "Weights are planning estimates and do not measure schedule or translation coverage",
+    "Original installation remains read-only; no remote publication authorized",
+    "F1 resource provenance map records uncertain authenticity and loading precedence explicitly; Japanese restoration not verified; reference protocol not yet executed",
+    "F1 completion is static audit only; 398 indirect-site records retained in broader partial traversal; no game execution or visual title validation",
+    "Both evaluated runtimes differ on synthetic x87 precision and rounding; effective game control word still must be traced"
+  ],
+  "evidence_documents": [
+    "STATIC_RECOMP_EXPERIMENT.md",
+    "TRANSLATOR_COMPARISON.md",
+    "TRANSLATOR_COMPARISON_RESULTS.json",
+    "REAL_FUNCTION_EXPERIMENT.md",
+    "REAL_FUNCTION_RESULTS.json",
+    "../reverse-engineering/BASE_STARTUP_MAP.md",
+    "../reverse-engineering/BASE_STARTUP_MAP.json",
+    "FUNCTION_ORGANIZATION.md",
+    "../reverse-engineering/RESOURCE_LAYERS.md",
+    "../reverse-engineering/RESOURCE_LAYERS.json",
+    "REFERENCE_COMPARISON_PROTOCOL.md",
+    "../reverse-engineering/STARTUP_TO_TITLE.md",
+    "../reverse-engineering/STARTUP_CONTRACTS.json",
+    "F1_ACCEPTANCE.md",
+    "FPU_TIMING_CONTRACT.md",
+    "FPU_COMPARISON_RESULTS.json",
+    "FPU_CONVERSION_REFERENCE.json",
+    "RUST_X87_CONVERSION.md",
+    "CONVERSION_CANDIDATE_RESULTS.json",
+    "RUST_CONVERSION_RESULTS.json",
+    "NATIVE_BRIDGE_EXPERIMENT.md",
+    "NATIVE_BRIDGE_RESULTS.json",
+    "F2_ACCEPTANCE.md",
+    "../architecture/decisions/ADR-0003-bounded-rust-aot.md",
+    "F3_INITIALIZATION_STATUS.md",
+    "F3_CPU_ACCEPTANCE.md",
+    "F3_SERVICE_ACCEPTANCE.md",
+    "../architecture/decisions/ADR-0004-fob-context-lifetime.md",
+    "../architecture/decisions/ADR-0005-native-d3d7-unavailable.md",
+    "F3_ACCEPTANCE.md",
+    "F3_ACCEPTANCE_RESULTS.json",
+    "F4_CHECKPOINT.md",
+    "STARTUP_RECORDING_REFERENCE.md",
+    "F4_ACCEPTANCE.md",
+    "LAUNCHER.md"
+  ],
+  "work_state": "waiting_user_test_result",
+  "delivery_priority": "Playable base section first; complete base alpha/beta next; expansions and functional fidelity by 1.0.0. Evaluate glitches individually. Cosmetic mods desirable and deferrable; dialogue/language editing required.",
+  "vision_document": "../PROJECT_VISION.md",
+  "release_targets": {
+    "0.5.0": "Playable base section; no expansions required",
+    "0.7.0": "All base content accessible for alpha/beta testing; not bug-free",
+    "1.0.0": "Complete base and Ex1/Ex2/Ex3 with functional fidelity and required dialogue/language system"
+  },
+  "usage_policy": {
+    "five_hour_reserve_percent": 5,
+    "cleanup_trigger": "explicit user indication only; automatic quota trigger withdrawn",
+    "weekly_reserve_percent": 5,
+    "report_usage_percentages": false
+  },
+  "user_test_readiness": {
+    "ready": true,
+    "phase": "F4",
+    "trigger": "A runnable native build reproduces actual game startup/title imagery or animation, with clear launch and feedback instructions; a blank window is insufficient.",
+    "scope": "Translated startup/title/menu observed; navigation/window fixes are candidates, no gameplay",
+    "build": "out/f4-startup/depth-clear-20261201-001",
+    "launcher": "RBO-Native.exe",
+    "guide": "docs/development/LAUNCHER.md",
+    "f4_complete": false,
+    "title_reached": true,
+    "gameplay_available": false,
+    "display_size": [
+      1280,
+      720
+    ],
+    "source_render_size": [
+      640,
+      480
+    ],
+    "feedback_640": "User: Se ve bien (2026-11-24)",
+    "menu_visible": true,
+    "menu_navigation_verified": false,
+    "window_size_policy": "Fixed to launcher choice; OS resizing blocked; pending user validation"
+  },
+  "storage_policy": {
+    "maximum_logical_gb": 150,
+    "delete_before_functional_version": false,
+    "check_before_new_builds": true,
+    "cleanup_authorized": "2026-11-24: classified safe cleanup; supersedes previous blanket no-deletion instruction",
+    "maintenance_checkpoint": "out/maintenance/20261124-cleanup-001/PAUSE_CHECKPOINT.json"
+  },
+  "reference_video_document": "STARTUP_RECORDING_REFERENCE.md",
+  "title_menu_test_readiness": {
+    "ready": true,
+    "last_build": "out/f4-startup/depth-clear-20261201-001",
+    "last_fault": "Run000636 untranslated40F220 caller411169; new translation and depth-only bridge pending user",
+    "checkpoint": "docs/development/F4_CHECKPOINT.md",
+    "accepted_title_build": "out/f4-startup/title-text-20261130-001"
+  },
+  "last_maintenance": {
+    "date": "2026-11-25",
+    "status": "complete",
+    "report": "MAINTENANCE_CHECKPOINT.md",
+    "audit": "out/maintenance/20261124-cleanup-002/FINAL_REPORT.json",
+    "logical_bytes_at_close": 66707264281,
+    "f4_resumed": false
+  },
+  "game_start_scope": "Observed translated startup/title/menu only; gameplay remains unavailable",
+  "test_coordination": {
+    "ready_signal": null,
+    "monitoring_starts_after": "user reports test complete or closed; review saved logs",
+    "input_operator": "user",
+    "assistant_role": "prepare build; read saved logs after completion report; no game launch or window input",
+    "opening_route": "User manually presses Numpad4/Button1 to skip logos/opening; no automated skip",
+    "cleanup_trigger": "user indication only"
+  }
+}

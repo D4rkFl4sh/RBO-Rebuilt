@@ -1,0 +1,31 @@
+// Local SystemData.sav reader AOT. Data root is explicit and always read-only.
+mod generated;
+use rbo_runtime::{Machine,Host,Request,Result,image::{load_image,digest},machine::INITIAL_SP};
+use std::{io::Read,path::Path};
+struct Recording {host:rbo_host_win32::NativeHost,replies:Vec<serde_json::Value>}
+impl Host for Recording {
+    fn invoke(&mut self,request:&Request)->Result<rbo_runtime::services::Reply>{
+        let reply=self.host.invoke(request)?;
+        self.replies.push(serde_json::json!({"request":request,"value":reply.value,"last_error":reply.last_error,"writes":reply.writes.iter().map(|w|serde_json::json!({"address":w.address,"bytes":w.bytes})).collect::<Vec<_>>()}));Ok(reply)
+    }
+}
+fn main(){if let Err(e)=run(){eprintln!("System data probe failed: {e}");std::process::exit(1);}}
+fn run()->Result<()> {
+    let root=Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let raw=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if Some(digest(&raw).as_str())!=build["image_manifest_sha256"].as_str(){return Err("Image manifest changed".into());}
+    let mut input=String::new();std::io::stdin().read_to_string(&mut input).map_err(|e|e.to_string())?;
+    let cases:serde_json::Value=serde_json::from_str(&input).map_err(|e|e.to_string())?;let mut results=vec![];
+    for case in cases.as_array().ok_or("Expected case array")? {
+        let(memory,image)=load_image(&root.join("image"))?;
+        let mut m=Machine::from_image(memory,image.imports,b"",false)?;m.pc=0x4318b0;
+        if case["dirty"].as_bool().unwrap_or(false){m.memory.write(0xae2ed8,&[0xa5;48])?;}
+        let data_root=case["root"].as_str().ok_or("Missing read-only data root")?;
+        let mut host=Recording{host:rbo_host_win32::NativeHost::new(Some(Path::new(data_root)))?,replies:vec![]};
+        let report=m.run(generated::dispatch,0xfffffffe,&mut host)?;
+        let words=(0..12).map(|i|m.memory.read32(0xae2ed8+i*4)).collect::<Result<Vec<_>>>()?;
+        results.push(serde_json::json!({"report":report,"words":words,"rng_word":m.memory.read32(0x269ea7c)?,"last_error":m.memory.read32(m.fs_base+0x34)?,"stack_sha256":digest(m.memory.read(INITIAL_SP-256,276)?),"services":m.services,"replies":host.replies}));
+    }
+    println!("{}",serde_json::to_string(&results).map_err(|e|e.to_string())?);Ok(())
+}

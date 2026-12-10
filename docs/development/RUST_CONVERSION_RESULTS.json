@@ -1,0 +1,3046 @@
+{
+  "source_sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+  "function_sha256": "d0a2aca68648a0ae9d5cbfae1b276d4a64d4f797fc0c60f28b64096cdfa3148c",
+  "generated_sha256": "4a7b2f40718125aa4a6b1bff21dabaec6726020e77b8521e0b262fa8ae37dd62",
+  "generator_sha256": "2b3935bf3a292bad63c25e37541eab93096eea062b307dfa21a0987c127cf3a0",
+  "backend_sha256": "4ac876a14e7511242614b6e74325a1df02d82d26e427e99ecf0cd412579e28cd",
+  "generated_lock_sha256": "d3582cf03b0c2acb9a6ac7304a94289aaca8016854fa54430ccc6c878f76b626",
+  "address": "0x47010c",
+  "cases": 692,
+  "passed": 692,
+  "failures": [],
+  "generated_language": "Rust AOT; checked experimental context and APFloat conversion",
+  "compared": [
+    "all 8 general registers",
+    "defined integer flags",
+    "return PC",
+    "control word",
+    "exception bits 0..5",
+    "48-byte stack window including guards"
+  ],
+  "reference_policy": "Unicorn for original helper registers/stack/control; separately authored native x87 for integer and exception bits",
+  "unicorn_status_disagreements": [
+    {
+      "case": 24,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 25,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 26,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 27,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 28,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 29,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 30,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 31,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 32,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 33,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 34,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 35,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 36,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 37,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 38,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 39,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 40,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 41,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 42,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 43,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 44,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 45,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 46,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 47,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 72,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 73,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 74,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 75,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 76,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 77,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 78,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 79,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 80,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 81,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 82,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 83,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 84,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 85,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 86,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 87,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 88,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 89,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 90,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 91,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 92,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 93,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 94,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 95,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 120,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 121,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 122,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 123,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 124,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 125,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 126,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 127,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 128,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 129,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 130,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 131,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 144,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 145,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 146,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 147,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 148,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 149,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 150,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 151,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 152,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 153,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 154,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 155,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 156,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 157,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 158,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 159,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 160,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 161,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 162,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 163,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 164,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 165,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 166,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 167,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 168,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 169,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 170,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 171,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 172,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 173,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 174,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 175,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 176,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 177,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 178,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 179,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 180,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 181,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 182,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 183,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 184,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 185,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 186,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 187,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 188,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 189,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 190,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 191,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 192,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 193,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 194,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 195,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 196,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 197,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 198,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 199,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 200,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 201,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 202,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 203,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 204,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 205,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 206,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 207,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 208,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 209,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 210,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 211,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 212,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 213,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 214,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 215,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 216,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 217,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 218,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 219,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 220,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 221,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 222,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 223,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 224,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 225,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 226,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 227,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 228,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 229,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 230,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 231,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 232,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 233,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 234,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 235,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 236,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 237,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 238,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 239,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 240,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 241,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 242,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 243,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 244,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 245,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 246,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 247,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 248,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 249,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 250,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 251,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 252,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 253,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 254,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 255,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 256,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 257,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 258,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 259,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 260,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 261,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 262,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 263,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 264,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 265,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 266,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 267,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 268,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 269,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 270,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 271,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 272,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 273,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 274,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 275,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 276,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 277,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 278,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 279,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 280,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 281,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 282,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 283,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 284,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 285,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 286,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 287,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 288,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 289,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 290,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 291,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 292,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 293,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 294,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 295,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 296,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 297,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 298,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 299,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 300,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 301,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 303,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 304,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 305,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 306,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 307,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 308,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 309,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 310,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 311,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 312,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 313,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 314,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 315,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 316,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 317,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 318,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 319,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 320,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 321,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 322,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 323,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 324,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 325,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 326,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 327,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 328,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 329,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 330,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 331,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 332,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 333,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 334,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 335,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 336,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 337,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 338,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 339,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 340,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 341,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 342,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 343,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 344,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 345,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 346,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 347,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 348,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 349,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 350,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 351,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 352,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 353,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 354,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 355,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 356,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 357,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 358,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 359,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 360,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 361,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 362,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 363,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 364,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 365,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 366,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 367,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 368,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 369,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 370,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 371,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 372,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 373,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 374,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 375,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 376,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 377,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 378,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 379,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 380,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 381,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 382,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 383,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 384,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 385,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 386,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 387,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 388,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 389,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 390,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 391,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 392,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 393,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 394,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 395,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 396,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 397,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 398,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 399,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 400,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 401,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 402,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 403,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 404,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 405,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 406,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 407,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 408,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 409,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 410,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 411,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 412,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 413,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 414,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 415,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 416,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 417,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 418,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 419,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 420,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 421,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 422,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 423,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 424,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 425,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 427,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 428,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 429,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 430,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 431,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 432,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 433,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 434,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 435,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 436,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 437,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 438,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 439,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 440,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 441,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 442,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 443,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 444,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 445,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 446,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 447,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 448,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 449,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 450,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 451,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 452,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 453,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 454,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 455,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 456,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 457,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 458,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 459,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 460,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 461,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 462,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 463,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 464,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 465,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 466,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 467,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 468,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 469,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 470,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 471,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 472,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 473,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 474,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 475,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 476,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 477,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 478,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 479,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 480,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 481,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 482,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 483,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 484,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 485,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 486,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 487,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 488,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 489,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 490,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 491,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 492,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 493,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 494,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 495,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 496,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 497,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 498,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 499,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 500,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 501,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 502,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 503,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 504,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 505,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 506,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 507,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 508,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 509,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 510,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 511,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 512,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 513,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 514,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 515,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 516,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 517,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 518,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 519,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 520,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 521,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 522,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 523,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 524,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 525,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 526,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 527,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 528,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 529,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 530,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 531,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 532,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 533,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 534,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 535,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 536,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 537,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 538,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 539,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 540,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 541,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 542,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 543,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 544,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 545,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 546,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 547,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 548,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 549,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 550,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 551,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 552,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 553,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 554,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 555,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 556,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 557,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 558,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 559,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 560,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 561,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 562,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 563,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 565,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 566,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 567,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 568,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 569,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 570,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 571,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 572,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 573,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 574,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 575,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 576,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 577,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 578,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 579,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 580,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 581,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 582,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 583,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 584,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 585,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 586,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 587,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 588,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 589,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 590,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 591,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 592,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 593,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 594,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 595,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 596,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 597,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 598,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 599,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 600,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 601,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 602,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 603,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 604,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 605,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 606,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 607,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 608,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 609,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 610,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 611,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 612,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 613,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 614,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 615,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 616,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 617,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 618,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 619,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 620,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 621,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 622,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 623,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 624,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 625,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 626,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 627,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 628,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 629,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 630,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 631,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 632,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 633,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 634,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 635,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 636,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 637,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 638,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 639,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 640,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 641,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 642,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 643,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 644,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 646,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 647,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 648,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 649,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 650,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 651,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 652,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 653,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 654,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 656,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 657,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 658,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 659,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 660,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 661,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 662,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 663,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 664,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 665,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 666,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 667,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 668,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 669,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 670,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 671,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 672,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 673,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 674,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 675,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 676,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 677,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 678,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 679,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 680,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 681,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 682,
+      "unicorn": 0,
+      "hardware": 1
+    },
+    {
+      "case": 683,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 684,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 685,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 686,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 687,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 688,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 689,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 690,
+      "unicorn": 0,
+      "hardware": 32
+    },
+    {
+      "case": 691,
+      "unicorn": 0,
+      "hardware": 32
+    }
+  ],
+  "limitations": [
+    "masked exceptions only",
+    "no full x87 stack/tag/FIP/FDP/C1 contract",
+    "only this instruction subset",
+    "no game startup"
+  ],
+  "original_unchanged": true
+}

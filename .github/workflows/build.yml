@@ -1,0 +1,39 @@
+name: Windows source checks
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt
+
+      - name: Check formatting for the update tool
+        run: cargo fmt --check -p rbo-update
+
+      - name: Build source tools
+        run: cargo build --workspace --locked
+
+      - name: Run Rust tests with synthetic data
+        run: cargo test --workspace --locked
+
+      - name: Check signed update staging
+        shell: pwsh
+        run: ./tests/test_update_staging.ps1 -Updater ./target/debug/rbo-update.exe
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run read-only inventory tests
+        run: python -m unittest discover -s tests/unit -p "test_*.py"

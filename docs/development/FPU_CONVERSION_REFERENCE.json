@@ -1,0 +1,11 @@
+{
+  "source_sha256": "961d917fd9c0391763c319bc1421b0a5b93a5acce2d76ab769f7164da49ccdb3",
+  "address": "0x47010c",
+  "cases": 96,
+  "passed": 96,
+  "failures": [],
+  "reference_only": true,
+  "translated_helper_validated": false,
+  "scope": "finite binary64 input, original helper truncates to int64; preserves caller CW/EBP/ESP",
+  "original_unchanged": true
+}

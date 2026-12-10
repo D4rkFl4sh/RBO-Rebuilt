@@ -1,0 +1,345 @@
+// Local generated initialization probe. No game startup/title is claimed.
+mod generated;
+use rbo_runtime::{Machine,Host,DeterministicHost,load_image,Result};
+use rbo_runtime::image::digest;
+use std::path::Path;
+
+// Group: snapshots of initialized subsystems, kept separate from execution.
+fn initialization_snapshot(machine:&Machine,stop:u32)->Result<serde_json::Value>{
+    let mut snapshot=serde_json::json!({"sound_tables":if [0x417190,0x41719e,0x4171c2,0x417165,0x45cbcf,0x4388c0,0x4388e4,0x43898c,0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop){Some(serde_json::json!({"hashes":([0xaa7a2c,0xa9419c,0xa9dde8].iter().map(|a|Ok(digest(machine.memory.read(*a,40000)?))).collect::<Result<Vec<_>>>()?),"sound_object":machine.memory.read32(0xa80810)?,"audio_slots":machine.memory.read32(0x26703ec)?,"channel_pointer":machine.memory.read32(0x26667a8)?,"timer_sha256":digest(machine.memory.read(0x2686ca8,60)?)}))}else{None},"audio_policy":if [0x4388c0,0x4388e4,0x43898c,0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop){Some(serde_json::json!({"hashes":([0x2690920,0x2686ce0].iter().map(|a|Ok(digest(machine.memory.read(*a,40000)?))).collect::<Result<Vec<_>>>()?),"slots":(0..5).map(|i|machine.memory.read32(0x267d050+i*4)).collect::<Result<Vec<_>>>()?,"state":([0x269a564,0x269a560,0x269a580,0x269a584].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?)}))}else{None},"resource_initialization":if [0x4388e4,0x43898c,0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop){Some(machine.memory.read(0xab2200,52)?.to_vec())}else{None},"audio_ranges":if [0x4388e4,0x43898c,0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop){Some([0x269a578,0x48e264,0x269a57c,0x48e268].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?)}else{None},"registered_archives":if [0x43898c,0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop){Some((0..9).map(|slot|Ok(serde_json::json!({"slot":slot,"registry":machine.memory.read(machine.memory.read32(0xab2228)?+slot*264,264)?.to_vec(),"descriptor":machine.memory.read(machine.memory.read32(0xab222c)?+slot*36,36)?.to_vec()}))).collect::<Result<Vec<_>>>()?)}else{None},"script_initialization":if [0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop){Some(serde_json::json!({"table_sha256":digest(machine.memory.read(0xac6d68,0x1adb0)?),"callback_context":machine.memory.read32(0xab2248)?}))}else{None},"script_module_header":if stop==0x4249dd{Some(machine.memory.read32(machine.regs[4]+0x28)?)}else{None}});
+    if [0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["scene_tables"]=serde_json::json!({"return_value":machine.regs[0],"paths_sha256":digest(machine.memory.read(0xae37ec,0xcb20)?),"script_arrays":(0..32).map(|i|machine.memory.read32(0xae3658+i*4)).collect::<Result<Vec<_>>>()?});}
+    if stop==0x439d99 {snapshot["system_messages"]=serde_json::json!({"return_value":machine.regs[0],"module":machine.memory.read32(0xae2ed4)?,"count":machine.memory.read32(0xaf0314)?,"fields":machine.memory.read(0xaf030c,0x4c)?.to_vec(),"registry_sha256":digest(machine.memory.read(0xaf03c8,0x98)?)});}
+    if [0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["intro_scene"]=serde_json::json!({"current_scene":machine.memory.read32(0xd7d0c8)?,"next_scene":machine.memory.read32(0xd7d0cc)?,"texture_slots":machine.memory.read(0x494040,0x74)?.to_vec()});}
+    if stop==0x439683 {snapshot["title_scene"]=serde_json::json!({"mode":machine.memory.read32(0x26aae70)?,"entry_mode":machine.memory.read32(0x26aae84)?,"fade_alpha":([0x26aae10,0x26aae14].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?),"phase":machine.memory.read32(0x26aae30)?,"resources":([0x26aae24,0x26aae34,0x26aae38].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?)});}
+    if stop==0x439d7b {snapshot["area_records"]=serde_json::json!({"return_value":machine.regs[0],"sha256":digest(machine.memory.read(0x483134,0xd98)?)});}
+    if stop==0x424c06 {snapshot["script_loader_frame"]=serde_json::json!(machine.memory.read(machine.regs[4],0x140)?.to_vec());}
+    if [0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {
+        let mut loaded=vec![];
+        for slot in 0..64u32 {let address=0xab2250+slot*288;if machine.memory.read32(address+0x104)?!=0 {loaded.push(serde_json::json!({"slot":slot,"record":machine.memory.read(address,288)?.to_vec()}));}}
+        snapshot["script_module_registry"]=serde_json::json!({"sha256":digest(machine.memory.read(0xab2250,64*288)?),"loaded":loaded});
+    }
+    if [0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["script_context_globals"]=serde_json::json!([0xae1d40,0xae1d20,0xab6a58,0xab2244,0xab6b64,0xae1d1c,0xab6a50,0xae1d48].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?);}
+    if [0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["script_execution_state"]=serde_json::json!({"slot":machine.memory.read32(0xae1d40)?,"pc":machine.memory.read32(machine.memory.read32(0xab6b64)?)?,"value":machine.memory.read32(machine.memory.read32(0xab6a50)?)?,"stack_depth":machine.memory.read32(machine.memory.read32(0xab6a58)?)?});}
+    if stop==0x424cdf {snapshot["script_error_branch"]=serde_json::json!({"module":machine.regs[0],"caller":machine.memory.read32(machine.regs[4])?,"return_value":machine.memory.read32(0xab6a64)?});}
+    snapshot["fob_context_terminations"]=serde_json::json!(machine.fob_context_terminations);
+    if [0x4252f0,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["script_return_value"]=serde_json::json!(machine.memory.read32(0xab6a64)?);}
+    if [0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["title_background_count"]=serde_json::json!(machine.memory.read32(0xc3f3c4)?);}
+    snapshot["legacy_notice_skips"]=serde_json::json!(machine.services.iter().filter(|s|matches!(s.request,rbo_runtime::Request::SkipLegacyNotice{..})).count());
+    if [0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["ranking_initialization"]=serde_json::json!({"handle":machine.memory.read32(0xae3054)?,"globals":([0xc1c470,0xae3040,0xaf037c].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?),"rng_words":(0..12).map(|i|machine.memory.read32(0x269ea90+i*4)).collect::<Result<Vec<_>>>()?,"extra_sha256":digest(machine.memory.read(0xc3f3c8,0x13c680)?)});}
+    if [0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["graphics_preparation"]=serde_json::json!({"capacity":machine.memory.read32(0xa3c274)?,"globals":([0xa334a8,0xa2d048,0x80a320,0x809e1c].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?),"tables":([0xa34de4,0xa38034].iter().map(|a|Ok(digest(machine.memory.read(*a,0x898*4)?))).collect::<Result<Vec<_>>>()?)});}
+    if [0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["graphics_trigonometry"]=serde_json::json!({"tables":([0xa3bcb0,0xa3cb60,0xa37a94].iter().map(|a|Ok(digest(machine.memory.read(*a,360*4)?))).collect::<Result<Vec<_>>>()?),"fpu_control":machine.fpu.control,"fpu_status":machine.fpu.status,"fpu_depth":machine.fpu.len()});}
+    if [0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["graphics_driver"]=serde_json::json!({"object":machine.memory.read32(0xa37a88)?,"frequency":machine.memory.read(0xa3bca8,8)?.to_vec(),"counter":machine.memory.read(0xa3c2b8,8)?.to_vec(),"globals":([0xa3a2bc,0xa3a2a0,0xa3c2c0,0xa3a2c4].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?)});}
+    if [0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["graphics_identifier_sha256"]=serde_json::json!(digest(machine.memory.read(0xa3b878,1072)?));}
+    if [0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["graphics_modes"]=serde_json::json!({"count":machine.memory.read32(0xa3a2d4)?,"storage":machine.memory.read(0xa3a2d8,360)?.to_vec()});}
+    if [0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["direct3d_devices"]=serde_json::json!({"count":machine.memory.read32(0x809680)?,"table_sha256":digest(machine.memory.read(0x809680,0x1e7*4)?),"object":machine.memory.read32(0x80a320)?});}
+    if stop==0x40dba8 {snapshot["direct3d_selection"]=serde_json::json!({"index":machine.memory.read32(0x809684)?,"hardware":machine.memory.read32(0xa3a2ac)?,"result":machine.regs[0]});}
+    if [0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["primary_surface"]=serde_json::json!({"object":machine.memory.read32(0xa38034)?,"result":machine.regs[0],"graphics_flags":([0xa3a2b0,0xa3a2ac,0xa3a2a8].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?)});}
+    if [0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["primary_surface_descriptor"]=serde_json::json!(machine.memory.read(0xa3d100,124)?.to_vec());}
+    if [0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["primary_pixel_format"]=serde_json::json!({"conversion_active":machine.memory.read32(0xa3a2c0)?,"parameters":machine.memory.read(0xa3c328,32)?.to_vec()});}
+    if [0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["render_buffer"]=serde_json::json!({"object":machine.memory.read32(0xa38038)?,"descriptor":machine.memory.read(0xa3d17c,124)?.to_vec(),"result":machine.regs[0]});}
+    if stop==0x439d10 {snapshot["graphics_error_buffers"]=serde_json::json!([0xa37088,0xa3334c].iter().map(|a|Ok(digest(machine.memory.read(*a,512)?))).collect::<Result<Vec<_>>>()?);}
+    if stop==0x439d10 {snapshot["graphics_initialization_return"]=serde_json::json!({"result":machine.regs[0],"scratch_texture":machine.memory.read32(0xa38034+0x897*4)?,"scratch_descriptor":machine.memory.read(0xa3d100+0x897*124,124)?.to_vec()});}
+    if [0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["initial_render_states"]=serde_json::json!({"result":machine.regs[0],"filter_flags":machine.memory.read(0x80cbb0,2)?.to_vec(),"size":([0x809594,0x80958c,0x80a8f4,0x80a8f0].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?)});}
+    if [0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["render_reset"]=serde_json::json!([0x80c674,0x809e3c,0x80a30c,0x80a384,0x80a370,0x80cba4,0x48064c,0x480650,0x480654,0xa334d8,0x80c1fc,0x80c66c,0x80a314,0x80a38c].iter().map(|a|machine.memory.read32(*a)).collect::<Result<Vec<_>>>()?);}
+    if [0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["graphics_viewport"]=serde_json::json!(machine.memory.read(0x8095d8,24)?.to_vec());}
+    if [0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["conversion_surface_probes"]=serde_json::json!({"normal":machine.memory.read(0xa33510,32)?.to_vec(),"alpha":machine.memory.read(0xa345b0,32)?.to_vec(),"slot2_surface":machine.memory.read32(0xa3803c)?,"slot2_aux":machine.memory.read32(0xa34dec)?});}
+    if [0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["texture_formats"]=serde_json::json!({"count":machine.memory.read32(0x80a390)?,"selected":machine.memory.read32(0x80a394)?,"selectors":machine.memory.read(0x80a398,28)?.to_vec(),"table":machine.memory.read(0x80a3b4,1320)?.to_vec()});}
+    if [0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["direct3d_device"]=serde_json::json!({"object":machine.memory.read32(0xa334a8)?,"hresult":machine.memory.read32(0xa3a7b0)?,"result":machine.regs[0]});}
+    if [0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["depth_surface"]=serde_json::json!({"object":machine.memory.read32(0xa2d048)?,"flags":machine.memory.read32(0xa334c8)?,"hresult":machine.memory.read32(0xa37a90)?});}
+    if [0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["depth_formats"]=serde_json::json!({"count":machine.memory.read32(0x80c210)?,"selected":machine.memory.read32(0x80c214)?,"table":machine.memory.read(0x80c218,320)?.to_vec(),"filter":machine.memory.read(0x4805f8,16)?.to_vec()});}
+    if [0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {snapshot["primary_clipper"]=serde_json::json!({"object":machine.memory.read32(0xa34584)?,"result":machine.regs[0]});}
+    if [0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) {
+        snapshot["camera_setup"]=serde_json::json!({"angle_rows":machine.memory.read(0xa332d8,96)?.to_vec(),
+            "matrices":machine.memory.read(0x80c678,512)?.to_vec(),"fpu_control":machine.fpu.control,"fpu_status":machine.fpu.status,"fpu_depth":machine.fpu.len()});
+    }
+    if [0x46afdd,0x46b034,0x46b07b].contains(&stop) {
+        // Source46AF90 stack locals, before ADD ESP,20 at46AFDD. Checked data
+        // only: no texture exists yet. Never export actual pixel bytes in reports.
+        let sp=if stop==0x46b07b {machine.regs[4].wrapping_sub(32)}else{machine.regs[4]+if stop==0x46b034 {12}else{0}};
+        let kind=machine.memory.read32(sp+80)?;
+        let width=machine.memory.read32(sp+52)?;
+        let height=machine.memory.read32(sp+56)?;
+        let pointer=machine.memory.read32(sp+48)?;
+        let stride=match kind {0|1=>2,2=>4,_=>return Err(format!("Unreviewed source image format={kind}, width={width}, height={height}, pointer={pointer:08X}").into())};
+        let size=width.checked_mul(height).and_then(|v|v.checked_mul(stride)).ok_or("Image size overflow")?;
+        if size>8*1024*1024 {return Err("Image snapshot exceeds checked bound".into());}
+        snapshot["startup_image"]=serde_json::json!({"result":machine.regs[0],"format":kind,"width":width,"height":height,"pointer":pointer,"bytes":size,"sha256":digest(machine.memory.read(pointer,size as usize)?)});
+    }
+    if stop==0x46b07b {snapshot["uv_probe_resources"]=serde_json::json!({"texture":machine.memory.read32(0x26aadd8)?,"surface":machine.memory.read32(0x26aadf0)?});}
+    if stop==0x46ab19 {snapshot["uv_vertices"]=serde_json::json!({"frame_sha256":digest(machine.memory.read(machine.regs[4],0x454)?),"fpu_control":machine.fpu.control,"fpu_status":machine.fpu.status,"fpu_depth":machine.fpu.len()});}
+    if stop==0x439d47 {snapshot["uv_calibration"]=serde_json::json!({"result":machine.regs[0],"offsets":machine.memory.read(0x26aade0,16)?.to_vec(),"texture":machine.memory.read32(0x26aadd8)?,"surface":machine.memory.read32(0x26aadf0)?});}
+    if stop==0x46b103 {snapshot["uv_first_readback"]=serde_json::json!({"classes":(0..4).map(|i|machine.memory.read32(machine.regs[4]+0x34+i*4)).collect::<Result<Vec<_>>>()?});}
+    if stop==0x439d54 {snapshot["game_data_tables"]=serde_json::json!({"result":machine.regs[0],"global_window_sha256":digest(machine.memory.read(0x2650000,0x10000)?),"uv_offsets":machine.memory.read(0x26aade0,16)?.to_vec()});}
+    if stop==0x439d61 {
+        let table=machine.memory.read32(0xd7bb64)?;let mut fonts=vec![];
+        for slot in 0..5 {let pointer=machine.memory.read32(table+slot*8)?;let size=machine.allocations.iter().find(|(p,_)|*p==pointer).ok_or("Font slot does not own an allocation")?.1;fonts.push(serde_json::json!({"slot":slot,"pointer":pointer,"bytes":size,"header_words":machine.memory.read(table+slot*8+4,4)?.to_vec(),"sha256":digest(machine.memory.read(pointer,size as usize)?)}));}
+        snapshot["font_resources"]=serde_json::json!({"result":machine.regs[0],"table":table,"fonts":fonts});
+    }
+    Ok(snapshot)
+}
+
+// Exact run-length encoding only for large local graphics trace payloads.
+// Actual VM writes remain byte-for-byte unchanged; no image approximation.
+fn trace_write(address:u32,bytes:&[u8])->serde_json::Value {
+    if address==rbo_runtime::memory::TEXTURE_LOCK_SHADOW && bytes.len()>=4096 && bytes.len()%4==0 {
+        let mut runs:Vec<(u32,u32)>=vec![];
+        for word in bytes.chunks_exact(4){let value=u32::from_le_bytes(word.try_into().unwrap());if let Some(last)=runs.last_mut(){if last.1==value{last.0+=1;continue;}}runs.push((1,value));}
+        if runs.len()*8<bytes.len(){return serde_json::json!({"address":address,"encoding":"rle32","decoded_bytes":bytes.len(),"sha256":digest(bytes),"runs":runs});}
+    }
+    serde_json::json!({"address":address,"bytes":bytes})
+}
+// Group: graphics constants constructed by the original CRT before WinMain.
+// The title probe starts at WinMain and previously skipped these seven entries.
+// Their AOT bodies only write static matrices; other CRT initialization is outside
+// this reviewed subset. Preserve interrupted CPU state and reject host services.
+fn initialize_graphics_statics(machine:&mut Machine)->Result<()> {
+    let targets=[0x40d6c0,0x40d770,0x40d820,0x40d8d0,0x410680,0x410730,0x4107e0];
+    for (index,target) in targets.into_iter().enumerate() {
+        if machine.memory.read32(0x47d018+index as u32*4)?!=target {
+            return Err("Graphics initializer table differs from reviewed source".into());
+        }
+        let saved=machine.begin_callback(target,&[])?;
+        let result:Result<()>=(||loop {
+            match machine.advance(generated::dispatch,rbo_runtime::machine::CALLBACK_RETURN)? {
+                rbo_runtime::machine::Suspension::Stopped=>break Ok(()),
+                rbo_runtime::machine::Suspension::Yielded=>continue,
+                rbo_runtime::machine::Suspension::Service(_)=>break Err("Unexpected service in static graphics constructor".into()),
+            }
+        })();
+        let restored=machine.end_callback(saved,result.is_ok());
+        result?;
+        restored?;
+    }
+    Ok(())
+}
+fn main(){if let Err(e)=run(){eprintln!("Bounded initialization failed: {e}");std::process::exit(1);}}
+fn run()->Result<()> {
+    let mut command=String::new();let mut dirty=false;let mut backend=String::from("deterministic");let mut data_root=None;
+    let mut check_artifact=false;let mut live_menu=false;let mut manual_preview=None;let mut manual_preview_size=[640u32,480u32];let mut preview_size_supplied=false;
+    let mut composition_probe=false;let mut composition_audio_fault=None;
+    let mut icon_probe=false;let mut config_root=None;let mut graphics_errors=false;let mut graphics_fault=None;let mut window_audio=false;let mut source_audio_cycles=None;let mut source_audio_fault=None;let mut source_audio_streaming=false;let mut source_audio_constructor=false;let mut source_audio_stop=false;let mut source_audio_create=false;let mut source_audio_repeat=1u32;
+    let mut args=std::env::args().skip(1);
+    while let Some(a)=args.next(){match a.as_str(){"--check-artifact"=>check_artifact=true,"--live-menu"=>live_menu=true,"--manual-preview-size"=>{preview_size_supplied=true;manual_preview_size=match args.next().ok_or("Missing preview size")?.as_str(){"640x480"=>[640,480],"1024x768"=>[1024,768],_=>return Err("Preview size must be640x480 or1024x768".into())};},"--manual-preview-ms"=>{manual_preview=Some(args.next().ok_or("Missing preview duration")?.parse::<u32>().map_err(|e|e.to_string())?);},"--command"=>command=args.next().ok_or("Missing command string")?,"--backend"=>backend=args.next().ok_or("Missing backend")?,"--data-root"=>data_root=Some(args.next().ok_or("Missing data root")?),"--config-root"=>config_root=Some(args.next().ok_or("Missing local configuration root")?),"--dirty"=>dirty=true,"--probe-icon-exchange"=>icon_probe=true,"--probe-initialization-composition"=>composition_probe=true,"--probe-composition-audio-fault"=>{composition_probe=true;composition_audio_fault=Some(args.next().ok_or("Missing composition audio fault")?);},"--probe-graphics-errors"=>graphics_errors=true,"--probe-window-audio-terminal"=>window_audio=true,"--probe-source-audio-cycles"=>{source_audio_constructor=true;source_audio_cycles=Some(args.next().ok_or("Missing cycle count")?.parse::<u32>().map_err(|e|e.to_string())?);},"--probe-source-audio-fault"=>{source_audio_constructor=true;source_audio_fault=Some(args.next().ok_or("Missing audio fault name")?);},"--probe-source-audio-constructor"=>source_audio_constructor=true,"--probe-source-audio-streaming"=>{source_audio_constructor=true;source_audio_streaming=true;},"--probe-source-audio-create"=>source_audio_create=true,"--probe-source-audio-stop"=>{source_audio_create=true;source_audio_stop=true;},"--probe-source-audio-repeat"=>{source_audio_create=true;source_audio_repeat=args.next().ok_or("Missing repeat count")?.parse::<u32>().map_err(|e|e.to_string())?;if source_audio_repeat==0||source_audio_repeat>50{return Err("Repeat count must be1..50".into());}},"--probe-graphics-fault"=>graphics_fault=Some(args.next().ok_or("Missing graphics fault name")?),_=>return Err(format!("Unknown probe argument {a}"))}}
+    if preview_size_supplied && manual_preview.is_none(){return Err("Preview size requires --manual-preview-ms".into());}
+    let executable=std::env::current_exe().map_err(|e|e.to_string())?;
+    let artifact=rbo_runtime::image::artifact_directory(&executable,Path::new(env!("CARGO_MANIFEST_DIR")))?;let root=artifact.as_path();
+    let build:serde_json::Value=serde_json::from_str(include_str!("../build-manifest.json")).map_err(|e|e.to_string())?;
+    let manifest_bytes=std::fs::read(root.join("image/image-manifest.json")).map_err(|e|e.to_string())?;
+    if digest(&manifest_bytes)!=build["image_manifest_sha256"].as_str().ok_or("Missing image manifest digest")?{return Err("Image manifest changed after generation/build".into());}
+    let(memory,image)=load_image(&root.join("image"))?;
+    if image.source_sha256!=build["source_sha256"].as_str().ok_or("Missing source identity")?{return Err("Image/source identity mismatch".into());}
+    if check_artifact {println!("{}",serde_json::json!({"artifact_verified":true,"artifact_root":root,"source_sha256":image.source_sha256,"segments":image.segments.len(),"game_executed":false}));return Ok(());}
+    let profile=build["profile"].as_str().unwrap_or("application-prefix");
+    if composition_probe && (profile!="engine-config"||graphics_fault.is_some()||icon_probe) {
+        return Err("Composition probe requires engine-config without other graphics/icon probes".into());
+    }
+    if graphics_fault.is_some()&&profile!="engine-config"{return Err("Graphics fault requires engine-config profile".into());}
+    if profile=="pac-directory"&&command.is_empty(){command=".\\Data\\ETC.PAC".into();}
+    let source_icons=rbo_runtime::resources::load_source_icons(&memory,&image)?;
+    let mut machine=Machine::from_image(memory,image.imports,command.as_bytes(),dirty)?;
+    if profile=="title-frame" {initialize_graphics_statics(&mut machine)?;}
+    if source_audio_constructor {
+        if profile!="engine-config" {return Err("Audio constructor probe requires engine-config".into());}
+        let fixture=root.join("own-audio-fixture");std::fs::create_dir_all(&fixture).map_err(|e|e.to_string())?;
+        std::fs::write(fixture.join("silence.pcm"),(0..176400).map(|n|(n%251) as u8).collect::<Vec<_>>()).map_err(|e|e.to_string())?;
+        if let Some(count)=source_audio_cycles {
+            let(_,r)=rbo_host_win32::callback_probe::probe_source_audio_repeated(machine,shared_window_audio_dispatch,&fixture,count)?;
+            println!("{}",serde_json::json!({"mode":"source-audio-same-VM-cycles","repetitions":r.repetitions,"created_threads":r.created_threads,
+                "released_interfaces":r.released_interfaces,"closed_events":r.closed_events,"closed_threads":r.closed_threads,"max_com_slots":r.max_com_slots,"memory_restored":r.memory_restored,
+                "cpu_restored":r.cpu_restored,"cleanup":r.cleanup,"fresh_vm_per_cycle":false,"game_started":false,
+                "scope":"Source constructor replaces old Notify/buffer/events in one VM/native root, Play/Stop per track, own muted PCM pattern"}));return Ok(());
+        }
+        if let Some(name)=source_audio_fault {
+            let (_,r)=rbo_host_win32::callback_probe::probe_source_audio_failure(machine,shared_window_audio_dispatch,&fixture,&name)?;
+            println!("{}",serde_json::json!({"mode":"source-audio-constructor-failure","fault":r.name,"injected":r.hits,
+                "constructor_result":r.constructor_result,"constructor_registers":r.constructor_registers,"constructor_flags":r.constructor_flags,
+                "constructor_class":r.constructor_class,"constructor_reader":r.constructor_reader,
+                "host_replies":r.replies.iter().map(|v|serde_json::json!({"request":v.request,"value":v.value,"last_error":v.last_error,
+                    "writes":v.writes.iter().map(|(address,bytes)|serde_json::json!({"address":address,"bytes":bytes})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+                "release_results":r.releases,"cleanup":r.cleanup,"fields_cleared":r.fields_cleared,"mapped_bytes_restored":r.mapped_bytes_restored,
+                "cpu_restored":r.cpu_restored,"game_started":false,
+                "scope":"Explicit diagnostic API failure, source418080 error/cleanup branch with own PCM; no real hardware failure or game-audio claim"}));return Ok(());
+        }
+        let (_,r)=if source_audio_streaming {rbo_host_win32::callback_probe::probe_source_audio_streaming(machine,shared_window_audio_dispatch,&fixture)?}else{rbo_host_win32::callback_probe::probe_source_audio_constructor(machine,shared_window_audio_dispatch,&fixture)?};
+        println!("{}",serde_json::json!({"mode":if source_audio_streaming {"source-audio-continuous-stream"}else{"source-audio-constructor-play-stop"},"continuous":r.continuous,"eof_reached":r.eof_reached,"worker_fields":r.worker_fields,"worker_traces":r.worker_traces.iter().map(|t|serde_json::json!({"initial":t.initial,"exit_code":t.exit_code,"error":t.error,"calls":t.calls.iter().map(|v|serde_json::json!({"request":v.request,"value":v.value,"last_error":v.last_error,"writes":v.writes.iter().map(|(address,bytes)|serde_json::json!({"address":address,"bytes":bytes})).collect::<Vec<_>>()})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"initial_pcm_matches":r.initial_pcm_matches,"final_pcm_zero":r.final_pcm_zero,"constructor_result":r.constructor_result,"constructor_registers":r.constructor_registers,"constructor_flags":r.constructor_flags,
+            "constructor_class":r.constructor_class,"constructor_reader":r.constructor_reader,
+            "host_replies":r.constructor_replies.iter().map(|v|serde_json::json!({"request":v.request,"value":v.value,"last_error":v.last_error,"writes":v.writes.iter().map(|(address,bytes)|serde_json::json!({"address":address,"bytes":bytes})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "half_bytes":r.half_bytes,"file_position":r.file_position,"locks":r.locks,"unlocks":r.unlocks,
+            "created_threads":r.created_threads,"stop_calls":r.stop_calls,"exit_queries":r.exit_queries,
+            "closed_threads":r.closed_threads,"final_status":r.final_status,"cleanup":r.cleanup,"cpu_restored":r.cpu_restored,
+            "game_started":false,"scope":if source_audio_streaming {"Source constructor/Play, actual worker refill to EOF and Stop with own muted PCM pattern from loose reader; no PAC or game-audio fidelity"}else{"Source418080/418380/418490 with own muted PCM pattern from loose reader reader, initial two fills only; no ongoing worker refill/PAC/game audio"}}));return Ok(());
+    }
+    if source_audio_create {
+        if profile!="engine-config"{return Err("Source creation diagnostic requires engine-config".into());}
+        let (_,r)=if source_audio_stop {rbo_host_win32::callback_probe::probe_source_audio_stop(machine,shared_window_audio_dispatch)?}else{rbo_host_win32::callback_probe::probe_source_audio_creation(machine,shared_window_audio_dispatch)?};
+        if source_audio_repeat>1 {
+            let before=rbo_host_win32::callback_probe::diagnostic_process_resources()?;
+            let mut resources_per_cycle=vec![];let mut checked=0;for _ in 0..source_audio_repeat {
+                let(memory,image)=load_image(&root.join("image"))?;let m=Machine::from_image(memory,image.imports,b"",false)?;
+                let (_,case)=if source_audio_stop {rbo_host_win32::callback_probe::probe_source_audio_stop(m,shared_window_audio_dispatch)?}else{rbo_host_win32::callback_probe::probe_source_audio_creation(m,shared_window_audio_dispatch)?};
+                if case.exit!=1||case.status!=2||!case.stack_balanced||!case.resident_unchanged{return Err("Repeated source-thread creation failed".into());}checked+=1;resources_per_cycle.push(rbo_host_win32::callback_probe::diagnostic_process_resources()?);
+            }
+            let after=rbo_host_win32::callback_probe::diagnostic_process_resources()?;
+            let stable=before==after;
+            println!("{}",serde_json::json!({"mode":"source-create-thread-resource-stress","repetitions":checked,"warmup":1,"fresh_vm_per_cycle":true,"full_source_stop":source_audio_stop,"callbacks":checked*40,"resources_before":before,"resources_after":after,"resources_per_cycle":resources_per_cycle,"stable":stable,"game_started":false,"scope":if source_audio_stop {"Full source Stop lifecycle with own silent PCM, fresh VM per cycle; no source streaming constructor/refill or game audio"}else{"Source thread-call/terminal-worker/window fixture lifetime; no source streaming constructor or audio playback"}}));
+            if !stable{return Err("Process resources grew or changed during source-thread stress".into());}return Ok(());
+        }
+        println!("{}",serde_json::json!({"mode":if source_audio_stop {"source-audio-stop-lifecycle"}else{"source-create-thread-shared-window"},"source_stop_calls":r.source_stop_calls,"sound_release_counts":r.sound_release_counts,"full_source_stop":source_audio_stop,"source_call":0x4182e9u32,"source_worker":0x417f20u32,"native_thread_id_nonzero":r.thread_id!=0,"native_thread_id":r.thread_id,"creation_registers":r.creation_registers,"creation_flags":r.creation_flags,"stack_balanced":r.stack_balanced,"handle":r.handle,"exit_code":r.exit,"status":r.status,"callbacks":r.callbacks,"resident_cpu_unchanged":r.resident_unchanged,"source_create_calls":r.source_create_calls,"source_exit_queries":r.source_exit_queries,"source_exit_codes":r.source_exit_codes,"source_close_calls":r.source_close_calls,"source_handle_cleared":r.source_handle_cleared,"close_registers":r.close_registers,"close_flags":r.close_flags,"game_started":false,"scope":if source_audio_stop {"Source CreateThread tail and full Stop418490 with real silent PCM/STOP event and source worker417F20; own setup fixture, no streaming constructor/refill or game audio"}else{"Source CreateThread and post-Stop polling/close tails, terminal worker with own class/window fixtures; no buffer Stop, streaming constructor or audio playback"}}));return Ok(());
+    }
+    if window_audio {if profile!="engine-config"{return Err("Shared audio/window probe requires engine-config".into());}return shared_window_audio_probe(machine);}
+    if graphics_errors {
+        if profile!="engine-config" {return Err("Graphics error probe requires engine-config build".into());}
+        use std::io::Read;
+        let mut input=String::new();std::io::stdin().take(65537).read_to_string(&mut input).map_err(|e|e.to_string())?;
+        if input.len()>65536 {return Err("Graphics error input budget exceeded".into());}
+        let cases:Vec<u32>=serde_json::from_str(&input).map_err(|e|e.to_string())?;
+        if cases.len()>4096 {return Err("Graphics error case budget exceeded".into());}
+        let initial=machine.regs;let flags=machine.flags;let mut results=vec![];
+        for hresult in cases {
+            machine.regs=initial;machine.flags=flags;machine.steps=0;machine.pc=0x414b00;
+            machine.memory.write32(initial[4],rbo_runtime::machine::CALLBACK_RETURN)?;
+            machine.memory.write32(initial[4]+4,hresult)?;
+            machine.run(generated::dispatch,rbo_runtime::machine::CALLBACK_RETURN,&mut DeterministicHost)?;
+            if !machine.services.is_empty(){return Err("Unexpected service in pure error resolver".into());}
+            results.push(serde_json::json!({"hresult":hresult,"registers":machine.regs,"flags":machine.flags,"bytes":machine.memory.c_string(machine.regs[0],4096)?}));
+        }
+        println!("{}",serde_json::json!({"mode":"isolated-graphics-errors","source_sha256":image.source_sha256,"results":results,"game_started":false}));return Ok(());
+    }
+    machine.budget=build["probe_instruction_budget"].as_u64().unwrap_or(2000000);
+    machine.pc=build["entry"].as_u64().ok_or("Missing entry")? as u32;
+    if ["engine-prefix","engine-system","engine-config","visual-prefix","image-decode","texture-upload","uv-vertices","uv-draw","uv-calibration","uv-readback","game-tables","font-tables","audio-bootstrap","area-records","scene-tables","system-messages","pre-scene","intro-init","intro-frame","title-frame"].contains(&profile) && dirty {for address in [0xd7d0d8,0xd7d0fc,0xae36e0,0xae36d8]{machine.memory.write32(address,0xa5a5a5a5)?;}}
+    if ["engine-system","engine-config","visual-prefix","image-decode","texture-upload","uv-vertices","uv-draw","uv-calibration","uv-readback","game-tables","font-tables","audio-bootstrap","area-records","scene-tables","system-messages","pre-scene","intro-init","intro-frame","title-frame"].contains(&profile)&&dirty {machine.memory.write(0xae2ed8,&[0xa5;48])?;}
+    if profile=="engine-config"&&dirty {machine.memory.write(0x4940b0,&[0xa5;72])?;machine.memory.write(0xa334cc,&[0xa5;8])?;}
+    if profile=="pac-directory" {
+        machine.memory.map(0x72000000,0x1000,rbo_runtime::Permission::ReadWrite,"PAC descriptor",&[])?;
+        machine.memory.write32(rbo_runtime::machine::INITIAL_SP+4,rbo_runtime::machine::INPUT_BASE)?;
+        machine.memory.write32(rbo_runtime::machine::INITIAL_SP+8,0x72000000)?;
+    }
+    let mut host:Box<dyn Host>=match backend.as_str(){"deterministic"=>Box::new(DeterministicHost),"native"=>Box::new(rbo_host_win32::NativeHost::with_icons(data_root.as_deref().map(Path::new),source_icons.clone())?),_=>return Err("Backend must be deterministic or native".into())};
+    let stop=build["stop_before"].as_u64().ok_or("Missing stop")? as u32;
+    if live_menu && (profile!="title-frame" || manual_preview.is_some() || composition_probe || icon_probe) {return Err("Live menu requires title-frame without diagnostic preview/composition".into());}
+    let execution_stop=if live_menu {0xfffffff0}else{stop};
+    if [0x4388c0,0x4388e4,0x43898c,0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) && dirty {for address in [0x2690920,0x2686ce0]{machine.memory.write(address,&[0xa5;40000])?;}}
+    if [0x438993,0x424210,0x4249c6,0x4249dd,0x424c06,0x4252b4,0x4252ea,0x428aa0,0x428b61,0x428b21,0x4252f0,0x424cdf,0x4389cf,0x439c6c,0x439c79,0x439c97,0x430f24,0x439c9c,0x40dad5,0x412f57,0x413241,0x41327d,0x413282,0x41333d,0x40db06,0x40db24,0x40dba3,0x40dba8,0x41373d,0x41379d,0x40dbc6,0x40dbdd,0x40dc30,0x40dc84,0x40de10,0x40dcba,0x40dccb,0x40dd8f,0x40ddb8,0x40f427,0x40dde9,0x439d10,0x439d42,0x46afdd,0x46b034,0x46b07b,0x46ab19,0x46b0ea,0x439d47,0x46b103,0x439d54,0x439d61,0x439d6e,0x439d7b,0x439d80,0x439d99,0x439dec,0x439df8,0x43971b,0x439683].contains(&stop) && dirty {machine.memory.write(0xac6d68,&vec![0xa5;0x1adb0])?;machine.memory.write32(0xab2248,0xa5a5a5a5)?;}
+    let mut composition_report=serde_json::Value::Null;let mut graphics_platform=serde_json::Value::Null;let mut graphics_device_callbacks=vec![];let mut graphics_callbacks=vec![];let mut input_callbacks=vec![];let mut sound_cleanup_counts=vec![];let mut icon_exchange=None;let mut input_cleanup_counts=vec![];
+    let mut callback_messages=vec![];let mut callback_trace=vec![];let mut host_replies=vec![];
+    let report=if ["application-window","window-lifecycle","pre-engine","engine-prefix","engine-system","engine-config","visual-prefix","image-decode","texture-upload","uv-vertices","uv-draw","uv-calibration","uv-readback","game-tables","font-tables","audio-bootstrap","area-records","scene-tables","system-messages","pre-scene","intro-init","intro-frame","title-frame"].contains(&profile) {
+        if backend!="native"{return Err("Application window cut requires native backend".into());}
+        let execute=if icon_probe{rbo_host_win32::callback_probe::run_application_with_icon_probe}else{rbo_host_win32::callback_probe::run_application_with_icons};
+        let operation=||->Result<_>{if composition_probe {
+            let source=data_root.as_deref().ok_or("Composition requires original data root")?;
+            let config=config_root.as_deref().ok_or("Composition requires local configuration root")?;
+            let fixture=root.join("own-composition-fixture");std::fs::create_dir_all(&fixture).map_err(|e|e.to_string())?;
+            std::fs::write(fixture.join("silence.pcm"),(0..176400).map(|n|(n%251) as u8).collect::<Vec<_>>()).map_err(|e|e.to_string())?;
+            rbo_host_win32::callback_probe::run_application_with_composition(machine,generated::dispatch,0x46DD70,stop,
+                Path::new(source),source_icons,Path::new(config),&fixture,composition_audio_fault.as_deref())
+        }else if let Some(config)=&config_root{rbo_host_win32::callback_probe::run_application_with_configuration(machine,generated::dispatch,0x46DD70,execution_stop,data_root.as_deref().map(Path::new),source_icons,Path::new(config),icon_probe)}else{execute(machine,generated::dispatch,0x46DD70,execution_stop,data_root.as_deref().map(Path::new),source_icons)}};
+        let operation=||{if let Some(ms)=manual_preview {rbo_host_win32::callback_probe::with_startup_preview_size(ms,manual_preview_size,operation)}else{operation()}};
+        let outcome=if let Some(name)=graphics_fault.as_deref(){rbo_host_win32::callback_probe::with_graphics_fault(name,operation)?}else{operation()?};
+        if let Some(c)=outcome.composition.as_ref() {
+            composition_report=serde_json::json!({"same_session":true,"source_window_callbacks":c.source_callbacks,
+                "constructor_result":c.constructor_result,"audio_fault":c.fault,"injected":c.injected,
+                "prefix_services":c.prefix_services,"prefix_callbacks":c.prefix_callbacks,"prefix_replies":c.prefix_replies,"prefix_stack_window":c.prefix_stack_window,"live_stack_preserved":c.live_stack_preserved,
+                "locks":c.locks,"unlocks":c.unlocks,"eof":c.eof,"initial_pcm_matches":c.initial_pcm_matches,"final_pcm_zero":c.final_pcm_zero,
+                "child_releases":c.child_releases,"prefix_cpu_restored":c.prefix_cpu_restored,"root_preserved":c.root_preserved,
+                "graphics_preserved":c.graphics_preserved,"worker_mappings_released":c.worker_mappings_released,
+                "fixture_mapping_bytes":c.fixture_mapping_bytes,
+                "scope":"Prefix439D10 and source PCM worker share live native window/devices/VM; own muted PCM, source WndProc callbacks, no title/gameplay or game-audio fidelity"});
+        }
+        let frame=if let Some((width,height,pixels))=outcome.graphics_frame {
+            let stride=(width*3+3)&!3;let size=54+stride*height;let mut bmp=vec![0u8;size as usize];
+            bmp[..2].copy_from_slice(b"BM");bmp[2..6].copy_from_slice(&size.to_le_bytes());bmp[10..14].copy_from_slice(&54u32.to_le_bytes());bmp[14..18].copy_from_slice(&40u32.to_le_bytes());bmp[18..22].copy_from_slice(&width.to_le_bytes());bmp[22..26].copy_from_slice(&height.to_le_bytes());bmp[26..28].copy_from_slice(&1u16.to_le_bytes());bmp[28..30].copy_from_slice(&24u16.to_le_bytes());
+            for y in 0..height {for x in 0..width {let src=((y*width+x)*4) as usize;let dst=(54+(height-1-y)*stride+x*3) as usize;bmp[dst..dst+3].copy_from_slice(&pixels[src..src+3]);}}
+            // Generated crate destination is a validated local out/ directory.
+            // Fixed owned diagnostic artifact; never a source installation path.
+            let frame_name=match stop{0x43971b=>"intro-frame.bmp",0x439683=>"title-frame.bmp",_=>"uv-frame.bmp"};
+            let path=if manual_preview.is_some(){Path::new(config_root.as_deref().ok_or("Manual preview requires isolated configuration root")?).join(frame_name)}else{root.join(frame_name)};
+            if manual_preview.is_some(){use std::io::Write;let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|e.to_string())?;f.write_all(&bmp).map_err(|e|e.to_string())?;}else{std::fs::write(&path,&bmp).map_err(|e|e.to_string())?;}
+            serde_json::json!({"width":width,"height":height,"path":path,"first_pixel":u32::from_le_bytes(pixels[..4].try_into().unwrap()),"sha256":digest(&bmp)})
+        }else{serde_json::Value::Null};
+        graphics_platform=serde_json::json!({"native_d3d_query_hresult":outcome.native_d3d_query,"d3d9_adapter_used":false,"renderer_backend":"Vulkan","legacy_facade_used":outcome.modern_d3d_adapter,"native_devices":outcome.graphics_native_devices,"native_depths":outcome.graphics_native_depths,"native_textures":outcome.graphics_native_textures,"uploaded_readbacks":outcome.graphics_uploaded_readbacks,"frame_capture":frame,"source_present_count":outcome.host_replies.iter().filter(|r|matches!(&r.request,rbo_runtime::Request::DrawSurfacePresent{..})).count(),"manual_preview_ms":manual_preview,"manual_preview_client_size_requested":manual_preview.map(|_|manual_preview_size),"surface_readbacks":outcome.graphics_surface_readbacks,"uv_observations":outcome.graphics_uv_observations,"probe_fault":outcome.graphics_probe_fault,"cleanup_counts":outcome.graphics_cleanup_counts});
+        graphics_device_callbacks=outcome.graphics_device_callbacks.iter().map(|r|serde_json::json!({"sequence":r.sequence,"owner_call":r.owner_call,"target":r.target,"args":r.args,"buffers":r.buffers.iter().map(|b|serde_json::json!({"address":b.address,"bytes":b.bytes})).collect::<Vec<_>>(),"depth":r.depth,"value":r.value})).collect::<Vec<_>>();
+        graphics_callbacks=outcome.graphics_callbacks.iter().map(|r|serde_json::json!({"sequence":r.sequence,"owner_call":r.owner_call,"target":r.target,"args":r.args,"instance":r.instance,"depth":r.depth,"value":r.value})).collect::<Vec<_>>();
+        input_callbacks=outcome.input_callbacks.iter().map(|r|serde_json::json!({"sequence":r.sequence,"owner_call":r.owner_call,"target":r.target,"args":r.args,"instance":r.instance,"depth":r.depth,"value":r.value})).collect::<Vec<_>>();icon_exchange=outcome.icon_exchange;input_cleanup_counts=outcome.input_cleanup_counts;sound_cleanup_counts=outcome.sound_cleanup_counts;
+        machine=outcome.machine;callback_messages=outcome.callback_messages;
+        host_replies=outcome.host_replies.iter().map(|r|serde_json::json!({"call_id":r.call_id,"request":r.request,"value":r.value,"last_error":r.last_error,"writes":r.writes.iter().map(|(address,bytes)|trace_write(*address,bytes)).collect::<Vec<_>>()})).collect();
+        callback_trace=outcome.callback_trace.iter().map(|c|serde_json::json!({"sequence":c.sequence,"args":c.args,"depth":c.depth,"value":c.value,"default_value":c.default_value,"owner_service":c.owner_service,"owner_call":c.owner_call})).collect();machine.report()
+    }else{machine.run(generated::dispatch,stop,host.as_mut())?};
+    let initialization=initialization_snapshot(&machine,stop)?;
+    if profile=="pac-directory" {
+        let descriptor=(0..9).map(|i|machine.memory.read32(0x72000000+i*4)).collect::<Result<Vec<_>>>()?;
+        let directory=if descriptor[4]!=0&&descriptor[6]!=0{machine.memory.read(descriptor[6],descriptor[4] as usize*68)?}else{&[]};
+        let mut output=serde_json::json!({"source_sha256":image.source_sha256,"profile":profile,"backend":backend,"composition":composition_report,"control_configuration":if stop==0x438b24{Some(machine.memory.read(machine.regs[4]+0x84,324)?.to_vec())}else{None},"random_state":(0..7).map(|i|machine.memory.read32(0x269ea78+i*4)).collect::<Result<Vec<_>>>()?,"input_callbacks":input_callbacks,"graphics_callbacks":graphics_callbacks,"graphics_device_callbacks":graphics_device_callbacks,"graphics_platform":graphics_platform,"game_started":false,
+            "report":report,"descriptor":descriptor,"directory_sha256":digest(directory),"directory_first_bytes":directory.get(..68).unwrap_or(directory),"services":machine.services});
+        output.as_object_mut().ok_or("Expected report object")?.extend(initialization.as_object().ok_or("Expected initialization object")?.clone());
+        println!("{}",output);
+        return Ok(());
+    }
+    let pointer=machine.memory.read32(0x26AB01C)?;
+    let copied=if pointer==0{Vec::new()}else{machine.memory.c_string(pointer,4001)?};
+    let table=machine.memory.read(0x26AB1D4,8000)?;
+    let stack=machine.memory.read(rbo_runtime::machine::INITIAL_SP-128,160)?;
+    let allocation_contents=report.allocations.iter().filter(|(pointer,_)|!report.released_allocations.contains(pointer)).map(|(pointer,size)|{
+        Ok(serde_json::json!({"address":pointer,"size":size,"sha256":digest(machine.memory.read(*pointer,*size as usize)?)}))
+    }).collect::<Result<Vec<_>>>()?;
+    let mut output=serde_json::json!({"source_sha256":image.source_sha256,"backend":backend,"composition":composition_report,
+        "control_configuration":if stop==0x438b24{Some(machine.memory.read(machine.regs[4]+0x84,324)?.to_vec())}else{None},"random_state":(0..7).map(|i|machine.memory.read32(0x269ea78+i*4)).collect::<Result<Vec<_>>>()?,"input_callbacks":input_callbacks,"graphics_callbacks":graphics_callbacks,"graphics_device_callbacks":graphics_device_callbacks,"graphics_platform":graphics_platform,"game_started":false,"sound_cleanup_counts":sound_cleanup_counts,"input_cleanup_counts":input_cleanup_counts,"icon_exchange":icon_exchange,"allocation_contents":allocation_contents,"report":report,"table_sha256":digest(table),"table_nonzero_bytes":table.iter().filter(|&&b|b!=0).count(),
+        "command_pointer":pointer,"command_bytes":copied,"stack_window":stack,"services":machine.services,"callback_messages":callback_messages,"callback_trace":callback_trace,"host_replies":host_replies,
+        "seed":machine.memory.read32(0x493070)?,"clock_cache_sha256":digest(machine.memory.read(0x26ad190,0x280)?),"timezone_sha256":digest(machine.memory.read(0x4939d8,0xb0)?),
+        "engine_parameters":{"transition_flag":machine.memory.read32(0xd7d0d8)?,"initialization_flag":machine.memory.read32(0xd7d0fc)?,"first_rate":machine.memory.read32(0xae36e0)?,"second_rate":machine.memory.read32(0xae36d8)?},
+        "system_data":{"words":(0..12).map(|i|machine.memory.read32(0xae2ed8+i*4)).collect::<Result<Vec<_>>>()?,"rng_word":machine.memory.read32(0x269ea7c)?},
+        "seh_head":machine.memory.read32(rbo_runtime::machine::TEB_BASE)?,
+        "input_manager":if machine.memory.read32(0xd7c008)?==0{vec![]}else{let pointer=machine.memory.read32(0xd7c008)?;vec![machine.memory.read32(pointer)?,machine.memory.read32(pointer+4)?]},
+        "device_state":(0..11).map(|i|machine.memory.read32(0xd7bff4+i*4)).collect::<Result<Vec<_>>>()?,
+        "device_array_pointers":[machine.memory.read32(0xd7c014)?,machine.memory.read32(0xd7c018)?,machine.memory.read32(0xd7bff4)?,machine.memory.read32(0xd7bfc4)?,machine.memory.read32(0xd7bfc8)?,machine.memory.read32(0xd7bfc0)?,machine.memory.read32(0xd7bff8)?],
+        "display_query":[machine.memory.read32(0xd7d0c0)?,machine.memory.read32(0xd7d0d0)?,machine.memory.read32(0xd7d0e4)?,machine.memory.read32(0xa37a88)?,machine.memory.read32(0xa37a90)?],
+        "music_suppression":machine.memory.read32(0x269a568)?,
+        "primary_handler":machine.memory.read32(0x26ab018)?,
+        "ime_object":[machine.memory.read32(0xd7cc60)?,machine.memory.read32(0xd7cc5c)?,machine.memory.read32(0xd7d09c)?],
+        "applied_configuration":[machine.memory.read32(0xa334cc)?,machine.memory.read32(0xa334d0)?],
+        "configuration_words":(0..18).map(|i|machine.memory.read32(0x4940b0+i*4)).collect::<Result<Vec<_>>>()?});
+    output.as_object_mut().ok_or("Expected report object")?.extend(initialization.as_object().ok_or("Expected initialization object")?.clone());
+    println!("{}",serde_json::to_string(&output).map_err(|e|e.to_string())?);Ok(())
+}
+
+// Group: diagnostic integration only. The callback is OWN Rust fixture code;
+// audio worker0x417F20 is source AOT. No streaming/audio playback is claimed.
+fn shared_window_audio_dispatch(m:&mut Machine)->Result<rbo_runtime::Flow> {
+    if m.pc!=0x1fff0000{return generated::dispatch(m);}
+    m.tick(m.pc)?;m.regs[0]=m.memory.read32(0x720001f0)?;
+    m.fpu.control=0xf7f;m.flags=0xad7;
+    Ok(rbo_runtime::Flow::Return(16))
+}
+fn shared_window_audio_probe(mut machine:Machine)->Result<()> {
+    use rbo_runtime::{shared::SharedMachine,threads::Process,Request,Permission};
+    use std::sync::Arc;
+    machine.memory.map(0x72000000,0x1000,Permission::ReadWrite,"own audio object fixture",&[])?;
+    let shared=SharedMachine::new(machine);
+    let mut host=rbo_host_win32::NativeHost::new(None)?;let mut events=vec![];
+    for i in 0..3 {
+        let event=host.invoke(&Request::CreateEvent{manual_reset:false,initial_state:false,name:None})?.value;
+        if event==0{return Err("Diagnostic event creation failed".into());}
+        events.push(event);shared.borrow_mut().memory.write32(0x72000400+i*4,event)?;
+    }
+    shared.borrow_mut().memory.write32(0x72000220,0x72000400)?;
+    shared.borrow_mut().memory.write32(0x72000224,3)?;
+    let before={let m=shared.borrow();(m.regs,m.flags,m.pc,m.fs_base,m.fpu.control,m.fpu.status)};
+    let process=Arc::new(Process::from_shared(shared.clone(),shared_window_audio_dispatch));
+    let context=process.create_context(0,0x417f20,0x72000000)?;
+    let mut threads=rbo_host_win32::threads::NativeThreads::default();
+    let (token,id)=threads.create(process.clone(),context,Box::new(host.experimental_thread_host()?))?;
+    let messages=vec![(0x8001,0,0);40];
+    let first_result=rbo_host_win32::callback_probe::probe_window_procedure_shared(shared.clone(),shared_window_audio_dispatch,0x1fff0000,&messages);
+    // Always attempt stop/join/close, even when callback/window setup failed.
+    let signal=host.invoke(&Request::SetEvent{handle:events[2]});
+    let waited=threads.wait(token,2000);let exited=threads.exit_code(token);let closed=threads.close(token);
+    signal?;if waited?!=0{return Err("Shared source worker did not stop".into());}
+    let exit=exited?;closed?;let (_,first)=first_result?;
+    let (_,second)=rbo_host_win32::callback_probe::probe_window_procedure_shared(shared.clone(),shared_window_audio_dispatch,0x1fff0000,&[(0x8001,0,0)])?;
+    let after={let m=shared.borrow();(m.regs,m.flags,m.pc,m.fs_base,m.fpu.control,m.fpu.status)};
+    for event in events{host.invoke(&Request::CloseHandle{handle:event})?;}
+    drop(process);let machine=shared.try_into_inner()?;
+    let status=machine.memory.read32(0x720001f0)?;
+    if exit!=1||status!=2||before!=after||first.iter().any(|o|o.value!=0||!o.interrupted_state_restored)||second[0].value!=2{return Err("Shared source worker/window context mismatch".into());}
+    println!("{}",serde_json::json!({"mode":"shared-window-source-audio-terminal","source_worker":0x417f20u32,"native_thread_id_nonzero":id!=0,"exit_code":exit,"status":status,"callbacks_before":first.len(),"callback_after":second[0].value,"resident_cpu_unchanged":before==after,"all_handles_closed":true,"game_started":false,"scope":"Own callback fixture plus source audio terminal path in one VM; no streaming, game worker creation path or audio playback"}));Ok(())
+}
