@@ -81,6 +81,22 @@ pub struct InputObjectFormat {
     pub flags: u32,
 }
 
+// Local only. Do not print pixel payloads on errors or serialize them.
+#[derive(Clone)]
+pub struct TextureSnapshot(Box<[u8]>);
+
+impl std::fmt::Debug for TextureSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("TextureSnapshot").field(&self.0.len()).finish()
+    }
+}
+
+impl TextureSnapshot {
+    pub fn matches(&self, pixels: &[u8]) -> bool {
+        self.0.as_ref() == pixels
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub enum Request {
     CreatePrimarySoundBuffer {
@@ -373,6 +389,11 @@ pub enum Request {
     DrawSurfaceUnlock {
         object: u32,
         sha256: String,
+    },
+    #[serde(skip)]
+    DrawSurfaceUnlockLocal {
+        object: u32,
+        snapshot: TextureSnapshot,
     },
     DrawSurfaceRelease {
         object: u32,
@@ -1324,6 +1345,34 @@ pub fn import_request(
             if matches!(format.as_slice(),b".\\Data\\CG\\Ending\\EV_Visual\\ED_%s.img"|b".\\Data\\CG\\Ending\\ED_Staff%02d.img") {
                 return import_request(machine,"RBOCRT",Some("FormatTitleBackground"));
             }
+            // Character Stats: 0044EE64 formats a portrait from the 64-byte
+            // records at 0048BCF8. The local output at esp+8 holds 260 bytes.
+            if format == br".\Data\CG\Result\Result_bustup\result_%s.img" {
+                let destination = arg(0)?;
+                let source = arg(2)?;
+                let name = machine.memory.c_string(source, 64)?;
+                if !matches!(name.as_slice(),
+                    b"novice_m" | b"novice_f" | b"swordman_m" | b"swordman_f" |
+                    b"archer_m" | b"archer_f" | b"magician_m" | b"magician_f" |
+                    b"merchant_m" | b"merchant_f" | b"acolyte_m" | b"acolyte_f" |
+                    b"thief_m" | b"thief_f")
+                {
+                    return Err("Unknown Character Stats portrait".into());
+                }
+                let mut first = br".\Data\CG\Result\Result_bustup\result_".to_vec();
+                first.extend_from_slice(&name);
+                let second = b".img".to_vec();
+                let size = first.len() + second.len() + 1;
+                machine.memory.validate_write(destination, size)?;
+                for (address, length) in [(arg(1)?, format.len() + 1), (source, name.len() + 1)] {
+                    if u64::from(destination) < u64::from(address) + length as u64
+                        && u64::from(address) < u64::from(destination) + size as u64
+                    {
+                        return Err("Overlapping Character Stats portrait input/output".into());
+                    }
+                }
+                return Ok((Request::FormatTwoStrings { destination, first, second }, 0));
+            }
             // Source43D480 builds paired .dat/.fob names in a 260-byte local
             // buffer (calls43D4B7/43D4F8). Preserve raw ANSI bytes, including
             // percent signs in the stem; this is not a general varargs parser.
@@ -1585,13 +1634,19 @@ pub fn import_request(
             if arg(1)? != 0 {
                 return Err("Only full surface Unlock supported".into());
             }
-            Ok((
+            let object = arg(0)?;
+            let request = if machine.memory.is_local_texture(object) {
+                Request::DrawSurfaceUnlockLocal {
+                    object,
+                    snapshot: TextureSnapshot(machine.memory.snapshot_texture()?),
+                }
+            } else {
                 Request::DrawSurfaceUnlock {
-                    object: arg(0)?,
-                    sha256: crate::image::digest(machine.memory.texture_lock_bytes()?),
-                },
-                8,
-            ))
+                    object,
+                    sha256: machine.memory.texture_lock_digest()?.to_owned(),
+                }
+            };
+            Ok((request, 8))
         }
         ("RBOCOM", Some("IDirectDrawSurface7::Release")) => {
             Ok((Request::DrawSurfaceRelease { object: arg(0)? }, 4))
@@ -3541,6 +3596,28 @@ mod input_format_tests {
             m.memory.write(HEADER,path).unwrap();assert!(import_request(&m,"KERNEL32.dll",Some("DeleteFileA")).is_err());
         }
     }
+    #[test]
+    fn ranking_top_exports_use_only_the_two_local_replay_names() {
+        let mut m = fixture();
+        let sp = m.regs[4];
+        for (i, value) in [HEADER, 0x40000000, 2, 0, 2, 0x10000080, 0].into_iter().enumerate() {
+            m.memory.write32(sp + 4 + i as u32 * 4, value).unwrap();
+        }
+        for ext in ["sav", "sim"] {
+            let path = format!(".\\Data\\SaveData\\TARankingTop.{ext}\0");
+            m.memory.write(HEADER, path.as_bytes()).unwrap();
+            let (request, pop) = import_request(&m, "KERNEL32.dll", Some("CreateFileA")).unwrap();
+            assert_eq!(pop, 28);
+            assert!(matches!(request, Request::OpenReplayWrite { name }
+                if name == format!("TARankingTop.{ext}")));
+        }
+        for file in ["TARanking.sav", "TARankingTop.rep", "TARankingTop.sav:stream",
+                     "..\\TARankingTop.sav", "TARankingTop01.sim"] {
+            let path = format!(".\\Data\\SaveData\\{file}\0");
+            m.memory.write(HEADER, path.as_bytes()).unwrap();
+            assert!(import_request(&m, "KERNEL32.dll", Some("CreateFileA")).is_err());
+        }
+    }
     #[test]fn replay_write_open_keeps_exact_create_flags_and_only_its_own_write_size_cap(){
         let mut m=fixture();m.memory.write(HEADER,b".\\Data\\SaveData\\Replay.rep\0").unwrap();let sp=m.regs[4];
         for(i,v)in[HEADER,0x40000000,2,0,2,0x10000080,0].into_iter().enumerate(){m.memory.write32(sp+4+i as u32*4,v).unwrap();}
@@ -3708,4 +3785,45 @@ mod input_format_tests {
    let mut bytes=bad.to_vec();bytes.push(0);m.memory.write(input,&bytes).unwrap();assert!(import_request(&m,"USER32.dll",Some("wsprintfA")).is_err());
   }
  }
+}
+
+#[cfg(test)]
+mod character_stats_tests {
+    use super::*;
+
+    #[test]
+    fn portrait_paths_preserve_original_spelling_and_cdecl() {
+        let mut m = Machine::from_image(crate::Memory::default(), vec![], b"", false).unwrap();
+        let fmt = 0x72000000;
+        let name = fmt + 64;
+        let out = fmt + 128;
+        m.memory.map(fmt, 512, crate::Permission::ReadWrite, "portrait fixture", &[]).unwrap();
+        m.memory.write(fmt, b".\\Data\\CG\\Result\\Result_bustup\\result_%s.img\0").unwrap();
+        let sp = m.regs[4];
+        m.memory.write32(sp + 4, out).unwrap();
+        m.memory.write32(sp + 8, fmt).unwrap();
+        m.memory.write32(sp + 12, name).unwrap();
+        let decode = |m: &Machine| import_request(m, "USER32.dll", Some("wsprintfA"));
+        for job in ["novice", "swordman", "archer", "magician", "merchant", "acolyte", "thief"] {
+            for sex in ["m", "f"] {
+                m.memory.write(name, format!("{job}_{sex}\0").as_bytes()).unwrap();
+                let (request, pop) = decode(&m).unwrap();
+                let Request::FormatTwoStrings { destination, first, second } = request else {
+                    panic!("Unexpected portrait formatter")
+                };
+                assert_eq!((pop, destination), (0, out));
+                let expected = format!(".\\Data\\CG\\Result\\Result_bustup\\result_{job}_{sex}.img\0");
+                let reply = format_two_strings(destination, &first, &second).unwrap();
+                assert_eq!(reply.value as usize, expected.len() - 1);
+                assert_eq!(reply.writes[0].bytes, expected.as_bytes());
+            }
+        }
+        for dest in [fmt, name, u32::MAX - 1] {
+            m.memory.write32(sp + 4, dest).unwrap();
+            assert!(decode(&m).is_err());
+        }
+        m.memory.write32(sp + 4, out).unwrap();
+        m.memory.write(name, b"..\\other\0").unwrap();
+        assert!(decode(&m).is_err());
+    }
 }

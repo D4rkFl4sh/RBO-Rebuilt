@@ -262,6 +262,26 @@ impl Replays {
   let h=call(&mut c,Request::OpenGalleryWrite{name:"GameCG00_02.cg".into()}).value;call(&mut c,Request::WriteFile{handle:h,bytes:bytes.clone(),written:0x1234});call(&mut c,Request::CloseHandle{handle:h});assert_eq!(std::fs::read(f.root.join("GameCG00_02.cg")).unwrap(),bytes);assert_eq!(std::fs::read(f.source.join("GameCG00_02.cg")).unwrap(),b"source");
   let h=call(&mut c,Request::OpenRead{path:".\\Data\\SaveData\\GameCG00_02.cg".into(),share:2,flags:0x10000080&!0x10000000}).value;assert_eq!(call(&mut c,Request::FileSize{handle:h,high:0}).value,138240);call(&mut c,Request::CloseHandle{handle:h});assert!(c.invoke(&Request::OpenGalleryWrite{name:"Replay.rep".into()}).is_err());assert!(c.invoke(&Request::OpenReplayWrite{name:"GameCG00_02.cg".into()}).is_err());
  }
+ #[test]
+ fn ranking_top_export_roundtrip_preserves_source_and_main_table() {
+     let f = Fixture::new();
+     let mut c = Replays::new(&f.root, &f.source).unwrap();
+     std::fs::write(f.root.join("TARanking.sav"), b"table").unwrap();
+     for (name, size) in [("TARankingTop.sav", 1_300_388), ("TARankingTop.sim", 1_228_820)] {
+         std::fs::write(f.source.join(name), b"source").unwrap();
+         let h = call(&mut c, Request::OpenReplayWrite { name: name.into() }).value;
+         call(&mut c, Request::WriteFile { handle: h, bytes: vec![7; size], written: 0x100 });
+         assert!(!f.root.join(name).exists());
+         call(&mut c, Request::CloseHandle { handle: h });
+         let h = call(&mut c, Request::OpenRead {
+             path: format!(".\\Data\\SaveData\\{name}"), share: 1, flags: 0x80,
+         }).value;
+         assert_eq!(call(&mut c, Request::FileSize { handle: h, high: 0 }).value as usize, size);
+         call(&mut c, Request::CloseHandle { handle: h });
+         assert_eq!(std::fs::read(f.source.join(name)).unwrap(), b"source");
+     }
+     assert_eq!(std::fs::read(f.root.join("TARanking.sav")).unwrap(), b"table");
+ }
  #[test]fn scratch_replay_roundtrip_is_atomic_isolated_and_seekable(){
   let f=Fixture::new();std::fs::write(f.source.join("Replay.rep"),b"source unchanged").unwrap();assert!(Replays::new(&f.source,&f.source).is_err());let mut c=Replays::new(&f.root,&f.source).unwrap();
   let h=call(&mut c,Request::OpenReplayWrite{name:"Replay.rep".into()}).value;assert!(!f.root.join("Replay.rep").exists());

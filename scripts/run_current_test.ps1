@@ -12,6 +12,7 @@ trap {
  exit 1
 }
 $selection=Get-Content -LiteralPath (Join-Path $root 'out/launcher/current-build.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$coreVersion=if($selection.product_version){[string]$selection.product_version}else{& (Join-Path $PSScriptRoot 'project_version.ps1')}
 if ($selection.test_goal -eq 'start_scene') {
     $testScope='Manual Start Game initial scene; character selection/gameplay pending user verification'
 } else {
@@ -62,7 +63,7 @@ $lease=[IO.File]::Open((Join-Path $testRoot '.visual-test.lock'),[IO.FileMode]::
 try {
     $workspaceDrive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
     if (-not $workspaceDrive.IsReady -or $workspaceDrive.AvailableFreeSpace -lt 1GB) {throw 'No hay espacio libre suficiente para la prueba.'}
-    $run=Join-Path $testRoot ('menu-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
+    $run=Join-Path $testRoot (New-RboSessionName 'menu' $coreVersion)
     $config=Join-Path $run 'configuration';New-Item -ItemType Directory -Path $config | Out-Null
     [IO.File]::WriteAllText((Join-Path $config 'opening-asset.path'),$prepared,[Text.UTF8Encoding]::new($false))
     # Bezel disabled for manual tests. No artwork preparation or asset reference.
@@ -89,19 +90,21 @@ $runSettings=Join-Path $config 'launcher-settings.json'
     [IO.File]::WriteAllText((Join-Path $config 'audio-volume-percent.txt'),[string]$volumePercent,[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $config 'show-fps.txt'),$(if($showFps){'1'}else{'0'}),[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $config 'pause-on-focus-loss.txt'),$(if($pauseFocus){'1'}else{'0'}),[Text.UTF8Encoding]::new($false))
+    . (Join-Path $PSScriptRoot 'ranking_profile.ps1')
+    $rankingProfile=Join-Path $root 'out/launcher/TARanking.sav'
     $seeds=@()
     foreach($name in @('SystemConfig.cnf','TARanking.sav')) {
         $source=Join-Path (Join-Path $build 'local-config') $name;$dest=Join-Path $config $name
+        if($name -eq 'TARanking.sav'){$source=Get-RboRankingSeed $rankingProfile $testRoot $source}
         [IO.File]::Copy($source,$dest,$false)
         $sha=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
         if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {throw 'La copia de configuracion no coincide.'}
         $seeds+=@{name=$name;source=$source;sha256=$sha;copy='independent regular copy'}
     }
-    @{display_resolution=$settings.resolution;settings_sha256=(Get-FileHash -LiteralPath $runSettings -Algorithm SHA256).Hash.ToLowerInvariant();build=$build;executable_sha256=$hash;seeds=$seeds;prepared_asset=$assetInfo;bezel=$bezelInfo;controls=(Get-Content -LiteralPath (Join-Path $config 'manual-controls.json') -Raw | ConvertFrom-Json);scope=$testScope;source_render_size=@(640,480);native_widescreen=$nativeWide;window_mode=$windowMode;pause_on_focus_loss=$pauseFocus;source_data_policy=$manifest.source_data_policy;visual_acceptance='user only'} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'run-manifest.json') -Encoding UTF8
+    @{core_version=$coreVersion;display_resolution=$settings.resolution;settings_sha256=(Get-FileHash -LiteralPath $runSettings -Algorithm SHA256).Hash.ToLowerInvariant();build=$build;executable_sha256=$hash;seeds=$seeds;prepared_asset=$assetInfo;bezel=$bezelInfo;controls=(Get-Content -LiteralPath (Join-Path $config 'manual-controls.json') -Raw | ConvertFrom-Json);scope=$testScope;source_render_size=@(640,480);native_widescreen=$nativeWide;window_mode=$windowMode;pause_on_focus_loss=$pauseFocus;source_data_policy=$manifest.source_data_policy;visual_acceptance='user only'} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'run-manifest.json') -Encoding UTF8
     Write-Host ('RBO-Native: '+$settings.resolution+'; modo='+$windowMode+'; 16:9 nativo='+$nativeWide)
     if ($selection.test_goal -eq 'start_scene') {
-        Write-Host 'En el menu, selecciona Start Game con W/S y confirma con tu boton Weak Attack (Numpad4 por defecto).'
-        Write-Host 'Comprueba que aparece la pantalla siguiente. Esta prueba se centra en Start Game; las otras opciones se revisan por separado.'
+        Write-Host 'Selecciona Start Game o View Ranking y confirma con Weak Attack (Numpad4 por defecto).'
     } else {
         Write-Host 'Tras el opening, comprueba titulo/menu y mueve el cursor con W/S. No inicies una partida todavia.'
     }
@@ -120,9 +123,12 @@ $runSettings=Join-Path $config 'launcher-settings.json'
     & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'replay_profile.py') prepare --config $config --profile $replayProfile --history $testRoot --report (Join-Path $run 'replay-import.json')
     if($LASTEXITCODE -ne 0){throw 'No se pudieron preparar los replays locales.'}
     $arguments=@('--live-menu','--backend','native','--data-root',('"'+$data+'"'),'--config-root',('"'+$config+'"'),'--dirty')
-    if($enableLogs){(Get-RboDiagnosticContext $settings $hash $api $false)|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'hardware-and-settings.json') -Encoding UTF8}
+    if($enableLogs){(Get-RboDiagnosticContext $settings $hash $api $false $coreVersion)|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'hardware-and-settings.json') -Encoding UTF8}
     $env:RBO_FRAME_DIAGNOSTICS = if ($enableLogs) { '1' } else { '0' }
     $process=Invoke-RboSession -Executable $exe -Arguments $arguments -WorkingDirectory $root -Logging $enableLogs -StandardOutput (Join-Path $run 'native.json') -StandardError (Join-Path $run 'native-errors.log')
+    if($process.ExitCode -eq 0){
+        Save-RboRankingProfile $rankingProfile (Join-Path $config 'TARanking.sav')
+    }
     # Own measurements only; retain the game's actual exit code even if a
     # diagnostic summary cannot be written. No change to settings or game state.
     if($enableLogs){& 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'summarize_performance.py') (Join-Path $run 'native-errors.log') --output (Join-Path $run 'performance-summary.json')}
@@ -131,10 +137,12 @@ $runSettings=Join-Path $config 'launcher-settings.json'
     & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'gallery_profile.py') commit --config $config --profile $galleryProfile --report (Join-Path $run 'gallery-export.json')
     if($LASTEXITCODE -ne 0){throw 'No se pudo actualizar la galeria local; los archivos permanecen en esta prueba.'}
     # The diagnostic streams are discarded when logs are disabled.
-    & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'replay_profile.py') commit --config $config --profile $replayProfile --report (Join-Path $run 'replay-export.json')
+    $replayOptions=@()
+    if($process.ExitCode -ne 0){$replayOptions+='--interrupted'}
+    & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'replay_profile.py') commit --config $config --profile $replayProfile --report (Join-Path $run 'replay-export.json') @replayOptions
     if($LASTEXITCODE -ne 0){throw 'No se pudieron conservar los replays; permanecen en la carpeta de esta prueba.'}
     [IO.File]::WriteAllText((Join-Path $root 'out/launcher/last-result.path'),$run,[Text.UTF8Encoding]::new($false))
-    @{native_exit_code=$process.ExitCode;visual_result='pending user feedback';title_reached='not verified'} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'completion.json') -Encoding UTF8
+    @{native_exit_code=$process.ExitCode;termination=$(if($process.ExitCode -eq 0){'normal'}else{'unexpected'});visual_result='pending user feedback';title_reached='not verified'} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'completion.json') -Encoding UTF8
     if ($process.ExitCode -ne 0) {Write-Host 'La prueba encontro un fallo. Conserva native-errors.log y tu observacion.'}
     else {Write-Host 'La ejecucion termino. El resultado visual debe confirmarlo el usuario.'}
     exit $process.ExitCode

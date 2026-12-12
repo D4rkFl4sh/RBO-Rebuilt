@@ -1,80 +1,93 @@
 # RBO-Native
 
-An unofficial, non-commercial fan project that builds a native runtime for a
-user-provided copy of Ragnarok Battle Offline. The project uses static
-recompilation and Rust host services. Its current target is **Windows x86-64**,
-with Windows 11 as the primary test environment.
+### Ragnarok Battle Offline — Native Recompilation
 
-RBO-Native is independent of Gravity and the game's original developers or
-publishers. The game's names, trademarks, artwork, audio, and data belong to
-their respective owners. The MIT license is intended for the project's own
-redistributable code. Copyright (c) 2026 D4rkFl4sh.
+![Rust](https://img.shields.io/badge/Rust-Native-orange?logo=rust)
+![Windows](https://img.shields.io/badge/Windows-x86--64-blue)
+![License](https://img.shields.io/badge/License-MIT-green)
+![Status](https://img.shields.io/badge/Status-Work%20in%20Progress-yellow)
 
-## Status
+**[Features](#features) · [Development Status](#development-status) · [Get Started](#get-started) · [FAQ](#frequently-asked-questions) · [Documentation](#documentation)**
 
-| Scope | Progress | Evidence |
-| --- | --- | --- |
-| Formal development checkpoints | `████░░░░░░` 40 / 100 | Published local checkpoint weights from December 1, 2026. |
-| Base game | Tested through the credits | A maintainer playthrough completed the base game. Individual mechanics, replay behavior, and rendering still require validation. |
-| Expansions | Pending validation | Compatibility is tracked independently from the base game. |
-| Distribution | Local preparation | The source repository is being prepared for private GitHub use. |
+RBO-Native is an unofficial, non-commercial fan project that uses static recompilation and Rust to run **Ragnarok Battle Offline** on modern Windows PCs. The goal is to preserve the original controls, timing and gameplay while improving compatibility and performance.
 
-The checkpoint score describes accepted deliverables. See the
-[phase plan](docs/development/PROJECT_PHASES.md),
-[checkpoint data](docs/development/PROJECT_PROGRESS.json), and
-[development log](docs/development/CHANGELOG.md).
+> [!IMPORTANT]
+> You need your own supported copy of Ragnarok Battle Offline. This repository contains no original game assets or executables. The project is independent of Gravity, French-Bread and the original developers and publishers.
 
-## Goals
+> [!WARNING]
+> **Development version 0.2.0** · Private testing only. A maintainer has played through the base game to the credits. Crashes, visual issues and performance drops remain under investigation. Back up your saves before testing.
 
-- Preserve original gameplay, controls, and pacing while replacing Windows host services.
-- Improve frame pacing and loading times, with comparisons using real gameplay logs.
-- Validate the base game's features before expanding compatibility testing.
-- Keep builds reproducible from a user's local copy. Provide a separate path for tester updates after approval.
-- Qualify the v0.5.0 milestone only after base-game functionality, performance work, and most visual fixes meet the project's acceptance criteria.
+## Features
 
-## Windows development
+- Windows x86-64 runtime with Vulkan, Direct3D 11 and legacy Direct3D 9.
+- Direct 4:3 rendering and experimental native 16:9 support.
+- Fixed-step simulation targeting 120 updates per second, with independent rendering after the opening.
+- Optional diagnostic logs with frame rates, update rates and 1% lows.
 
-1. Use the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) and the Windows x86-64 MSVC build tools.
+## Launcher
+
+Use the Windows launcher to configure display mode, graphics API, controls, volume, pause on focus loss and logging. The developer Builder creates local builds and Portable packages. Enrolled testers can check for signed updates from a separate private channel without access to this repository.
+
+## Development Status
+
+**Overall checkpoint progress** `████░░░░░░` **40%** · December 1, 2026
+
+| Accepted checkpoint | Progress | Points |
+| --- | --- | ---: |
+| Foundation and source protection | `██████████` | 4/4 |
+| Reference and startup audit | `██████████` | 6/6 |
+| Translation viability | `██████████` | 10/10 |
+| Execution context and minimum services | `██████████` | 15/15 |
+| Startup and title | `███░░░░░░░` | 5/15 |
+| Remaining milestones | `░░░░░░░░░░` | 0/50 |
+
+The [checkpoint score](docs/development/PROJECT_PROGRESS.json) tracks formally accepted work. Gameplay results are recorded separately.
+
+| Area | Current evidence or next check |
+| --- | --- |
+| Base campaign | Stages 1–8 completed in a maintainer playthrough |
+| View Ranking | Validate Character Stats and best times after restarting |
+| Replays | Validate recording, listing, playback and return to title |
+| Stability | Retest Stage 7, Area 9 on the affected tester PC |
+| Performance | Compare combat in Stage 6, Area 4 and Stage 8 across hardware |
+| Expansions | Pending separate validation |
+
+**Milestone 0.5.0** requires working base-game features, performance improvements and fixes for most known visual issues. The performance targets are a 100 FPS 1% low on the reference PC, over 60 FPS on tester PCs and 120 simulation updates per second.
+
+## Get Started
+
+### Downloads
+
+There are no GitHub releases. Testers receive their initial Portable privately. Use **Actualizar** in the launcher for subsequent updates.
+
+### Windows development
+
+1. Install the Windows x64 MSVC build tools and the [pinned Rust toolchain](rust-toolchain.toml).
 2. Run `cargo test --workspace --locked` and `python -m unittest discover -s tests/unit -p "test_*.py"` for synthetic checks.
-3. For a gameplay build, follow the [local launcher and Builder guide](docs/development/LAUNCHER.md) with a supported user-supplied installation. The existing build scripts generate the runtime locally.
+3. Follow the [Builder guide](docs/development/LAUNCHER.md) to select the base executable and create a separate local build. Keep the original installation intact.
 
-The Windows launcher offers Vulkan, Direct3D 9, and Direct3D 11. Actual backend
-compatibility depends on the adapter, driver, and features in use.
+## Frequently Asked Questions
 
-## Reporting bugs and glitches
+**How do I report a crash or visual glitch?**
 
-Open a **GitHub Issue** once you have access. Include the build identifier,
-Windows version, backend, resolution and aspect ratio, stage and area, and the
-steps that reproduce the issue. Screenshots or a short clip help with visual
-bugs. Redact sensitive paths or identifiers before sharing a relevant log
-excerpt. Follow the [contribution guide](CONTRIBUTING.md) for scope and the
-[security policy](SECURITY.md) for private vulnerability reports.
+Open [Issues](../../issues/new/choose) and include the build version, Windows version, CPU, GPU, graphics API, resolution, stage, area and exact steps. Describe what you expected and what happened. Share only relevant, redacted diagnostic excerpts. Testers without repository access can send the report privately to the maintainer.
 
-## FAQ
+**Why are most feature requests declined?**
 
-**Where are the downloads?**  
-The current milestone is source preparation. Builds are generated locally
-from a supported copy supplied by the user.
+The priority is reproducing the base game reliably. New mechanics and unrelated features take time away from compatibility testing and make comparisons with the original harder.
 
-**Does it include Ragnarok Battle Offline?**  
-You supply your own copy. The builder reads it and writes generated files to a
-separate directory. See the [content policy](docs/legal/CONTENT_POLICY.md).
+**Can I contribute?**
 
-**Which platforms are in scope?**  
-Windows x86-64 is the current target.
+Start with a reproducible issue. Review the [contribution guide](CONTRIBUTING.md) before submitting code. Report security concerns [privately](SECURITY.md).
 
-**Why might a feature request be declined?**  
-Maintainer time goes toward compatibility, reproducible fixes, and performance.
-Requests to add unrelated features or change the original mechanics can be
-declined so that work stays aligned with those goals.
+## Documentation
 
-**How will tester updates work?**  
-The [update design](docs/development/UPDATES.md) separates access to the private
-source repository from access to signed tester packages.
+[Architecture](docs/architecture/OVERVIEW.md) · [Roadmap](docs/development/PROJECT_PHASES.md) · [Testing channel](docs/development/UPDATES.md) · [Changelog](CHANGELOG.md) · [Content policy](docs/legal/CONTENT_POLICY.md)
 
-## Project documentation
+## Acknowledgements
 
-- [Architecture](docs/architecture/OVERVIEW.md) and [specification](docs/PROJECT_SPECIFICATION.md)
-- [Compatibility](docs/compatibility/COMPATIBILITY_MATRIX.md) and [development log](docs/development/CHANGELOG.md)
-- [GitHub preparation audit](docs/development/GITHUB_PREPARATION.md)
-- [License](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md)
+Thanks to the original creators of Ragnarok Battle Offline and to the testers who reproduce issues across different PCs.
+
+## License & Copyright
+
+Original project code is licensed under the [MIT License](LICENSE), copyright 2026 D4rkFl4sh. The original game, artwork, audio, trademarks and other third-party material remain the property of their respective owners. See [third-party notices](THIRD_PARTY_NOTICES.md).

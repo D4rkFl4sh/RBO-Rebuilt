@@ -1,7 +1,10 @@
 # Changelog
 
-This project is in local development. Release notes begin when the maintainer
-approves the first distribution.
+## 0.2.0 — In development
 
-See the [development changelog](docs/development/CHANGELOG.md) for the full
-record of changes and validation.
+- Extended base campaign coverage through the credits.
+- Added fixed-step updates, independent frame pacing and performance diagnostics.
+- Added private Portable updates and launcher settings.
+- Pending validation of View Ranking, replay playback and the Stage 7 crash fix.
+
+See the [development log](docs/development/CHANGELOG.md) for the detailed history. No release has been published.

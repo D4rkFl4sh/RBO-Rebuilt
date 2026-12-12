@@ -94,3 +94,7 @@ desktop.ini
 *.pfx
 *.p12
 *.snk
+core.patch
+update-public.blob
+update-policy.json
+manifest.sig

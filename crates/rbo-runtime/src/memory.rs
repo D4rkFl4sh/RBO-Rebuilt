@@ -4,6 +4,7 @@ pub const TEXTURE_LOCK_SHADOW: u32 = 0x7c000000;
 pub const MAX_TEXTURE_LOCK_BYTES: usize = 8 * 1024 * 1024;
 use serde::{Deserialize, Serialize};
 
+
 const PAGE_EMPTY: u32 = u32::MAX;
 const PAGE_SHARED: u32 = 1 << 31;
 
@@ -21,9 +22,62 @@ pub struct Region {
     bytes: Vec<u8>,
 }
 
+// Atlas locks often replace just a few rows. Reuse SHA-256 chaining states
+// only after comparing every preceding byte, even across surface changes.
+// Keep at most one 512 KiB prefix per VM and never expose it to diagnostics.
+#[derive(Default)]
+struct TexturePrefix {
+    previous: Vec<u8>,
+    states: Vec<sha2::Sha256>,
+    measurement: Option<(u64, u64, u64, std::time::Duration)>,
+    snapshots: (u64, u64, std::time::Duration),
+}
+
+impl std::fmt::Debug for TexturePrefix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TexturePrefix").field("bytes", &self.previous.len()).finish()
+    }
+}
+
+impl TexturePrefix {
+    fn digest(&mut self, bytes: &[u8]) -> String {
+        use sha2::Digest;
+        const BLOCK: usize = 8192;
+        const LIMIT: usize = 512 * 1024;
+        let started = self.measurement.as_ref().map(|_| std::time::Instant::now());
+        let prefix = bytes.len().min(LIMIT) / BLOCK * BLOCK;
+        let common = bytes[..prefix].chunks_exact(BLOCK)
+            .zip(self.previous.chunks_exact(BLOCK))
+            .take_while(|(a, b)| a == b).count();
+        self.states.truncate(common);
+        let mut hash = self.states.last().cloned().unwrap_or_default();
+        let reused = common * BLOCK;
+        self.previous.truncate(reused);
+        for block in bytes[reused..prefix].chunks_exact(BLOCK) {
+            hash.update(block);
+            self.states.push(hash.clone());
+            self.previous.extend_from_slice(block);
+        }
+        hash.update(&bytes[prefix..]);
+        let result = format!("{:x}", hash.finalize());
+        if let (Some((calls, total, skipped, elapsed)), Some(start)) = (&mut self.measurement, started) {
+            *calls += 1;
+            *total += bytes.len() as u64;
+            *skipped += reused as u64;
+            *elapsed += start.elapsed();
+        }
+        result
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Memory {
     regions: Vec<Region>,
+    // Shared only between request construction and verification of the same
+    // live shadow. Never trust a guest-supplied or caller-supplied digest.
+    texture_sha: std::sync::OnceLock<String>,
+    local_texture: Option<u32>,
+    texture_prefix: std::sync::Mutex<TexturePrefix>,
     // Host-only 64 KiB page index. The high bit marks shared pages and the
     // remaining bits identify their contiguous range of sorted regions.
     // Every hit still checks the actual region bounds; quarantine and write
@@ -59,6 +113,7 @@ impl Memory {
         if self.regions[di].permission != Permission::ReadWrite {
             return false;
         }
+        self.invalidate_texture_write(destination);
         if si == di {
             self.regions[si].bytes.copy_within(so..so + len, doff);
         } else if si < di {
@@ -85,6 +140,7 @@ impl Memory {
         if self.regions[i].permission != Permission::ReadWrite {
             return false;
         }
+        self.invalidate_texture_write(destination);
         let dest = &mut self.regions[i].bytes[o..o + bytes as usize];
         if pattern.len() == 1 {
             dest.fill(pattern[0]);
@@ -99,13 +155,33 @@ impl Memory {
         self.page_regions.resize(65536, PAGE_EMPTY);
         self.page_regions.fill(PAGE_EMPTY);
         self.shared_page_regions.clear();
-        for (index, region) in self.regions.iter().enumerate() {
+        self.index_from(0);
+    }
+
+    // The texture shadow starts on a page boundary. Sorted, disjoint regions
+    // below it cannot share that page. Only the suffix changes indices on
+    // insertion/removal. Include the old shadow extent when removing it.
+    fn reindex_texture_suffix(&mut self, index: usize, size: u32) {
+        let first = TEXTURE_LOCK_SHADOW as usize >> 16;
+        let end = u64::from(TEXTURE_LOCK_SHADOW) + u64::from(size);
+        let end = self.regions.last().map_or(end, |r| {
+            end.max(u64::from(r.base) + r.bytes.len() as u64)
+        });
+        self.page_regions.resize(65536, PAGE_EMPTY);
+        self.page_regions[first..=((end - 1) >> 16) as usize].fill(PAGE_EMPTY);
+        // Shared ranges are appended in page order by index_from.
+        let keep = self.shared_page_regions.partition_point(|range| range.start < index);
+        self.shared_page_regions.truncate(keep);
+        self.index_from(index);
+    }
+
+    fn index_from(&mut self, start: usize) {
+        for (index, region) in self.regions.iter().enumerate().skip(start) {
             let first = region.base as usize >> 16;
             let last = ((u64::from(region.base) + region.bytes.len() as u64 - 1) >> 16) as usize;
             for entry in &mut self.page_regions[first..=last] {
                 if *entry == PAGE_EMPTY {
-                    // At least one byte per region and a 128 MiB total map
-                    // guarantee the index fits below the shared-page tag.
+                    // map() reserves the high index bit for shared pages.
                     *entry = index as u32;
                 } else if *entry & PAGE_SHARED == 0 {
                     let first = *entry as usize;
@@ -129,29 +205,37 @@ impl Memory {
         if size == 0 || end > (1u64 << 32) || initial.len() > size as usize {
             return Err(format!("Invalid region {name}"));
         }
-        if self
-            .total
-            .checked_add(size as usize)
-            .ok_or("Map size overflow")?
-            > 128 * 1024 * 1024
-        {
-            return Err("Guest map exceeds 128 MiB experiment limit".into());
+        // The guest address range and overlap checks bound mapped storage.
+        // The page index tag limits region count, not aggregate bytes.
+        if self.regions.len() >= PAGE_SHARED as usize {
+            return Err("Guest region index exhausted".into());
         }
-        if self.regions.iter().any(|r| {
-            u64::from(base) < u64::from(r.base) + r.bytes.len() as u64 && u64::from(r.base) < end
-        }) {
+        self.total.checked_add(size as usize).ok_or("Map size overflow")?;
+        let index = self.regions.partition_point(|r| r.base < base);
+        if (index > 0 && {
+            let prev = &self.regions[index - 1];
+            u64::from(prev.base) + prev.bytes.len() as u64 > u64::from(base)
+        }) || self.regions.get(index).is_some_and(|next| u64::from(next.base) < end) {
             return Err(format!("Overlapping guest region {name}"));
         }
-        let mut bytes = vec![0; size as usize];
-        bytes[..initial.len()].copy_from_slice(initial);
-        self.regions.push(Region {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size as usize)
+            .map_err(|error| format!("Unable to allocate guest region {name}: {error}"))?;
+        bytes.extend_from_slice(initial);
+        bytes.resize(size as usize, 0);
+        self.regions.insert(index, Region {
             base,
             name: name.into(),
             permission,
             bytes,
         });
-        self.regions.sort_by_key(|r| r.base);
-        self.reindex();
+        if base == TEXTURE_LOCK_SHADOW {
+            self.local_texture = None;
+            self.texture_sha.take();
+            self.reindex_texture_suffix(index, size);
+        } else {
+            self.reindex();
+        }
         self.total += size as usize;
         Ok(())
     }
@@ -297,8 +381,8 @@ impl Memory {
         })
     }
     pub(crate) fn map_thread_slot(&mut self, index: u32) -> Result<(u32, u32)> {
-        if !self.thread_slot_available(index) || self.total + 0x11000 > 128 * 1024 * 1024 {
-            return Err("Thread slot unavailable or memory budget exceeded".into());
+        if !self.thread_slot_available(index) || self.regions.len() > PAGE_SHARED as usize - 2 {
+            return Err("Thread slot or guest region index unavailable".into());
         }
         let stack = 0x60000000 + index * 0x20000;
         let teb = 0x68000000 + index * 0x2000;
@@ -349,30 +433,87 @@ impl Memory {
             bytes,
         )
     }
+    /// Opt in only for a live in-process texture. Failed/nested locks
+    /// cannot change the owner of an existing mapping.
+    pub fn map_local_texture_lock(&mut self, object: u32, bytes: &[u8]) -> Result<()> {
+        self.map_texture_lock(bytes)?;
+        self.local_texture = Some(object);
+        Ok(())
+    }
+
+    pub fn is_local_texture(&self, object: u32) -> bool {
+        self.local_texture == Some(object)
+    }
+
+    pub(crate) fn snapshot_texture(&self) -> Result<Box<[u8]>> {
+        let bytes = self.texture_lock_bytes()?;
+        let start = std::time::Instant::now();
+        let snapshot = Box::<[u8]>::from(bytes);
+        if let Ok(mut cache) = self.texture_prefix.lock() {
+            if cache.measurement.is_some() {
+                cache.snapshots.0 += 1;
+                cache.snapshots.1 += bytes.len() as u64;
+                cache.snapshots.2 += start.elapsed();
+            }
+        }
+        Ok(snapshot)
+    }
+
+    pub(crate) fn take_snapshot_stats(&mut self) -> (u64, u64, std::time::Duration) {
+        self.texture_prefix.get_mut().map(|cache| std::mem::take(&mut cache.snapshots)).unwrap_or_default()
+    }
+
     pub fn texture_lock_bytes(&self) -> Result<&[u8]> {
-        self.regions
-            .iter()
-            .find(|r| {
-                r.base == TEXTURE_LOCK_SHADOW
-                    && r.name == "host texture lock shadow"
-                    && r.permission == Permission::ReadWrite
-            })
-            .map(|r| r.bytes.as_slice())
+        self.texture_lock_index()
+            .map(|i| self.regions[i].bytes.as_slice())
             .ok_or("No owned texture lock mapping".into())
     }
+    /// The host still checks the full lock length, ownership and permissions.
+    /// All writable paths invalidate before exposing a mutable slice. A valid
+    /// write cannot straddle mappings, so its start address suffices.
+    #[inline]
+    fn invalidate_texture_write(&mut self, address: u32) {
+        if address.wrapping_sub(TEXTURE_LOCK_SHADOW) < MAX_TEXTURE_LOCK_BYTES as u32
+            && self.texture_sha.get().is_some()
+        {
+            self.clear_texture_digest();
+        }
+    }
+    #[cold]
+    fn clear_texture_digest(&mut self) {
+        self.texture_sha.take();
+    }
+    pub fn texture_lock_digest(&self) -> Result<&str> {
+        let bytes = self.texture_lock_bytes()?;
+        if bytes.len() > MAX_TEXTURE_LOCK_BYTES {
+            return Err("Invalid texture lock length".into());
+        }
+        Ok(self.texture_sha.get_or_init(|| {
+            match self.texture_prefix.lock() {
+                Ok(mut cache) => cache.digest(bytes),
+                Err(_) => crate::image::digest(bytes),
+            }
+        }).as_str())
+    }
+    pub(crate) fn profile_texture_hashes(&mut self, begin: bool) -> (u64, u64, u64, std::time::Duration) {
+        let Ok(cache) = self.texture_prefix.get_mut() else { return Default::default() };
+        let result = cache.measurement.take().unwrap_or_default();
+        if begin { cache.measurement = Some(Default::default()); }
+        result
+    }
+    fn texture_lock_index(&self) -> Option<usize> {
+        let i = self.regions.binary_search_by_key(&TEXTURE_LOCK_SHADOW, |r| r.base).ok()?;
+        let r = &self.regions[i];
+        (r.name == "host texture lock shadow" && r.permission == Permission::ReadWrite).then_some(i)
+    }
     pub fn unmap_texture_lock(&mut self, bytes: u32) -> Result<()> {
-        let index = self
-            .regions
-            .iter()
-            .position(|r| {
-                r.base == TEXTURE_LOCK_SHADOW
-                    && r.bytes.len() == bytes as usize
-                    && r.name == "host texture lock shadow"
-                    && r.permission == Permission::ReadWrite
-            })
+        let index = self.texture_lock_index()
+            .filter(|&i| self.regions[i].bytes.len() == bytes as usize)
             .ok_or("Not the exact texture lock shadow")?;
+        self.local_texture = None;
+        self.texture_sha.take();
         self.regions.remove(index);
-        self.reindex();
+        self.reindex_texture_suffix(index, bytes);
         self.total -= bytes as usize;
         Ok(())
     }
@@ -537,6 +678,23 @@ impl Memory {
         Ok(())
     }
 
+    /// Borrow two checked output spans in distinct guest mappings. A caller
+    /// can commit both after every possible access fault has been ruled out.
+    #[inline]
+    pub(crate) fn distinct_write_spans(
+        &mut self, first: (u32,usize), second: (u32,usize),
+    ) -> Option<(&mut [u8], &mut [u8])> {
+        let (a,x)=self.locate(first.0,first.1).ok()?;
+        let (b,y)=self.locate(second.0,second.1).ok()?;
+        self.invalidate_texture_write(first.0);
+        self.invalidate_texture_write(second.0);
+        let [ra,rb]=self.regions.get_disjoint_mut([a,b]).ok()?;
+        if ra.permission != Permission::ReadWrite || rb.permission != Permission::ReadWrite {
+            return None;
+        }
+        Some((&mut ra.bytes[x..x+first.1], &mut rb.bytes[y..y+second.1]))
+    }
+
     /// A checked destination held for one uninterrupted calculation. The
     /// borrow prevents region, quarantine or permission changes before commit.
     #[inline]
@@ -548,6 +706,7 @@ impl Memory {
                 self.regions[i].name
             ));
         }
+        self.invalidate_texture_write(address);
         Ok(&mut self.regions[i].bytes[o..o + size])
     }
     #[inline]
@@ -791,6 +950,16 @@ mod tests {
         assert!(m.unmap_audio_lock_at(a, 8).is_err());
     }
     #[test]
+    fn mapped_accounting_crosses_two_gib_without_allocating_gib_in_tests() {
+        let mut m = Memory::default();
+        // Exercise the accounting boundary independently from backing storage.
+        m.total = (1usize << 31) - 1;
+        m.map(0x1000, 8, Permission::ReadWrite, "test", &[]).unwrap();
+        assert_eq!(m.mapped_bytes(), (1usize << 31) + 7);
+        assert!(m.map(0x1004, 8, Permission::ReadWrite, "overlap", &[]).is_err());
+        assert!(m.map(u32::MAX - 3, 8, Permission::ReadWrite, "wrap", &[]).is_err());
+    }
+    #[test]
     fn callback_mapping_removal_is_exact_and_releases_budget() {
         let mut m = Memory::default();
         m.map(0x1000, 580, Permission::ReadOnly, "own callback", &[1, 2])
@@ -823,6 +992,76 @@ mod tests {
         )
         .unwrap();
         assert!(m.unmap_audio_lock(4).is_err());
+    }
+    #[test]
+    fn prefix_cache_matches_whole_surface_sha_for_changed_rows_and_sizes() {
+        let mut cache = TexturePrefix::default();
+        cache.measurement = Some(Default::default());
+        let mut bytes = vec![33u8; 600_001];
+        for len in [8191, 8192, 8193, 32768, 32768, 600_001, 600_000, 16384, 3] {
+            for pos in [len - 1, len / 2, 0] {
+                bytes[pos] ^= 1;
+                assert_eq!(cache.digest(&bytes[..len]), crate::image::digest(&bytes[..len]));
+                assert_eq!(cache.digest(&bytes[..len]), crate::image::digest(&bytes[..len]));
+                assert!(cache.previous.len() <= 512 * 1024);
+            }
+        }
+        assert!(cache.measurement.unwrap().2 > 0);
+    }
+
+    #[test]
+    fn texture_digest_tracks_writes_and_mapping_lifetime() {
+        let mut m = Memory::default();
+        let base = TEXTURE_LOCK_SHADOW;
+        m.map(0x1000, 8, Permission::ReadWrite, "source", &[1; 8]).unwrap();
+        m.map_texture_lock(&[0; 8]).unwrap();
+        let check = |m: &Memory| {
+            let expected = crate::image::digest(m.read(base, 8).unwrap());
+            assert_eq!(m.texture_lock_digest().unwrap(), expected.as_str());
+            assert_eq!(m.texture_lock_digest().unwrap(), expected.as_str());
+        };
+        check(&m);
+        m.write8(base + 7, 8).unwrap();
+        check(&m);
+        assert!(m.try_copy_disjoint(0x1000, base, 4));
+        check(&m);
+        assert!(m.try_copy_disjoint(base, base + 4, 4));
+        check(&m);
+        assert!(m.try_fill_pattern(base, 8, &[2]));
+        check(&m);
+        m.distinct_write_spans((0x1000, 1), (base, 1)).unwrap().1[0] = 3;
+        check(&m);
+        m.distinct_write_spans((base, 1), (0x1000, 1)).unwrap().0[0] = 4;
+        check(&m);
+        m.unmap_texture_lock(8).unwrap();
+        assert!(m.texture_lock_digest().is_err());
+        m.map_texture_lock(&[5; 8]).unwrap();
+        check(&m);
+    }
+    #[test]
+    fn texture_suffix_matches_full_index_with_shared_pages_and_holes() {
+        let mut m = Memory::default();
+        let base = TEXTURE_LOCK_SHADOW;
+        for address in [base + 0x20004, 16, base + 0x20000, 8, base - 4, 0xffff_fffc] {
+            m.map(address, 4, Permission::ReadOnly, "neighbor", &[7]).unwrap();
+        }
+        let check = |m: &mut Memory| {
+            let pages = m.page_regions.clone();
+            let shared = m.shared_page_regions.clone();
+            m.reindex();
+            assert_eq!(m.page_regions, pages);
+            assert_eq!(m.shared_page_regions, shared);
+        };
+        for size in [1, 65536, 65537, 131072] {
+            m.map_texture_lock(&vec![5; size]).unwrap();
+            assert_eq!(m.read8(base + size as u32 - 1).unwrap(), 5);
+            assert_eq!(m.read8(base + 0x20004).unwrap(), 7);
+            check(&mut m);
+            m.unmap_texture_lock(size as u32).unwrap();
+            assert!(m.read8(base).is_err());
+            check(&mut m);
+        }
+        assert!(m.map_texture_lock(&vec![0; 131073]).is_err());
     }
     #[test]
     fn texture_shadow_is_bounded_exact_and_disjoint_from_audio() {

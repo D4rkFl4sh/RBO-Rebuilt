@@ -1,57 +1,21 @@
-# Instrucciones de trabajo de RBO Native
+# RBO-Native working instructions
 
-- El usuario dirige el proyecto y valida jugabilidad, presentación y controles.
-- Consultar `docs/PROJECT_SPECIFICATION.md` y los ADR vigentes antes de cambiar la arquitectura.
-- La instalación original indicada por el usuario es de solo lectura. No ejecutar
-  el juego desde ella ni escribir, renombrar, borrar o convertir archivos en ella.
-- Mantener archivos derivados de la copia del usuario en directorios locales
-  ignorados por Git. No distribuir recursos, ejecutables ni código generado del juego.
-- No subir el repositorio a GitHub hasta que el usuario lo autorice después de
-  alcanzar una demostración jugable.
-- No utilizar DeepSeek.
-- Las herramientas descargadas para el proyecto deben guardarse bajo
-  `C:\Decompiler\Projects\tools` (preferentemente en su subcarpeta `rbo-native`).
-  Registrar origen, versión/commit y cualquier adaptación local. No instalar
-  nuevas herramientas dentro de OG ni del árbol de código de RBO Native.
-- En cada cambio, actualizar `docs/development/CHANGELOG.md`: qué se hizo, archivos
-  creados/modificados, propósito, comprobaciones y resultado, límites y pendientes.
-  Registrar también instalación de herramientas y cambios de configuración.
-- No inventar pruebas ni equiparar compilación, generación de código o apertura
-  de una ventana con compatibilidad del juego.
-- Organizar las funciones analizadas/generadas por responsabilidad y comentar
-  grupo, dirección fuente, entradas/efectos y grado de certeza. Conservar nombres
-  por dirección como referencia; no presentar hipótesis como símbolos originales.
-  Mantener cuerpos derivados locales separados de los metadatos publicables.
-- No informar uso de Codex salvo petición explícita del usuario (aclaración del
-  2026-11-30). Si lo solicita, consultar lectura real sin guardar identificadores.
+- The user directs the project and validates gameplay, presentation and controls. Read docs/PROJECT_SPECIFICATION.md and current architecture decisions before changing the architecture.
+- Treat the specified original installation as read-only. Never run the game there or write, rename, delete or convert anything inside it.
+- Keep locally derived files in ignored directories. Never distribute game resources, executables or generated game code. Upload the repository only with the user's authorization after a playable demonstration.
+- Do not use DeepSeek.
+- Store downloaded tools under C:\Decompiler\Projects\tools, preferably in rbo-native. Record the source, version or commit and any local adaptations. Keep tools out of the original installation and this repository.
+- Update docs/development/CHANGELOG.md for each change. Record the purpose, files created or modified, checks, results, limitations, outstanding work, tool installations and configuration changes.
+- Never claim an unperformed test. Compiling, generating code or opening a window does not establish game compatibility.
+- Organize analyzed and generated functions by responsibility. Document the group, source address, inputs, effects and confidence. Keep address-based references and distinguish hypotheses from original symbols. Separate local derived function bodies from publishable metadata.
+- Report Codex usage only on explicit request (2026-11-30). Use actual readings without saving identifiers.
 
-- Desde2026-11-25, todas las pruebas visuales las realiza exclusivamente el usuario.
-  Preparar ejecutables e instrucciones; no abrir visores ni automatizar inspecciones
-  visuales. Se permiten compilación y comprobaciones estáticas sin iniciar el juego.
+## Testing agreements
 
-- Excepción solicitada2026-11-30: el asistente puede reproducir y comprobar los
-  cierres de Start Game en el ejecutable construido mediante pruebas propias y
-  control de su interfaz, para reducir las repeticiones manuales del usuario.
-  Esto no autoriza ejecutar la instalación original. La aceptación de jugabilidad
-  y la comparación final con el original siguen correspondiendo al usuario.
-- En la prueba coordinada solicitada después, el asistente inicia el EXE y revisa
-  registros; el usuario pulsa Numpad4. No enviar teclas ni controlar la ventana
-  durante esa prueba. No reactivar control automático sin una nueva indicación.
-- Después de preparar y verificar una corrección, informar brevemente del resultado.
-  No usar una palabra de activación ni exigir un aviso antes de la prueba.
-  No abrir automáticamente el juego ni enviar entradas al terminar una compilación.
-- En pruebas de Start Game el usuario saltará opening con Numpad4/Button1 durante
-  los logos. Registrar esa ruta; ausencia de reproducción del opening no es fallo.
-- La limpieza se inicia sólo cuando el usuario lo indique. Se retiró el disparo
-  automático por cuota de5 horas; no crear monitores ni avisos para ese umbral.
-- Para reducir consultas durante pruebas manuales, preferir leer registros completos
-  cuando el usuario avise que terminó o se cerró.
-  no es necesario vigilar mientras el usuario pulsa teclas. Monitoreo en vivo sólo
-  si hace falta capturar un bloqueo o información que no queda guardada.
-- Confirmado2026-12-01: el usuario inicia y salta logos manualmente; leer registros
-  cuando informe el resultado. No requiere «iniciaré» ni observación en vivo.
-
-- Preferencia actualizada el 2026-11-30: mantener la carpeta lo más ordenada y
-  liviana posible, conservando el progreso, la evidencia y la reproducibilidad.
-  El usuario retiró el límite fijo de 150 GB; no volver a imponerlo. No crear ni
-  reactivar avisos periódicos sin una solicitud explícita.
+- Since 2026-11-25, the user performs all visual tests. Prepare executables and instructions. Do not open viewers or automate visual inspection. Compilation and static checks without launching the game are allowed.
+- The 2026-11-30 exception allowed reproducing Start Game crashes using the built executable and controlling its interface to reduce manual repetition. It never authorized running the original installation. The user retains gameplay acceptance and final comparison with the original.
+- During the subsequent coordinated test the assistant starts the executable and reviews logs while the user presses Numpad4. Do not send input or control the window during that test. Do not restart automation without new instructions.
+- After preparing and checking a fix, report the result briefly. Do not require an activation word or advance notice. Never automatically open the game or send inputs after compilation.
+- During Start Game testing the user skips the opening with Numpad4/Button1 during logos. Record that route. Missing opening playback on this route is expected.
+- Confirmed 2026-12-01, the user starts the game and skips the logos manually. Read complete logs after the user reports completion or closure. Live monitoring is only needed for a failure that might leave no evidence in the log.
+- Start cleanup only when requested. The five-hour quota trigger and fixed 150 GB limit were retired. Do not create monitors, periodic reminders or automatic cleanup for those thresholds. Keep the project tidy and lightweight while preserving progress, evidence and reproducibility.

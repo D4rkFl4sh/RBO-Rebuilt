@@ -19,8 +19,7 @@ trap {
 function WriteSetting($name,$value){[IO.File]::WriteAllText((Join-Path $config $name),[string]$value,$utf8)}
 $package=Get-Content -LiteralPath (Join-Path $root 'portable-package.json') -Raw -Encoding UTF8|ConvertFrom-Json
 if($package.schema_version -ne 1 -or $package.source_data_policy -ne 'base_stage_scripts_and_stage_select_packed'){throw 'Paquete portable incompatible.'}
-$runtime=Join-Path $root 'Runtime/rbo-bounded-init.exe'
-if((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -ne $package.runtime_sha256){throw 'El ejecutable portable no coincide con el paquete.'}
+. (Join-Path $PSScriptRoot 'tester_update.ps1')
 $movie=Join-Path $root 'Media/opening.avi'
 if((Get-Item -LiteralPath $movie).Length -ne $package.opening_bytes){throw 'Falta el opening completo del paquete.'}
 $data=Join-Path $root 'GameData'
@@ -50,11 +49,14 @@ $volume=100;if($null -ne $settings.volume_percent){[int]$volume=0;if(-not[int]::
 if($logging){[IO.Directory]::CreateDirectory($logRoot)|Out-Null}
 $lease=[IO.File]::Open((Join-Path $store '.session.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 try {
+ $core=Get-RboActiveCore $root $package
+ $runtime=$core.path
+ if((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ne $core.hash){throw 'El ejecutable portable no coincide con el paquete.'}
  # Independent, content-addressed backups retain distinct save versions without
  # repeating identical copies. Live saves are never hard-linked to a backup.
  $backups=Join-Path $store 'SaveBackups';[IO.Directory]::CreateDirectory($backups)|Out-Null
  foreach($file in Get-ChildItem -LiteralPath $config -File){
-  if($file.Extension -in @('.sav','.cnf','.cg')){
+  if($file.Extension -in @('.sav','.cnf','.cg') -or $file.Name -eq 'TARankingTop.sim'){
    $hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
    $backup=Join-Path $backups ($file.BaseName+'-'+$hash+$file.Extension)
    if(-not(Test-Path -LiteralPath $backup)){[IO.File]::Copy($file.FullName,$backup,$false)}
@@ -84,13 +86,13 @@ try {
  WriteSetting 'audio-volume-percent.txt' $volume
  if($PrepareOnly){@{prepared=$true;root=$root;data_root=$data;config_root=$config;opening=$movie;graphics_api=$api;logging_enabled=$logging;game_executed=$false}|ConvertTo-Json;return}
  if($logging){
- $run=Join-Path $logRoot ('run-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8));[IO.Directory]::CreateDirectory($run)|Out-Null
- @{runtime_sha256=$package.runtime_sha256;settings=$settings;data_root=$data;config_root=$config;scope='Personal portable base build; manual validation'}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'run-manifest.json') -Encoding UTF8
- (Get-RboDiagnosticContext $settings $package.runtime_sha256 $api $true)|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'hardware-and-settings.json') -Encoding UTF8
+ $run=Join-Path $logRoot (New-RboSessionName 'run' $core.version);[IO.Directory]::CreateDirectory($run)|Out-Null
+ @{runtime_sha256=$core.hash;testing_sequence=$core.sequence;core_version=$core.version;source_commit=$core.commit;settings=$settings;data_root=$data;config_root=$config;scope='Personal portable base build; manual validation'}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'run-manifest.json') -Encoding UTF8
+ (Get-RboDiagnosticContext $settings $core.hash $api $true $core.version)|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'hardware-and-settings.json') -Encoding UTF8
  }
  $arguments=@('--live-menu','--backend','native','--data-root',('"'+$data+'"'),'--config-root',('"'+$config+'"'),'--dirty')
  $process=Invoke-RboSession -Executable $runtime -Arguments $arguments -WorkingDirectory $root -Logging $logging -StandardOutput $(if($logging){Join-Path $run 'native.json'}else{''}) -StandardError $(if($logging){Join-Path $run 'native-errors.log'}else{''})
- if($logging){@{native_exit_code=$process.ExitCode;visual_validation='pending user'}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $run 'completion.json') -Encoding UTF8
+ if($logging){@{native_exit_code=$process.ExitCode;termination=$(if($process.ExitCode -eq 0){'normal'}else{'unexpected'});visual_validation='pending user'}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $run 'completion.json') -Encoding UTF8
  $relative='UserData/Logs/'+(Split-Path -Leaf $run);[IO.File]::WriteAllText((Join-Path $store 'last-result.path'),$relative,$utf8)}
  exit $process.ExitCode
 }finally{if($process){$process.Dispose()};$lease.Dispose()}

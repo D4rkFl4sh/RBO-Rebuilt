@@ -9,7 +9,7 @@ use std::{
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-const TRACE_AREA: (u32, u32) = (8, 2);
+const TRACE_AREAS: [(u32, u32); 3] = [(6, 4), (8, 2), (1, 4)];
 const FRAME_TRACE_LIMIT: usize = 32_768;
 
 struct FrameSample {
@@ -70,11 +70,10 @@ impl FrameTrace {
         });
     }
 
-    fn report(&self, mut output: impl Write) -> io::Result<()> {
+    fn report(&self, (stage, area): (u32, u32), mut output: impl Write) -> io::Result<()> {
         if self.samples.is_empty() && self.dropped == 0 {
             return Ok(());
         }
-        let (stage, area) = TRACE_AREA;
         writeln!(
             output,
             "RBO_FRAME_TRACE stage={stage} area={area} clock=qpc qpc_hz={} frames={} dropped={}",
@@ -117,14 +116,18 @@ struct Rate {
     low_fps:crate::low_rate::LowRate,
     low_aps:crate::low_rate::LowRate,
     frames: u64,
+    at_or_below_60: u64,
     updates: u64,
     elapsed: Duration,
     max_gap: Duration,
+    update_bins: [u64; 4],
 }
 impl Rate {
     fn record(&mut self, elapsed: Duration, updates: u64) {
-        self.low_fps.add(elapsed,1);self.low_aps.add(elapsed,updates);
+        self.low_fps.add(elapsed,1);
         self.frames += 1;
+        self.at_or_below_60 += u64::from(crate::low_rate::at_or_below_60(elapsed));
+        self.update_bins[updates.min(3) as usize] += 1;
         self.updates += updates;
         self.elapsed += elapsed;
         self.max_gap = self.max_gap.max(elapsed);
@@ -134,22 +137,38 @@ impl Rate {
             return;
         }
         let seconds = self.elapsed.as_secs_f64();
-        rbo_diagnostics::line(format_args!("RBO_METRIC {kind} stage={} area={} frames={} updates={} measured_ms={:.3} mean_fps={:.3} mean_aps={:.3} max_present_gap_ms={:.3} low_1pct_avg_fps={:.3} low_1pct_avg_aps={:.3} reason={reason}",key.0,key.1,self.frames,self.updates,seconds*1000.,self.frames as f64/seconds,self.updates as f64/seconds,self.max_gap.as_secs_f64()*1000.,self.low_fps.mean().unwrap_or(0.),self.low_aps.mean().unwrap_or(0.)));
+        let [zero, one, two, more] = self.update_bins;
+        rbo_diagnostics::line(format_args!("RBO_METRIC {kind} stage={} area={} frames={} updates={} measured_ms={:.3} mean_fps={:.3} mean_aps={:.3} max_present_gap_ms={:.3} low_1pct_avg_fps={:.3} low_1pct_avg_aps={:.3} aps_basis=update_interval frames_0_updates={zero} frames_1_update={one} frames_2_updates={two} frames_3plus_updates={more} reason={reason} frames_at_or_below_60fps={} low_1pct_fps_ge_100={}",key.0,key.1,self.frames,self.updates,seconds*1000.,self.frames as f64/seconds,self.updates as f64/seconds,self.max_gap.as_secs_f64()*1000.,self.low_fps.mean().unwrap_or(0.),self.low_aps.mean().unwrap_or(0.),self.at_or_below_60,self.low_fps.mean().is_some_and(|fps|fps>=100.)));
     }
 }
 #[derive(Default)]
 pub(super) struct GameplayMetrics {
     last: Option<((u32, u32), Instant, u64)>,
+    tick_last: Option<((u32,u32), Instant)>,
     window: Rate,
     totals: BTreeMap<(u32, u32), Rate>,
-    frame_trace: Option<FrameTrace>,
+    frame_traces: [Option<FrameTrace>; TRACE_AREAS.len()],
 }
 impl GameplayMetrics {
     pub(super) fn enable_frame_trace(&mut self) {
-        self.frame_trace = FrameTrace::enabled();
+        self.frame_traces = TRACE_AREAS.map(|_| FrameTrace::enabled());
     }
 
+    pub(super) fn logic_tick(&mut self, key: Option<(u32,u32)>, at: Instant) {
+        let Some(key) = key else { self.tick_last = None; return; };
+        if self.last.is_some_and(|(previous,_,_)| previous != key) {
+            self.reset("area_boundary");
+        }
+        if let Some((previous,last)) = self.tick_last.replace((key,at)) {
+            if previous == key {
+                let dt = at.saturating_duration_since(last);
+                self.window.low_aps.add(dt,1);
+                self.totals.entry(key).or_default().low_aps.add(dt,1);
+            }
+        }
+    }
     pub(super) fn reset(&mut self, reason: &str) {
+        self.tick_last = None;
         if let Some((key, _, _)) = self.last.take() {
             self.window.report(key, "gameplay_area", reason);
         }
@@ -167,8 +186,8 @@ impl GameplayMetrics {
             let elapsed = now.saturating_duration_since(previous);
             if let Some(delta) = updates.checked_sub(count) {
                 if !elapsed.is_zero() {
-                    if key == TRACE_AREA {
-                        if let Some(trace) = &mut self.frame_trace {
+                    if let Some(index) = TRACE_AREAS.iter().position(|&area| area == key) {
+                        if let Some(trace) = &mut self.frame_traces[index] {
                             trace.record(now, elapsed, delta, updates);
                         }
                     }
@@ -190,10 +209,12 @@ impl GameplayMetrics {
         for (key, rate) in &self.totals {
             rate.report(*key, "gameplay_area_summary", "session_end");
         }
-        if let Some(trace) = self.frame_trace.take() {
-            let mut records = Vec::new();
-            if trace.report(&mut records).is_ok() && !records.is_empty() {
-                rbo_diagnostics::write(records);
+        for (area, trace) in TRACE_AREAS.into_iter().zip(&mut self.frame_traces) {
+            if let Some(trace) = trace.take() {
+                let mut records = Vec::new();
+                if trace.report(area, &mut records).is_ok() && !records.is_empty() {
+                    rbo_diagnostics::write(records);
+                }
             }
         }
     }
@@ -201,6 +222,28 @@ impl GameplayMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn low_aps_uses_update_intervals_even_when_frames_repeat_or_batch() {
+        let start=Instant::now();
+        let key=Some((6,4));
+        for fps in [30,60,120,240,480] {
+            let mut m=GameplayMetrics::default();
+            for i in 0..=480 {
+                let at=start+Duration::from_secs_f64(i as f64/480.);
+                if i%4==0 { m.logic_tick(key,at); }
+                if i%(480/fps)==0 { m.observe(key,at,i/4); }
+            }
+            let low=m.totals[&(6,4)].low_aps.mean().unwrap();
+            assert!((low-120.).abs()<0.001);
+            m.reset("pause");
+            m.logic_tick(key,start+Duration::from_secs(10));
+            m.logic_tick(key,start+Duration::from_millis(10025));
+            assert!((m.window.low_aps.mean().unwrap()-40.).abs()<0.001);
+            m.logic_tick(Some((6,5)),start+Duration::from_secs(20));
+            m.logic_tick(Some((6,5)),start+Duration::from_millis(20010));
+            assert_eq!(m.totals[&(6,5)].low_aps.mean(),Some(100.));
+        }
+    }
     #[test]
     fn stage_six_area_four_does_not_inherit_other_areas_loads_or_counter_resets() {
         let t = Instant::now();
@@ -257,4 +300,12 @@ mod tests {
         assert_eq!(location(&m), None);
         assert_eq!(m.read(0xaf0000, 0x10000).unwrap(), before);
     }
+}
+
+#[test]
+fn update_bins_count_presents_not_ticks() {
+    let mut rate = Rate::default();
+    for n in [0, 1, 2, 2, 3, 7] { rate.record(Duration::from_millis(16), n); }
+    assert_eq!(rate.update_bins, [1, 1, 2, 2]);
+    assert_eq!((rate.frames, rate.updates), (6, 15));
 }

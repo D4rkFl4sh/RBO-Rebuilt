@@ -19,13 +19,13 @@ try {
         channel = 'testing'
         target = 'windows-x86_64'
         sequence = 2
-        version = '0.2.0'
+        version = '0.1.25'
         source_commit = ('a' * 40)
-        launcher_version = '0.2.0'
-        core_version = '0.2.0'
-        tools_version = '0.2.0'
+        launcher_version = '0.1.25'
+        core_version = '0.1.25'
+        tools_version = '0.1.25'
         dependencies_version = '1.0.0'
-        minimum_launcher = '0.2.0'
+        minimum_launcher = '0.1.25'
         rebuild_required = $true
         notes = 'Synthetic, local only'
         files = @(@{
@@ -46,33 +46,33 @@ try {
         if (Get-ChildItem -LiteralPath $store -Force -Filter '*.partial') { throw 'Failed staging left a partial directory' }
     }
     Write-SignedManifest
-    & $Updater stage $source $store $key 1 '0.2.0'
+    & $Updater stage $source $store $key 1 '0.1.25'
     if ($LASTEXITCODE -ne 0) { throw 'Valid update was rejected' }
     $valid = Join-Path $store 'testing-2/fixture.txt'
     $validHash = (Get-FileHash -LiteralPath $valid).Hash
-    Assert-Rejected 2 '0.2.0'
+    Assert-Rejected 2 '0.1.25'
     Assert-Rejected 1 '0.1.0'
 
     $manifest.sequence = 3
     Write-SignedManifest
     [IO.File]::AppendAllText($manifestPath, ' ')
-    Assert-Rejected 2 '0.2.0'
+    Assert-Rejected 2 '0.1.25'
 
     Write-SignedManifest
     [IO.File]::WriteAllText($payload, 'Corrupted update data')
-    Assert-Rejected 2 '0.2.0'
+    Assert-Rejected 2 '0.1.25'
 
     $manifest.files[0].name = '../fixture.txt'
     Write-SignedManifest
-    Assert-Rejected 2 '0.2.0'
+    Assert-Rejected 2 '0.1.25'
     $manifest.files[0].name = 'CON.txt'
     Write-SignedManifest
-    Assert-Rejected 2 '0.2.0'
+    Assert-Rejected 2 '0.1.25'
 
     $manifest.files[0].name = 'fixture.txt'
     $manifest.target = 'windows-arm64'
     Write-SignedManifest
-    Assert-Rejected 2 '0.2.0'
+    Assert-Rejected 2 '0.1.25'
     if ((Get-FileHash -LiteralPath $valid).Hash -ne $validHash) { throw 'Previous package was modified' }
     if (@(Get-ChildItem -LiteralPath $store -Force).Count -ne 1) { throw 'Unexpected staged package' }
     'Verified valid staging, stale sequence, minimum launcher, signature, corruption, unsafe names, target, and preservation.'

@@ -194,6 +194,7 @@ impl Renderer {
     ) -> Result<()> {
         self.gpu.attach(hwnd, width, height)
     }
+
     pub fn target(&mut self, id: u32, w: u32, h: u32) -> Result<()> {
         if w == 0 || h == 0 || w > 4096 || h > 4096 {
             return Err("Invalid D3D11 target dimensions".into());
@@ -247,6 +248,7 @@ impl Renderer {
         self.gpu.vertex_capacity() as u64 + 32
     }
     pub fn log_storage(&self) {
+        self.gpu.log_memory_segments();
         let targets: u64 = self
             .targets
             .values()

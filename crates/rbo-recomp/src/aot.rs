@@ -4923,6 +4923,86 @@ fn dot_expression(block:&[&Instruction])->Result<Option<(usize,String)>>{
     }
 }
 
+// Direct links only to ordinary blocks in the same generated module. The
+// original Flow selects the branch. Leave indirect targets and calls alone.
+// The only back edge is the node scan, emitted as a loop, never recursion.
+fn hot_successors(pc: u32) -> &'static [u32] {
+    match pc {
+        0x43be90 => &[0x43be9b, 0x43be9c],
+        0x43be9c => &[0x43bea4, 0x43bec0],
+        0x43bea4 => &[0x43beae, 0x43bec6],
+        0x43beae => &[0x43beae, 0x43bebe],
+        0x43bec0 => &[0x43bec6],
+        0x428d2c => &[0x428d2f],
+        0x428d2f => &[0x428ada],
+        0x428ada => &[0x428ae0],
+        0x428ae0 => &[0x428ae6],
+        0x428ae6 => &[0x428ae8],
+        0x428ae8 => &[0x428aea],
+        0x428aea => &[0x428aec],
+        0x428aec => &[0x428af0],
+        0x428af0 => &[0x428af3],
+        0x428af3 => &[0x428af9],
+        0x427b60 => &[0x427b65],
+        0x427b65 => &[0x427b6b],
+        0x427b6b => &[0x427b6d],
+        0x427b6d => &[0x427b6f],
+        0x427b6f => &[0x427b71],
+        0x427b71 => &[0x427b75],
+        0x427b75 => &[0x427b78],
+        0x427b78 => &[0x427b7e],
+        0x40f7b5 => &[0x40f81a, 0x40f822],
+        0x40f81a | 0x40f822 => &[0x40f825],
+        _ => &[],
+    }
+}
+
+#[test]
+#[ignore = "requires RBO_TEST_EXE pointing to the read-only reference executable and rustfmt"]
+fn reviewed_dispatch_paths() -> Result<()> {
+    use std::{io::Write, process::{Command, Stdio}};
+    let bytes = read_exe(Path::new(&std::env::var("RBO_TEST_EXE")?))?;
+    assert_eq!(sha256(&bytes), BASE_SHA256);
+    let mut functions = InitProfile::TitleFrame.functions().to_vec();
+    functions.extend_from_slice(START_SCENE_ADDITIONS);
+    functions.extend_from_slice(START_SCRIPT_ADDITIONS);
+    let entries = functions.iter().map(|f| f.start).collect();
+    let mut edges = 0;
+    for pc in [0x4342a0, 0x4341f0, 0x43be90, 0x428aa0, 0x427b60, 0x40f7a0, 0x4101d0, 0x410590, 0x47010c] {
+        let function = functions.iter().find(|f| f.start == pc).unwrap();
+        let (body, blocks) = generate_function(&bytes, function, &entries)?;
+        if pc == 0x4342a0 {
+            assert!(body.contains("m.inc("));
+            assert!(body.contains(&format!("Flow::Jump({})", 0x4341f0)));
+        }
+        if pc == 0x428aa0 { assert!(body.contains("stop_destroyed_fob_context")); }
+        for &address in &blocks {
+            for &next in hot_successors(address) {
+                assert!(blocks.contains(&next));
+                assert!(body.contains(&format!("m.link_block({next})")));
+                edges += 1;
+            }
+        }
+        if let Ok(runtime) = std::env::var("RBO_TEST_RUNTIME") {
+            let mut check = Command::new("rustc");
+            check.args(["--crate-type=lib", "--edition=2021", "--emit=metadata", "-o", "-", "--extern"])
+                .arg(format!("rbo_runtime={runtime}"));
+            for dep in std::env::split_paths(&std::env::var_os("RBO_TEST_DEPS").unwrap()) {
+                check.arg("-L").arg(dep);
+            }
+            let mut child = check.arg("-").stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
+            child.stdin.take().unwrap().write_all(body.as_bytes())?;
+            assert!(child.wait()?.success(), "types at {pc:08x}");
+        }
+        let mut parser = Command::new("rustfmt").args(["--emit", "stdout"])
+            .stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
+        parser.stdin.take().unwrap().write_all(body.as_bytes())?;
+        assert!(parser.wait()?.success(), "syntax at {pc:08x}");
+    }
+    assert_eq!(edges, 31);
+    Ok(())
+}
+
 fn generate_function(
     bytes: &[u8],
     function: &Function,
@@ -4989,10 +5069,22 @@ fn generate_function(
     let mut source=format!("// Group: {}. {}. Source start {:08x}.\n// Inputs: guest registers/flags, stack and mapped memory. Effects: explicit CPU/data changes and Flow.\n// Certainty: decoded source interval; semantic group/name is our descriptive label, not an original symbol.\n// Verification is bounded to documented differential cases; unsupported effects fail.\n// LOCAL GAME-DERIVED AOT CODE. DO NOT DISTRIBUTE.\n#![allow(unused_parens)]\nuse rbo_runtime::{{Machine,Flow,Result}};\n",function.group,function.name,function.start);
     for (address, block) in &blocks {
         source.push_str(&format!("/// Compiled block at guest {:08x}; no decoder or original instructions at runtime.\npub fn b_{address:08x}(m:&mut Machine)->Result<Flow>{{\n",address));
+        let links = hot_successors(*address);
+        if !links.is_empty() {
+            source.push_str("#[inline(always)]\nfn step(m:&mut Machine)->Result<Flow>{\n");
+        }
         if function.start==0x47010c&&*address==0x47010c{
             if block.len()!=16||block[15].next_ip32()!=0x470133||sha256(executable_bytes(bytes,0x47010c,0x27)?)!="d0a2aca68648a0ae9d5cbfae1b276d4a64d4f797fc0c60f28b64096cdfa3148c"{return Err("Reviewed truncate conversion frame changed".into());}
+            source.push_str("if let Some(next) = m.try_truncate_return() { return Ok(Flow::Jump(next)); }\n");
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
             source.push_str(&format!("// Checked source conversion frame; same FISTP64 arithmetic and scalar fallback.\nif m.try_truncate_i64_frame(&[{pcs}])? {{return Ok(Flow::Return(0));}}\n"));
+        }
+        if function.start == 0x446740 && *address == 0x44690b {
+            if block.len() != 9 || block[8].next_ip32() != 0x446928
+                || sha256(executable_bytes(bytes,0x44690b,29)?) != "14dd7601f3337448882a27338763b69f5de24848b86b778a46dc9870eecf6cfd" {
+                return Err("Reviewed vertex offset loop changed".into());
+            }
+            source.push_str("if let Some(next) = m.try_vertex_offset() { return Ok(Flow::Jump(next)); }\n");
         }
         if function.start==0x40f7a0&&*address==0x40f7b5{
             if block.len()!=35||block[34].next_ip32()!=0x40f81a||sha256(executable_bytes(bytes,0x40f7b5,0x65)?)!="b84dc5cff5c90e1b01cae666ca33fc63f451c0bca73dd75e26d24726daa88caf"{return Err("Reviewed vertex depth block changed".into());}
@@ -5008,6 +5100,12 @@ fn generate_function(
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
             source.push_str(&format!("// Checked ordered vertex depth batch; complete source fallback retained.\nif m.try_vertex_depth32(&[{pcs}],&[{}],10695488,4694656)? {{return Ok(Flow::Jump(if m.flags&64!=0 {{0x40f822}}else{{0x40f81a}}));}}\n",expressions.join(",")));
+        }
+        // Generate a local type so the numeric kernel can use constant offsets.
+        // Only the three byte-checked matrix routines below call this helper.
+        fn fixed_matrix_plan(rows: usize, terms: usize, expressions: &[String]) -> String {
+            let ty = format!("[[[u8;2];{terms}];{rows}]");
+            format!("const ORDER: {ty} = [{}];\nstruct FixedOrder;\nimpl rbo_runtime::x87::MatrixPlan<{rows},{terms}> for FixedOrder {{\nconst FIXED: Option<{ty}> = Some(ORDER);\n#[inline(always)] fn indices(&self) -> &{ty} {{ &ORDER }}\n}}\n", expressions.join(","))
         }
         if function.start==0x410590&&*address==0x410590{
             // Affine3x3 portion with source four-word row strides. Derive every
@@ -5027,7 +5125,8 @@ fn generate_function(
                 expressions.push(format!("[{}]",pairs.join(",")));
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
-            source.push_str(&format!("// Checked disjoint affine batch; complete ordered source fallback retained.\nif m.try_affine3x3_products32(&[{pcs}],&[{}])? {{return Ok(Flow::Return(0));}}\n",expressions.join(",")));
+            source.push_str(&fixed_matrix_plan(9, 3, &expressions));
+            source.push_str(&format!("// Checked disjoint affine batch; complete ordered source fallback retained.\nif m.try_affine3x3_products32(&[{pcs}],&FixedOrder)? {{return Ok(Flow::Return(0));}}\n"));
         }
         if function.start==0x4101d0&&*address==0x4101d0{
             // Protect the complete reviewed matrix routine, including all
@@ -5047,7 +5146,8 @@ fn generate_function(
                 expressions.push(format!("[{}]",pairs.join(",")));
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
-            source.push_str(&format!("// Checked disjoint matrix batch; complete ordered source fallback retained.\nif m.try_matrix4x4_products32(&[{pcs}],&[{}])? {{return Ok(Flow::Return(0));}}\n",expressions.join(",")));
+            source.push_str(&fixed_matrix_plan(16, 4, &expressions));
+            source.push_str(&format!("// Checked disjoint matrix batch; complete ordered source fallback retained.\nif m.try_matrix4x4_products32(&[{pcs}],&FixedOrder)? {{return Ok(Flow::Return(0));}}\n"));
         }
         if function.start==0x4370d0&&*address==0x43721a {
             // Group: configurable keyboard scan. Guard BOTH the complete loop
@@ -5057,9 +5157,53 @@ fn generate_function(
         }
         // Reviewed source metadata, not a replacement implementation: guard
         // the exact pure loop shape before emitting a generic checked scan.
+        // The host clock and counter comparison still run on every call.
+        if function.start == 0x45f930 && *address == 0x45f936
+            && sha256(executable_bytes(bytes, 0x45f936, 38)?) == "aad50634e69196de33d825c026bf7536644c8152f840159601c2e7835c160429" {
+            source.push_str("if m.try_counter_args() { return Ok(Flow::Call { target: 0x45f9c0, return_to: 0x45f95c }); }\n");
+        }
+        if function.start == 0x45f9c0 && *address == 0x45f9c0
+            && sha256(executable_bytes(bytes, 0x45f9c0, 17)?) == "7b6666686e5e8d87b73e9cf45fcd33965554bca87dd1f5535ce23eddddbc979b" {
+            source.push_str("if let Some(next) = m.try_counter_entry() { return Ok(Flow::Jump(next)); }\n");
+        }
+        if function.start == 0x45f9c0 && *address == 0x45f9da {
+            // Byte guard covers the prefix and both adjacent branches.
+            let expected = [0x8b, 0x74, 0x24, 0x10, 0x8b, 0x54, 0x24, 0x14,
+                0x8b, 0xce, 0x8b, 0xc2, 0x03, 0xcb, 0x13, 0xc7, 0x3b, 0xd0,
+                0x7c, 0x2d, 0x7f, 0x04, 0x3b, 0xf1, 0x76, 0x27];
+            if executable_bytes(bytes, 0x45f9da, expected.len())? == expected {
+                source.push_str("if let Some(next)=m.try_counter_interval_compare(){return Ok(Flow::Jump(next));}\n");
+            }
+        }
+        if function.start == 0x414590 {
+            // Only replace complete, reviewed channel loops. All scalar blocks
+            // remain available for partial budgets, faults and alternate entry.
+            let table = match *address {
+                0x414608 => Some((0, 0x22, "880a02e48ae44d8e5b3072c98d521a71d64dd76b7565131d2f585dcffa3b1725")),
+                0x414685 => Some((1, 0x25, "2ad8cfb18d40287c30d0a349c89a6597654f64e3c5ee9ba4e6de9eb36dabd9a6")),
+                0x414707 => Some((2, 0x25, "3b7a1754f837a6f69f7b4f043bf298c45d7de1716ce3c87136f99566d19d402e")),
+                0x41478f => Some((3, 0x2f, "4e6e8e8264c8e5f24ad23136027266fadb0efca6161b8c15a4be8b3d6b001310")),
+                _ => None,
+            };
+            if let Some((channel, len, signature)) = table {
+                if sha256(executable_bytes(bytes, u64::from(*address), len)?) == signature {
+                    source.push_str(&format!("if let Some(next)=m.try_channel_table({channel}){{return Ok(Flow::Jump(next));}}\n"));
+                }
+            }
+        }
         if function.start==0x4123c0&&*address==0x412531{
             if sha256(executable_bytes(bytes,4269361,60)?)!="b1c97c0a4bc457ad8b9583c2c579506062d7c62f543edf0d04e557770fb025ae"||sha256(executable_bytes(bytes,4268656,21)?)!="decd3f604f10df9c89d80f1fba136d8e7b49dbea7c4a847851fd1fe9030be9f4"||sha256(executable_bytes(bytes,4268677,60)?)!="f645ffce56862c128f0b14183510f18a7a04ff64018d0e46cd534e5ff95a94b4"||sha256(executable_bytes(bytes,4268737,74)?)!="659101423322caedaeb48a58707560fdd53d4e941f1f9b7eb97b48612ad547c7"||sha256(executable_bytes(bytes,4269421,89)?)!="8ca139e3b84371bc01272c4bb7b00bdc44591481df8011c0203dab5fd578be10"{return Err("Reviewed image blit row changed".into());}
-            source.push_str("if m.try_blit_row16(){return Ok(Flow::Jump(0x412531));}\n");
+            // Include both explicit-alpha branches and the four dispatch entries.
+            if sha256(executable_bytes(bytes,0x41230b,0xa9)?)!="861d30cccf5aa30159b8565c0d60db32ec6f2e7cd25dad905cd6b06f788893a6" {
+                return Err("Reviewed alpha plane conversion changed".into());
+            }
+            source.push_str("if m.try_blit_row16(){return Ok(Flow::Jump(0x412531));}\nif m.try_blit_pixel_args(){return Ok(Flow::Call{target:0x412270,return_to:0x41256d});}\n");
+        }
+        if function.start==0x4123c0 && *address==0x41256d {
+            if sha256(executable_bytes(bytes,0x41256d,89)?)!="8ca139e3b84371bc01272c4bb7b00bdc44591481df8011c0203dab5fd578be10" {
+                return Err("Reviewed image pixel store changed".into());
+            }
+            source.push_str("if let Some(next)=m.try_blit_pixel_store(){return Ok(Flow::Jump(next));}\n");
         }
         if function.start==0x412710&&*address==0x412897 {
             if sha256(executable_bytes(bytes,0x412897,59)?)!="985828786898d8c18938862da335069767bfefc67e916ab73bd49aa1720b24d1"||sha256(executable_bytes(bytes,0x412610,23)?)!="b3832132c5ef8c6cfff673d39542ebbad0df2d0ebaae31be26a9bbbc95c4a4a0"||sha256(executable_bytes(bytes,0x412627,59)?)!="0b47505377edb225d53c5ae91df24542aed89a7cd11bd241fd9dce6711e06272"||sha256(executable_bytes(bytes,0x4128d2,91)?)!="dd0f0e77ff83c5258e95362f55460369b251626aebd26ee95cbeef9a294a778e" {return Err("Reviewed upload row changed".into());}
@@ -5088,7 +5232,12 @@ fn generate_function(
             let expected_tail=[0x8b,0x4c,0x24,0x14,0x8b,0x74,0x24,0x18,0x41,0x83,0xc6,0x20,0x3b,0xc8,0x89,0x4c,0x24,0x14,0x89,0x74,0x24,0x18,0x0f,0x8c,0x14,0xff,0xff,0xff];
             if executable_bytes(bytes,0x45cab6,expected_head.len())?!=expected_head||executable_bytes(bytes,0x45cb86,expected_tail.len())?!=expected_tail{return Err("Reviewed empty-record loop bytes changed".into());}
             if executable_bytes(bytes,0x45cb81,5)?!=[0xa1,0x80,0xa5,0x69,0x02]{return Err("Reviewed row-limit reload changed".into());}
-            source.push_str("// Checked idle records; retain scalar memory faults and active entries.\nif let Some(next)=m.scan_idle_records32(0x269a584,0x269a580,m.regs[4].wrapping_add(20),m.regs[4].wrapping_add(24),0x45cb9c,0x45cab6,0x45cba2){return Ok(Flow::Jump(next));}\n");
+            let expected_slot = [0x8b, 0x56, 0x0c, 0x8b, 0x04, 0xba, 0x83, 0xf8,
+                0xff, 0x0f, 0x84, 0x9d, 0x00, 0x00, 0x00];
+            if executable_bytes(bytes, 0x45cac9, expected_slot.len())? != expected_slot {
+                return Err("Reviewed first live slot bytes changed".into());
+            }
+            source.push_str("if let Some(next)=m.try_frame_record_head(){return Ok(Flow::Jump(next));}\n");
         }
         if function.start==0x45ca90&&*address==0x45cac9 {
             use iced_x86::Register::*;
@@ -5104,10 +5253,23 @@ fn generate_function(
                 &&tail[1].op0_register()==EDI&&tail[2].op0_register()==EDI&&tail[2].op1_register()==EAX
                 &&tail[3].near_branch32()==*address;
             if !shape{return Err("Reviewed empty-slot loop shape changed".into());}
-            source.push_str("// Checked empty-slot run; original scalar body remains authoritative.\nif let Some(next)=m.scan_empty_i32_slots(m.regs[6].wrapping_add(8),m.regs[6].wrapping_add(12),7,0,2,0x45cb7b,0x45cac9,0x45cb81){return Ok(Flow::Jump(next));}\n");
+            source.push_str("if let Some(next)=m.try_frame_slot(){return Ok(Flow::Jump(next));}\n");
         }
         if function.start == 0x428aa0 && *address == 0x428d2c {
             source.push_str("// Approved FOB lifetime correction: stop a destroyed context before another bytecode fetch.\nrbo_runtime::compatibility::stop_destroyed_fob_context(m)?;\n");
+        }
+        // Only fuse the reviewed rotation setup. Keep REP MOVSD and the
+        // remaining x87 operations in their original instruction stream.
+        let rotation = *address == 0x4108cd && block.len() > 35
+            && block[35].ip32() == 0x410979
+            && sha256(executable_bytes(bytes, 0x4108cd, 0xac)?)
+                == "b4c3812d27b96a5edf7799dbbbb5969e4ff6fb274649a7f65d79961d4ed4bf72";
+        if rotation && block.len() == 42 && sha256(executable_bytes(bytes, 0x4108cd, 0xc5)?)
+            == "43cea722a36364e87a9a7ee2490398148a378c1233f3caa16a3091fa96639858" {
+            source.push_str("if m.try_rotation_call()? { return Ok(Flow::Call { target: 0x410590, return_to: 0x410992 }); }\n");
+        }
+        if rotation {
+            source.push_str("if !m.try_rotation_tables()? {\n");
         }
         let scratch_affine=function.start==0x410430&&*address==0x410430;
         if scratch_affine{
@@ -5130,20 +5292,72 @@ fn generate_function(
                 expressions.push(format!("[{}]",pairs.join(",")));
             }
             let pcs=block[..84].iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
-            source.push_str(&format!("// Checked scratch affine prefix; complete source fallback and copy suffix retained.\nif !m.try_scratch_affine3x3(&[{pcs}],&[{}])? {{\n",expressions.join(",")));
+            source.push_str(&fixed_matrix_plan(9, 3, &expressions));
+            source.push_str(&format!("// Checked scratch affine prefix; complete source fallback and copy suffix retained.\nif !m.try_scratch_affine3x3(&[{pcs}],&FixedOrder)? {{\n"));
+        }
+        let paired_source = function.start == 0x40f6c0 && *address == 0x40f74d;
+        if paired_source {
+            if block.len() != 21 || block[20].ip32() != 0x40f789
+                || sha256(executable_bytes(bytes, 0x40f74d, 0x3c)?)
+                    != "1c418c9bcadad13e29161784b26665b326c97dc9b35e4926fc6593a6ef9d0542"
+            {
+                return Err("Reviewed source projection block changed".into());
+            }
+            source.push_str("if !m.try_project_source_xy32(8429224,10670164)? {\n");
+        }
+        // Both individual signatures are verified by the axis lowerer below.
+        let translated = function.start == 0x40f7a0 && *address == 0x40f825
+            && block.len() > 40 && block[40].ip32() == 0x40f8a7
+            && sha256(executable_bytes(bytes, 0x40f825, 0x82)?)
+                == "05c3a2d2a1347aba09e2a2e296bde4390485d99256ea0c885cf7ad2d81f9bf0d";
+        if translated {
+            source.push_str("if !m.try_project_translated32(8429224,10670164,10695488) {\n#[cold]\n#[inline(never)]\nfn scalar_axes(m:&mut Machine)->Result<()>{\n");
+        }
+        if function.start == 0x4109e0 && *address == 0x4109e0 && block.len() == 41
+            && sha256(executable_bytes(bytes, 0x4109e0, 0xaf)?)
+                == "85937b124d579da6a1951ed2bfecc89ae9aee63a135cde6b9ab728441ecb9bbd" {
+            source.push_str("if m.try_angle_matrices() { return Ok(Flow::Call { target: 0x410430, return_to: 0x410a8f }); }\n");
+        }
+        let paired_axes = function.start == 0x40f7a0 && *address == 0x40f825
+            && block.len() >= 20 && block[11].ip32() == 0x40f845
+            && block[19].ip32() == 0x40f862;
+        if paired_axes {
+            source.push_str("if !m.try_project_xy32(8429224,10670164,10695488)? {\n");
+        }
+        let paired_offsets = paired_axes && block.len() >= 40
+            && block[21].ip32() == 0x40f866 && block[31].ip32() == 0x40f889
+            && block[39].ip32() == 0x40f8a5;
+        // Keep the large scalar instruction streams out of the checked kernels.
+        if matches!((function.start, *address), (0x4101d0, 0x4101d0) | (0x410590, 0x410590)
+            | (0x40f7a0, 0x40f7b5) | (0x47010c, 0x47010c)) {
+            source.push_str("scalar(m)\n}\n#[cold]\n#[inline(never)]\nfn scalar(m:&mut Machine)->Result<Flow>{\n");
         }
         let mut terminated = false;
         let mut cursor=0;
         while cursor<block.len() {
-            if scratch_affine&&cursor==84{source.push_str("}\n");}
+            if translated && cursor == 40 { source.push_str("Ok(())\n}\nscalar_axes(m)?;\n}\n"); }
+            if paired_source && cursor == 20 { source.push_str("}\n"); }
+            if rotation && cursor == 35 { source.push_str("}\n"); }
+            if scratch_affine && cursor == 84 {
+                source.push_str("}\n");
+                if block.len() == 103 && sha256(executable_bytes(bytes, 0x410532, 0x51)?)
+                    == "89b8587fb7ae119d1b7aaeb1bc48c533c3c28da3d2410eea5ec5b3715fa9f8b6" {
+                    source.push_str("if m.try_affine_copy_return() { return Ok(Flow::Return(0)); }\n");
+                }
+            }
             if function.start==0x40f7a0&&matches!(block[cursor].ip32(),0x40f866|0x40f889){
                 let horizontal=block[cursor].ip32()==0x40f866;
                 let(count,end,expected,translation,coordinate,reload)=if horizontal{(10,0x40f889,"f1374442b835d5b4a256a1ce316d52b4b6b27664c2311ed1d16621394e49327f",48,32,"Some(10695488)")}else{(9,0x40f8a7,"6278ea325ec5294577407d2cda3fab7d4f6b64ea83180fd15789292e30bf01db",52,28,"None")};
                 if block.len()-cursor<count||block[cursor+count-1].next_ip32()!=end||sha256(executable_bytes(bytes,u64::from(block[cursor].ip32()),(end-block[cursor].ip32())as usize)?)!=expected{return Err("Reviewed projection offset prefix changed".into());}
+                if paired_offsets && horizontal {
+                    source.push_str("if !m.try_project_offsets32(8429228,10670164,10695488)? {\n");
+                }
                 let pcs=block[cursor..cursor+count].iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
                 source.push_str(&format!("// Ordered projection offset: checked80-bit kernel, exact source fallback.\nif !m.try_project_offset32(&[{pcs}],8429228,m.regs[0].wrapping_add({translation}),m.regs[0].wrapping_add(56),10670164,m.regs[1].wrapping_sub({coordinate}),{reload})? {{\n"));
                 for i in &block[cursor..cursor+count]{source.push_str(&format!("// Guest {:08x}: {:?}\nm.tick({})?;\n",i.ip32(),i.code(),i.ip32()));let(statement,end)=lower(i)?;assert!(!end);source.push_str(&statement);source.push('\n');}
-                source.push_str("}\n");cursor+=count;continue;
+                source.push_str("}\n");
+                if paired_offsets && !horizontal { source.push_str("}\n"); }
+                cursor+=count;continue;
             }
             if function.start==0x40f7a0&&matches!(block[cursor].ip32(),0x40f825|0x40f845){
                 let horizontal=block[cursor].ip32()==0x40f825;
@@ -5152,7 +5366,9 @@ fn generate_function(
                 let pcs=block[cursor..cursor+count].iter().map(|i|format!("{}",i.ip32())).collect::<Vec<_>>().join(",");
                 source.push_str(&format!("// Ordered perspective axis: checked80-bit kernel, exact scalar fallback.\nif !m.try_project_axis32(&[{pcs}],{origin},{coordinate},10670164,{reload},{horizontal})? {{\n"));
                 for i in &block[cursor..cursor+count]{source.push_str(&format!("// Guest {:08x}: {:?}\nm.tick({})?;\n",i.ip32(),i.code(),i.ip32()));let(statement,end)=lower(i)?;assert!(!end);source.push_str(&statement);source.push('\n');}
-                source.push_str("}\n");cursor+=count;continue;
+                source.push_str("}\n");
+                if paired_axes && !horizontal { source.push_str("}\n"); }
+                cursor+=count;continue;
             }
             if let Some((count,call))=dot_expression(&block[cursor..])?{
                 source.push_str(&format!("// Ordered floating expression: checked native kernel, exact scalar fallback.\nif !{call} {{\n"));
@@ -5176,12 +5392,20 @@ fn generate_function(
                 // Host-only metadata for complete HUD command groups, not guest bytes.
                 source.push_str(&format!("m.visual_event({})?;\n",i.ip32()));
             }
-            if matches!(i.ip32(),0x43952e|0x4395f3|0x4397f2|0x439892){
+            if i.ip32() == 0x43253a {
+                // Only the reviewed wrapper and scene timer call sites have this stack contract.
+                if sha256(executable_bytes(bytes, 0x432520, 30)?) != "a8d19632bc62bcbc0d79ff644fd31999062d7b9e437a99da75a3f3e58c924926"
+                    || sha256(executable_bytes(bytes, 0x4394f5, 0x56c)?) != "e5c77258e146734b05605ece438bc7b7aefdaf113c6d44982b45cb2a676554f2" {
+                    return Err("Reviewed gameplay timer sites changed".into());
+                }
+                source.push_str("m.gameplay_timer_gate()?;\n");
+            }
+            if matches!(i.ip32(),0x43952e|0x4395f3|0x439756|0x4397f2|0x439892|0x439920|0x43999a|0x439a24){
                 // Count only the existing gated logic call in each supported scene.
-                let(target,scene,branch)=match i.ip32(){0x43952e=>(0x436010,0,0x4394f5u32),0x4395f3=>(0x46c200,2,0x4395be),0x4397f2=>(0x408c70,4,0x4397be),_=>(0x45d5b0,6,0x43985e)};
+                let(target,scene,branch)=match i.ip32(){0x43952e=>(0x436010,0,0x4394f5u32),0x4395f3=>(0x46c200,2,0x4395be),0x439756=>(0x452010,10,0x439721),0x4397f2=>(0x408c70,4,0x4397be),0x439920=>(0x43b1b0,7,0x4398eb),0x43999a=>(0x44d0f0,3,0x439965),0x439a24=>(0x4218b0,11,0x4399f3),_=>(0x45d5b0,6,0x43985e)};
                 if executable_bytes(bytes,0x439a90+scene*4,4)?!=branch.to_le_bytes(){return Err("Reviewed scene dispatch table changed".into());}
                 if i.mnemonic()!=Mnemonic::Call||i.near_branch32()!=target{return Err("Reviewed scene update call changed".into());}
-                source.push_str("// Host-only observation of the original gated scene update.\nm.logic_updates=m.logic_updates.saturating_add(1);\n");
+                source.push_str("// Host-only observation of the original gated scene update.\nm.record_logic_update();\n");
             }
 
             let (statement, end) = lower(i)?;
@@ -5203,6 +5427,23 @@ fn generate_function(
                 "Ok(Flow::Jump({}))\n",
                 block.last().unwrap().next_ip32()
             ));
+        }
+        if !links.is_empty() {
+            source.push_str("}\n");
+            let scan = links.contains(address);
+            if scan { source.push_str("loop {\n"); }
+            source.push_str("let flow=step(m)?;\nmatch flow {\n");
+            for &next in links {
+                if !blocks.contains_key(&next) { continue; }
+                source.push_str(&format!("Flow::Jump({next}) if m.link_block({next}) => "));
+                if next == *address {
+                    source.push_str("continue,\n");
+                } else {
+                    source.push_str(&format!("return b_{next:08x}(m),\n"));
+                }
+            }
+            source.push_str("_ => return Ok(flow),\n}\n");
+            if scan { source.push_str("}\n"); }
         }
         source.push_str("}\n");
     }

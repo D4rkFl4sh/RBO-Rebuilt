@@ -236,6 +236,20 @@ fn run()->Result<()> {
         }else if let Some(config)=&config_root{rbo_host_win32::callback_probe::run_application_with_configuration(machine,generated::dispatch,0x46DD70,execution_stop,data_root.as_deref().map(Path::new),source_icons,Path::new(config),icon_probe)}else{execute(machine,generated::dispatch,0x46DD70,execution_stop,data_root.as_deref().map(Path::new),source_icons)}};
         let operation=||{if let Some(ms)=manual_preview {rbo_host_win32::callback_probe::with_startup_preview_size(ms,manual_preview_size,operation)}else{operation()}};
         let outcome=if let Some(name)=graphics_fault.as_deref(){rbo_host_win32::callback_probe::with_graphics_fault(name,operation)?}else{operation()?};
+        // The live host has already finished metrics, teardown and local saves.
+        // Startup snapshots below require initialization-time allocation lifetimes.
+        // A successful manual exit can leave released pointers in those globals.
+        if live_menu {
+            println!("{}", serde_json::json!({
+                "source_sha256": image.source_sha256, "profile": profile,
+                "backend": backend, "live_menu": true, "termination": "normal",
+                "steps": outcome.machine.steps, "pc": outcome.machine.pc,
+                "graphics_cleanup_counts": outcome.graphics_cleanup_counts,
+                "input_cleanup_counts": outcome.input_cleanup_counts,
+                "sound_cleanup_counts": outcome.sound_cleanup_counts
+            }));
+            return Ok(());
+        }
         if let Some(c)=outcome.composition.as_ref() {
             composition_report=serde_json::json!({"same_session":true,"source_window_callbacks":c.source_callbacks,
                 "constructor_result":c.constructor_result,"audio_fault":c.fault,"injected":c.injected,

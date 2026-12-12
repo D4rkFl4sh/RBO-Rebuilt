@@ -489,6 +489,10 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
     let observed={let mut o=session.objects.borrow_mut();let observed=session.manual_menu&&o.drive_depth==0&&o.metrics.enabled();o.drive_depth+=1;observed};
     let _depth=DriveDepth(session);
     let mut checkpoint=if observed {session.objects.borrow().metrics.next_boundary()} else {stop};
+    let mut load_scene = None;
+    let mut execution = std::time::Duration::ZERO;
+    let mut yielding = std::time::Duration::ZERO;
+    let mut yields = 0u64;
     loop {
         if session.manual_closed.get() && session.frames.borrow().is_empty() { return Ok(()); }
         if observed&&!session.focused.get(){wait_for_focus(session)?;if session.manual_closed.get()&&session.frames.borrow().is_empty(){return Ok(());}}
@@ -503,9 +507,16 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
             // Catch while the guard remains outside the unwind boundary. A
             // callback panic must not poison the VM lock before end_callback
             // restores its saved CPU/FPU context.
+            let slice_start = load_scene.map(|_| std::time::Instant::now());
             let advanced =
                 catch_unwind(AssertUnwindSafe(|| if observed {machine.advance_slice_to_checkpoint(session.dispatch,stop,checkpoint,256)} else {advance_drive_slice(&mut machine,session.dispatch,stop)}))
                     .unwrap_or_else(|_| Err("Panic in AOT drive; shared VM lock retained".into()));
+            if let Some(start) = slice_start { execution += start.elapsed(); }
+            if observed {
+                if let Some(at) = machine.take_logic_timestamp() {
+                    session.objects.borrow_mut().metrics.logic_tick(&machine.memory,at);
+                }
+            }
             match advanced {
                 Ok(suspended) => suspended,
                 Err(error) => {
@@ -523,15 +534,39 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
             }
         };
         match suspended {
-            Suspension::Yielded => {std::thread::yield_now();continue;},
+            Suspension::Yielded => {
+                let start = load_scene.map(|_| std::time::Instant::now());
+                std::thread::yield_now();
+                if let Some(start) = start {
+                    yielding += start.elapsed();
+                    yields += 1;
+                }
+                continue;
+            },
             Suspension::Stopped => {
-                let m=session.machine.borrow();
+                let mut m=session.machine.borrow_mut();
                 if !observed||m.pc==stop {return Ok(());}
                 let scene=m.memory.read32(crate::session_metrics::SCENE).unwrap_or(u32::MAX);
                 let next=m.memory.read32(crate::session_metrics::NEXT_SCENE).unwrap_or(u32::MAX);
                 let mut o=session.objects.borrow_mut();
                 o.metrics.boundary(m.pc,if m.pc==crate::session_metrics::INIT {m.regs[0]} else {scene},next,std::time::Instant::now());
                 checkpoint=o.metrics.next_boundary();
+                if m.pc == crate::session_metrics::INIT {
+                    let id = m.regs[0];
+                    load_scene = Some(id);
+                    execution = std::time::Duration::ZERO;
+                    yielding = std::time::Duration::ZERO;
+                    yields = 0;
+                    m.profile_load_boundary(true, id);
+                } else if m.pc == crate::session_metrics::INITIALIZED {
+                    if let Some(id) = load_scene.take() {
+                        m.profile_load_boundary(false, id);
+                        // Hashing is inside the guest slice, not additive.
+                        rbo_diagnostics::line(format_args!(
+                            "RBO_PROFILE init_driver scene_id={} execution_including_hash_ms={:.3} yields={} yield_ms={:.3}",
+                            id, execution.as_secs_f64()*1000.0, yields, yielding.as_secs_f64()*1000.0));
+                    }
+                }
                 // Resume the same instruction. The extra stop never patches a
                 // guest PC, stack, clock, budget, service or scene variable.
                 continue;
@@ -545,6 +580,31 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 );
                 session.active_calls.borrow_mut().push(call_id);
                 let _active_call = ActiveCall(&session.active_calls);
+                let texture_op = match &pending.request {
+                    Request::CreateDrawSurface { .. } => Some(0),
+                    Request::DrawSurfaceLock { .. } => Some(1),
+                    Request::DrawSurfaceUnlock { .. } | Request::DrawSurfaceUnlockLocal { .. } => Some(2),
+                    _ => None,
+                };
+                let tavern_timer = (observed && texture_op.is_some()
+                    && session.objects.borrow().metrics.in_tavern()).then(std::time::Instant::now);
+                let timing = (observed && checkpoint == crate::session_metrics::INITIALIZED
+                    && session.objects.borrow().metrics.measuring_initialization())
+                    .then(|| {
+                        use crate::session_metrics::*;
+                        let category = match &pending.request {
+                            Request::OpenRead { .. } | Request::ReadFile { .. }
+                            | Request::SeekFile { .. } => LOAD_FILES,
+                            Request::CreateDrawSurface { .. } | Request::DrawSurfaceLock { .. }
+                            | Request::DrawSurfaceUnlock { .. } | Request::DrawSurfaceUnlockLocal { .. } | Request::DrawSurfaceCopy { .. }
+                            | Request::DrawSurfacePresent { .. } => LOAD_GRAPHICS,
+                            Request::CreateSecondarySoundBuffer { .. }
+                            | Request::LockSoundBuffer { .. } | Request::UnlockSoundBuffer { .. }
+                            | Request::PlaySoundBuffer { .. } => LOAD_AUDIO,
+                            _ => LOAD_OTHER,
+                        };
+                        (category, std::time::Instant::now())
+                    });
                 let injected_audio = audio_fault::reply(&pending.request);
                 let reply = match &pending.request {
                     Request::StartOpening { window, .. } if session.application => {
@@ -710,7 +770,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     | Request::DrawSurfaceRelease { .. }
                     | Request::DrawSurfaceGetDesc { .. }
                     | Request::DrawSurfaceLock { .. }
-                    | Request::DrawSurfaceUnlock { .. }
+                    | Request::DrawSurfaceUnlock { .. } | Request::DrawSurfaceUnlockLocal { .. }
                     | Request::DrawSurfaceSetColorKey { .. }
                     | Request::DrawSurfaceClearBlack { .. }
                     | Request::DrawSurfaceCopy { .. }
@@ -1191,6 +1251,16 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     .try_borrow_mut()
                     .map_err(|_| "Guest borrowed during service completion")?
                     .complete_service(pending, reply)?;
+                if let Some((category, started)) = timing {
+                    let elapsed = started.elapsed();
+                    let mut o = session.objects.borrow_mut();
+                    o.metrics.initialization_service(category, elapsed);
+                    if let Some(index) = texture_op {
+                        o.metrics.texture_service(index, elapsed);
+                    }
+                } else if let (Some(index), Some(started)) = (texture_op, tavern_timer) {
+                    session.objects.borrow_mut().metrics.tavern_texture_service(index, started);
+                }
             }
         }
     }
@@ -1221,11 +1291,22 @@ fn wait_for_focus(session:&Session)->Result<()>{
     resumed?;result
 }
 
+// Only filter the live client window. DirectInput bindings and title-bar
+// actions remain independent of the legacy WM_KEYDOWN exit shortcut.
+fn ignore_live_input(msg: u32, w: WPARAM) -> bool {
+    matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK)
+        || (matches!(msg, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR)
+            && w == 27)
+}
+
+fn native_show_command(msg: u32, w: WPARAM) -> bool {
+    msg == WM_SYSCOMMAND && matches!(w & !15, v if v == SC_MINIMIZE as usize || v == SC_RESTORE as usize)
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if PREVIEW_HOLDING.with(|v| v.get()) {
         if msg == WM_CLOSE
             || (msg == WM_SYSCOMMAND && w & 0xfff0 == SC_CLOSE as usize)
-            || (msg == WM_KEYDOWN && w == 27)
         {
             PREVIEW_CLOSED.with(|v| v.set(true));
             return 0;
@@ -1238,6 +1319,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         // SAFETY: OS supplies the live native arguments. Probe setup/cleanup is host-only.
         return unsafe { DefWindowProcA(hwnd, msg, w, l) };
     };
+    if session.manual_menu && ignore_live_input(msg, w) {
+        return 0;
+    }
+    if session.manual_menu && native_show_command(msg, w) {
+        // Windows synchronously delivers WM_SIZE and activation notifications.
+        // Do not hold any VM or graphics borrow across this call.
+        return unsafe { DefWindowProcA(hwnd, msg, w, l) };
+    }
     // This thread's owned source windows receive the same app-activation state.
     // No RefCell borrow here: activation can reenter a native call in progress.
     if session.manual_menu&&msg==WM_ACTIVATEAPP{session.focused.set(w!=0);}
@@ -1252,7 +1341,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         return 0;
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
-        if session.manual_menu&&matches!(msg,WM_DISPLAYCHANGE|WM_STYLECHANGING|WM_STYLECHANGED){return Ok(unsafe{DefWindowProcA(hwnd,msg,w,l)}as u32);}
+        if session.manual_menu&&matches!(msg,WM_DISPLAYCHANGE|WM_STYLECHANGING|WM_STYLECHANGED|WM_POWERBROADCAST){return Ok(unsafe{DefWindowProcA(hwnd,msg,w,l)}as u32);}
         if session.manual_menu && msg==WM_SIZE {
             let mut o=session.objects.borrow_mut();
             if o.windows.first().copied()==Some(hwnd) {
@@ -1276,7 +1365,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             }
             (w as u32, session.host.borrow_mut().icon_token(l as usize)?)
         } else if session.application {
-            marshal_creation_message(hwnd, msg, w, l, depth)?
+            match marshal_creation_message(hwnd, msg, w, l, depth) {
+                Ok(args) => args,
+                Err(_) if live_registered_message_fallback(session.manual_menu, msg) => {
+                    // Unknown registered protocols stay on the native side.
+                    // Their payload can contain a host pointer.
+                    return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
+                }
+                Err(error) => return Err(error),
+            }
         } else {
             let w = u32::try_from(w).map_err(|_| "Native WPARAM exceeds guest32")?;
             let l = if l < 0 {
@@ -1354,6 +1451,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         }
     }
 }
+fn live_registered_message_fallback(live: bool, message: u32) -> bool {
+    live && (0xc000..=0xffff).contains(&message)
+}
+
 fn scalar_message(message: u32) -> bool {
     matches!(
         message,
@@ -1363,6 +1464,29 @@ fn scalar_message(message: u32) -> bool {
 
 #[cfg(test)]mod context_menu_tests{
  use super::*;
+ #[test]
+ fn live_shortcuts_leave_other_controls_and_close_available() {
+     for msg in [WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_CHAR, WM_SYSCHAR] {
+         assert!(ignore_live_input(msg, 27));
+         assert!(!ignore_live_input(msg, 13));
+     }
+     for msg in [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_RBUTTONDBLCLK] {
+         assert!(ignore_live_input(msg, 3));
+     }
+     for msg in [WM_LBUTTONDOWN, WM_NCRBUTTONDOWN, WM_CLOSE, WM_SYSCOMMAND, WM_ACTIVATEAPP] {
+         assert!(!ignore_live_input(msg, 27));
+     }
+ }
+ #[test]
+ fn posted_show_commands_reach_native_dispatch_with_coordinates() {
+     for command in [0xf020, 0xf022, 0xf120] {
+         assert!(native_show_command(WM_SYSCOMMAND, command));
+         assert_eq!(marshal_creation_message(ptr::null_mut(), WM_SYSCOMMAND, command, 0x350576, 0).unwrap(),
+                    (command as u32, 0x350576));
+     }
+     assert!(!native_show_command(WM_SYSCOMMAND, SC_CLOSE as usize));
+     assert!(!native_show_command(WM_SYSCOMMAND, 0x10000f020));
+ }
  #[test]fn mouse_and_keyboard_context_packets_keep_coordinates_and_map_the_window(){
   let hwnd=0x123456789abcusize as HWND;
   for point in [0isize,0x00ee03c3,-1,(-50i32 as u16 as u32|((-100i32 as u16 as u32)<<16))as isize]{
@@ -1652,9 +1776,12 @@ fn marshal_creation_message(
     // Keyboard/character and reviewed nonclient mouse packets carry scalar
     // bit fields, never HWNDs. A coordinate bit pattern equal to HWND stays scalar.
     let nonclient_scalar = (msg == 0x84 && w == 0) || matches!(msg, 0xa0..=0xa9 | 0xab..=0xad);
+    // Posted commands pass through PeekMessage before the window procedure.
     let move_size_command = msg == WM_SYSCOMMAND
         && matches!(w & 0xfff0, v if v == SC_MOVE as usize || v == SC_SIZE as usize);
-    if (0x100..=0x107).contains(&msg) || matches!(msg, WM_MOVE | WM_SIZE) || nonclient_scalar || move_size_command {
+    if (0x100..=0x107).contains(&msg) || matches!(msg, WM_MOVE | WM_SIZE) || nonclient_scalar || move_size_command
+        || native_show_command(msg, w) || (msg == WM_SYSCOMMAND && w & !15 == SC_CLOSE as usize)
+        || matches!(msg, WM_RBUTTONDBLCLK | WM_CLOSE) {
         let key = u32::try_from(w).map_err(|_| "Scalar message WPARAM exceeds guest32")?;
         let bits = if l < 0 {
             i32::try_from(l).map_err(|_| "Scalar message LPARAM exceeds signed guest32")? as u32
@@ -1931,6 +2058,9 @@ fn run_application_core(
         return Err("Native session already installed".into());
     }
     let deadline=application_deadline(&mut machine,stop);
+    if stop == 0xfffffff0 {
+        rbo_diagnostics::line(format_args!("RBO_MEMORY policy private_commit_limit=system graphics_image_limit=device guest_address_bits=32"));
+    }
     let _pixel_coordinates=if stop==0xfffffff0{crate::display_mode::pixel_coordinates()}else{None};
     let mut host = NativeHost::with_icons(source_data, icons)?;
     if let Some(config) = config {
@@ -2021,6 +2151,7 @@ fn run_application_core(
         ]))
     });
     session.active.set(false);
+    session.machine.borrow_mut().finish_gameplay_timer("session_end");
     session.objects.borrow_mut().metrics.finish();
     drop(diagnostics);
     let error = session.failure.borrow_mut().take();
@@ -2056,6 +2187,7 @@ fn run_application_core(
     let graphics_native_depths = session.objects.borrow().graphics.depth_summaries();
     let graphics_native_textures =
         std::mem::take(&mut session.objects.borrow_mut().graphics.texture_creations);
+    let worker_shutdown = session.objects.borrow_mut().threads.shutdown();
     let sound_cleanup_counts = session.objects.borrow_mut().sound.cleanup();
     let input_cleanup_counts = session.objects.borrow_mut().input.cleanup();
     let graphics_probe_fault = session
@@ -2072,6 +2204,7 @@ fn run_application_core(
         return Err(error);
     }
     let icon_exchange = result?;
+    worker_shutdown?;
     session.host.borrow().flush_local_state()?;
     let session = Rc::try_unwrap(session).map_err(|_| "Native session still referenced")?;
     Ok(ApplicationWindowResult {
@@ -2432,6 +2565,17 @@ mod tests {
         assert!(marshal_creation_message(hwnd,0x0c,1,0x1234,0).is_err());
         assert!(marshal_creation_message(hwnd,0x004a,0,0x1234,0).is_err());
     }
+    #[test]
+    fn live_windows_keep_unknown_registered_payloads_native() {
+        let name: Vec<u16> = "RBO-Native-Registered-Message-Regression\0".encode_utf16().collect();
+        let id = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+        let hwnd = 0x10004usize as HWND;
+        assert!(marshal_creation_message(hwnd, id, 1, 0x49547da0, 0).is_err());
+        assert!(live_registered_message_fallback(true, id));
+        assert!(!live_registered_message_fallback(false, id));
+        assert!(!live_registered_message_fallback(true, WM_COPYDATA));
+    }
+
     #[test]
     fn accessibility_hook_is_named_forwarding_only_with_unmapped_payload() {
         let name: Vec<u16> = "UiaServerConnection_HookMessage\0".encode_utf16().collect();

@@ -11,6 +11,9 @@ def summarize(lines):
     windows = defaultdict(lambda: [0, 0.0])
     final_rates = {}
     loads = {}
+    init_samples = []
+    texture_samples = []
+    slow_windows = {}
     incomplete = excluded = invalid = 0
     logic_intervals=0
     logic_seconds=0.0
@@ -50,6 +53,12 @@ def summarize(lines):
                     area_finals[key] = (frames, updates, seconds, gap)
                     area_lows[key] = {k:number(k) for k in ('low_1pct_avg_fps','low_1pct_avg_aps') if k in fields}
                 else:
+                    if fields.get('reason') == 'interval' and 'low_1pct_avg_aps' in fields:
+                        low = number('low_1pct_avg_aps')
+                        if key not in slow_windows or low < slow_windows[key]['low_1pct_avg_aps']:
+                            slow_windows[key] = dict(stage=stage, area=area, measured_seconds=seconds,
+                                average_fps=frames/seconds, average_aps=updates/seconds,
+                                low_1pct_avg_aps=low, low_1pct_avg_fps=number('low_1pct_avg_fps'))
                     row = area_windows.setdefault(key, [0, 0, 0.0, 0.0])
                     row[0] += frames; row[1] += updates; row[2] += seconds; row[3] = max(row[3], gap)
             elif kind in {"fps", "fps_summary"}:
@@ -81,6 +90,18 @@ def summarize(lines):
                     if gap<threshold:raise ValueError('Gap below threshold')
                     row['count']+=1;row['total_gap_ms']+=gap;row['max_gap_ms']=max(row['max_gap_ms'],gap)
                 else:final_stutters[scene]=dict(count=count('count'),total_gap_ms=number('total_gap_ms'),max_gap_ms=number('max_gap_ms'))
+            elif kind == "texture_services":
+                costs = {k: number(k) for k in ('create_ms', 'lock_ms', 'unlock_ms')}
+                counts = {k: int(fields[k]) for k in ('creates', 'locks', 'unlocks')}
+                if min(counts.values()) < 0:
+                    raise ValueError('Invalid texture count')
+                texture_samples.append(dict(scene=fields['scene'], phase=fields['phase'], **costs, **counts))
+            elif kind == "init_breakdown":
+                if fields['interrupted'] == 'false':
+                    timing = {name: number(name) for name in (
+                        'total_ms', 'file_services_ms', 'graphics_services_ms',
+                        'audio_services_ms', 'other_services_ms', 'outside_services_ms')}
+                    init_samples.append(dict(from_scene=fields['from'], to_scene=fields['to'], **timing))
             elif kind == "load":
                 key = (fields["from"], fields["to"])
                 total, init = number("elapsed_ms") / 1000.0, number("initialization_ms") / 1000.0
@@ -133,13 +154,15 @@ def summarize(lines):
     if overall is not None and 'all' in low_fps:overall['low_1pct_avg_fps']=low_fps['all']
     return dict(low_1pct_avg=dict(fps=low_fps,aps=low_aps),gameplay_by_stage_area=gameplay_areas,stutters_by_scene=stutters,logic_updates_by_scene=logic_scenes,logic_updates=None if logic is None else dict(average_updates_per_second=logic[0]/logic[1],updates=logic[0],measured_seconds=logic[1]),schema=1, measurements_available=bool(seen), fps_overall=overall, fps_by_scene=scenes,
                 loads=transitions, completed_loads=samples,
+                initialization_samples=init_samples, texture_services=texture_samples,
+                worst_full_windows_by_area=sorted(slow_windows.values(), key=lambda row: row['low_1pct_avg_aps']),
                 average_load_seconds=None if not samples else sum(row["total"] for row in loads.values()) / samples,
                 incomplete_loads=incomplete, excluded_loads=excluded, invalid_records=invalid,
                 session_summary_present="all" in final_rates,
                 definitions=dict(low_1pct_avg="Arithmetic mean of lowest ceil(1% * N) interval rates, FPS=1/dt, APS=updates/dt. Independent tails; zero-update intervals included. Fixed quarter-rate histogram; partial boundary bin uses actual bin mean. No averaging of window lows. Old logs lack these samples.",fps="Successful presentation intervals / measured real seconds; loads, movie and minimization excluded. Not simulation ticks or arithmetic mean of FPS samples.",
                                  load="Scene teardown (or initial initialization entry) to first successful presentation after initialization; excludes menu dwell and fade-out before teardown. Interrupted loads excluded from averages.",
                                  coverage="Completed loads logged immediately; FPS flushed every ten measured seconds, at scene/visibility changes and on ordinary exit. A hard process crash may lose the current partial FPS window.",
-                                 scope="Averages separated by transition and scene; gameplay and demonstration share scene0. Logic measures existing gated update calls in gameplay,title,tavern,stage_select; unsupported scenes have no invented rate.",stutters="Gaps of at least100ms between successful presentations, logged immediately with scene/session time; excludes known loads,movie,minimized time. A gap is not proof that simulation stopped or proof of its cause. Older logs cannot reconstruct individual gaps."))
+                                 scope="Averages separated by transition and scene; gameplay and demonstration share scene0. Ranking replays have a separate scene when supported by the runtime. Logic counts observed gated calls only. Worst windows exclude partial intervals and are not whole-area lows.",stutters="Gaps of at least100ms between successful presentations, logged immediately with scene/session time; excludes known loads,movie,minimized time. A gap is not proof that simulation stopped or proof of its cause. Older logs cannot reconstruct individual gaps."))
 
 
 def main():

@@ -1,106 +1,180 @@
-# Windows tester updates
+# Windows launcher and tester updates
 
-## Current scope
+## What is available
 
-The source repository is planned as private under `D4rkFl4sh/RBO-Native`.
-Windows x86-64 and the proposed **Testing** channel are the current scope.
-Development and Stable are reserved channel names pending approval.
-No update server, production key, published binary, or GitHub Release is
-configured. The existing game build and its settings remain standalone.
+Use **RBO-Native.exe** on Windows x86-64. The development launcher reads
+the local scripts on startup. Restart it after changing the scripts.
+**Builds** opens the existing build controls inside the same launcher.
 
-## Access and hosting
+| Command | Result |
+| --- | --- |
+| Recompile dev build | Always compile and select a new development build |
+| Update dev build | Recompile only if the selected input or tracked build sources changed |
+| Create Portable build | Make a new personal Portable from the selected development build |
+| Update Portable build | Refresh the package, preserve user files and sync signed core patches to private GitHub branches |
 
-Keep tester authorization independent from source access. A tester with read
-access to a private source repository can also read its source. A private
-distribution-only repository, or an authenticated service delivering
-developer-signed payloads, can restrict them to reviewed artifacts. Give each
-tester individual access. The launcher must never ship a shared token or use
-an access token as the update-signature trust anchor.
+Run **Update dev build** first when the runtime code changed. Updating Portable
+alone packages the selected runtime. It also builds the signed-update verifier
+from local Rust sources. The workstation uses pinned Rust 1.100.0, offline
+Cargo dependencies, Windows build tools, Python and PowerShell 7. A tester
+does not need the build toolchain or access to the private source repository.
 
-GitHub Actions artifacts are useful for short-lived testing, with repository
-permissions and configurable retention. GitHub Releases can provide a
-persistent version catalogue later, after approval. Keep executable payloads
-out of Git history. Until distribution is authorized, use local fixtures only.
+The Portable launcher offers **Actualizar** instead of **Builds**. Updates
+are opt-in and Windows-only. The supported transaction updates the game core
+against a matching local base and image. The launcher, data, image, drivers
+and dependencies stay unchanged. An older Portable needs a one-time refresh
+to acquire this client. An unenrolled Portable continues to work offline.
 
-- [GitHub Actions artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
-- [GitHub Actions artifacts API](https://docs.github.com/en/rest/actions/artifacts)
-- [GitHub release assets API](https://docs.github.com/en/rest/releases/assets)
+## Private GitHub Testing channel
 
-## Implemented local staging
+The developer Portable is enrolled against
+[D4rkFl4sh/RBO-Native-Updates](https://github.com/D4rkFl4sh/RBO-Native-Updates).
+Its private source counterpart remains separate. Never add testers to either
+repository as collaborators. A read-only deploy key grants access only to
+the distribution repository. Anyone with that key can read its entire history.
+Only approved distribution files belong there.
 
-The Rust updater uses Windows CNG to verify an ECDSA P-256/SHA-256 signature
-over the exact manifest bytes. The public key is provided separately by the
-operator. The key file is a 72-byte CNG `ECCPUBLICBLOB`. The signature is
-64 bytes in IEEE P1363 form. The manifest carries a versioned schema, channel,
-target, strictly increasing sequence, component versions, minimum launcher
-version, commit identifier, rebuild marker, notes, and each payload's local
-name, length, and SHA-256. Signature verification precedes parsing. The
-updater refuses unsafe Windows names, case-insensitive duplicates, oversized
-payloads, incompatible updates, and already staged sequences.
+1. Install Git for Windows and Windows OpenSSH Client on the tester PC.
+   The GitHub client connects to ssh.github.com on port 443 with GitHub's
+   [published Ed25519 host key](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+   Open **Actualizar** and choose **Copiar clave publica**. Each Windows
+   profile generates its own Ed25519 identity in
+   `%LOCALAPPDATA%/RBO-Native/Testing`. Never share the private key.
+2. Register the public line under **Settings → Deploy keys → Add deploy key**
+   on **RBO-Native-Updates**. Leave write access unchecked. Remove the key
+   there to revoke future downloads. The tester needs no GitHub password or
+   access token. Reopen **Actualizar** and press **Buscar y actualizar**.
+3. The launcher checks only the branch `testing-<original-base-sha256>`.
+   A missing branch or already installed revision requires no patch download.
+   The temporary bare fetch uses the latest commit without a checkout.
+   Only manifest.json, manifest.sig and core.patch are extracted. The same
+   signature, base, artifact and sequence checks apply as for the HTTPS feed.
+   Each patch must be smaller than 100 MiB. Keep previous base executables
+   locally to support their users. Changing the base requires a new branch.
+4. The local enrollment policy uses the exact repository HTTPS URL as
+   the GitHub selector. The public signing blob is copied to each Portable.
+   The non-exportable CNG signing key stays in the developer Windows profile.
+   Losing this key requires trusted manual re-enrollment with a new public key.
 
-For each selected local fixture, it copies and hashes files in a temporary
-sibling directory. It renames that directory only after all files verify.
-Failures do not replace previous candidates. The input format uses flat
-payload names. There is no archive expansion or code execution at this stage.
+Example for the signing operator after reviewing an eligible target
 
 ```powershell
-cargo build --locked -p rbo-update
-pwsh -NoProfile -File tests/test_update_staging.ps1 -Updater target/debug/rbo-update.exe
+$key = [Security.Cryptography.CngKey]::Open('RBO-Native-Testing-2026')
+$signer = [Security.Cryptography.ECDsaCng]::new($key)
+try {
+    $candidate = & ./scripts/new_testing_patch.ps1 -Updater ./out/update-tools/release/rbo-update.exe `
+        -Base $installedBase -Target $verifiedTarget -Destination $newDirectory `
+        -Signer $signer -Sequence $nextSequence -Commit $reviewedCommit -Version '0.1.25'
+    & ./scripts/publish_testing_channel.ps1 -Base $installedBase -Candidate $candidate
+} finally {
+    $signer.Dispose()
+    $key.Dispose()
+}
 ```
 
-The test generates an ephemeral signing key. For an operator-controlled local
-test in the development launcher, put the verified tool and trusted public
-key at `out/launcher/rbo-update.exe` and `out/launcher/update-public.blob`.
-Add `out/launcher/update-policy.json` with `source` set to the local fixture
-directory, `installed_sequence` set to the last accepted sequence, and
-`launcher_version` set to the installed version. The launcher exposes
-**Verificar update** only when those local files exist. The staged result
-appears under `out/launcher/staged-updates`. This feature stages a candidate
-and leaves activation under the operator's control.
+The standalone command verifies locally by default. In the launcher,
+**Update Portable build** authorizes automatic distribution. Select this
+action only for an approved build. The job saves the previous immutable base
+under `.updates/bases/<image-digest>`, verifies the local Portable, signs
+and reconstructs each compatible patch, then pushes only core.patch,
+manifest.json and manifest.sig. No tag or GitHub Release is created.
+Keep these local bases and publication receipts to support older installations.
+If a push fails, repeat **Update Portable build**. Successful targets are
+skipped. Identical builds generate no new patches. Each retained base costs
+one executable on disk. An incompatible image requires a new Portable.
+The commit field records the checkout HEAD at sync time. The executable
+digest identifies the actual build, including uncommitted changes.
 
-## Production transaction to validate
+## Alternative HTTPS Testing service
 
-1. Resolve an approved, immutable index for the selected channel and Windows
-   target. Obtain the signature independently of the manifest content and
-   verify it against the pinned public key. Reject replayed sequences.
-2. Compare the installed inventory with the signed lengths and hashes.
-   Download changed files only. Resolve download URLs against a trusted
-   distribution origin. Use temporary files and enforce signed file sizes.
-3. Check the selected user installation's supported fingerprint and required
-   files. Pass its read-only path to a versioned local Builder. Build in a
-   new directory and verify the manifest and expected executable digest.
-4. Validate startup, input, audio, and the selected backend in a test
-   environment. Retain the previous build identity. Replace the selected
-   pointer atomically only after validation. Keep persistent settings,
-   saves, and logs outside the component directory.
-5. For launcher self-update, use a separate Rust helper. The helper waits
-   for the launcher to exit, verifies the candidate again, records the
-   transaction, swaps the executable, and restarts it. Roll back on failed
-   activation. An interrupted transaction can be recovered on the next
-   launch. Offline startup continues to use the last validated selection.
+The private source repository is D4rkFl4sh/RBO-Native. Do not invite testers
+to it or give them GitHub source credentials. Use a separate HTTPS artifact
+service with a revocable random credential per tester. The included WSGI
+application is a read-only origin implementation. No service was deployed.
+This optional service does not require Git on client devices.
 
-The current Builder uses pinned Rust/Cargo 1.100.0, an MSVC-compatible linker,
-and Windows build tools. Some development scripts also require Python and
-local media preparation tools, with workstation paths that must be supplied
-through installation configuration before a clean tester bootstrap.
-Make dependency detection and installation a separate approval and
-validation step. Select an enrolled compiler/toolchain or vendor-distributed
-installer using its exact version, digest, and redistribution terms.
-Use Windows-provided Direct3D 9 and 11, audio, and windowing libraries.
-Vulkan uses the installed Vulkan loader and an available device. Actual
-backend initialization must determine compatibility. Device names alone
-are inventory information. Driver installation remains with the user.
+1. Provision an offline P-256 CNG signing key. Keep the private key under
+   operator control. Export only the 72-byte CNG ECCPUBLICBLOB to
+   `.updates/testing/update-public.blob`. Place a JSON object containing
+   only `{"endpoint":"https://updates.example.invalid"}` in
+   `.updates/testing/update-policy.json`, substituting the approved origin.
+   The example is deliberately unreachable. The packager copies only these
+   two enrollment files to `Updater`. Never put secrets in endpoint paths.
+2. Prepare a fresh reviewed output directory per sequence with
+   `scripts/new_testing_patch.ps1`. Pass an ECDsaCng signer in memory,
+   the exact installed base executable, a compatible locally verified target,
+   and its actual 40-character source commit. The tool creates local files
+   only. Increment the sequence for each new target. Keep each enrolled base
+   available because all updates start from that immutable base.
+3. Use an isolated distribution directory containing only the reviewed
+   `testing/<base-sha256>/manifest.json`, `manifest.sig` and `core.patch`
+   files. A binary delta can contain derived content. It is not encryption
+   or a redistribution license. Do not publish original assets, generated
+   game code, or derivatives without authorization. Keep all game-derived
+   material local until distribution is approved.
+4. After deployment approval, mount `scripts.testing_feed:application` on a
+   production WSGI host behind HTTPS. The service needs only the standalone
+   Python module, no source checkout. Set `RBO_FEED_ROOT` to the distribution
+   directory and `RBO_FEED_USERS` to a separate ASCII file outside it.
+   Generate a different random token per tester, e.g. with
+   `secrets.token_urlsafe(32)`. Store only its lowercase SHA-256 hex digest
+   on one line in the allowlist. Deliver the token privately. Remove the line
+   to revoke it. Do not log authorization headers. Disable directory indexes,
+   caching and redirects, rate-limit requests and forward Authorization.
+5. Give each tester an enrolled client. The tester closes the game, opens
+   **Actualizar**, checks the displayed origin, enters the personal token and
+   chooses **Buscar y actualizar**. The credential is held in memory for the
+   request. The client rejects redirects and cleartext remote URLs. Only
+   loopback test fixtures can use HTTP.
 
-## Publication gate
+Example for an offline operator with an existing signing object and reviewed
+local paths in memory, without any network operation
 
-Before enabling remote requests, approve the distribution owner, access
-model, Testing channel, key custody and rotation, payload inventory, and
-support contact. Stage signed fixtures against a simulated endpoint.
-Verify clean setup, cancellation, corrupted payloads, interrupted
-activation, offline startup, and persistence of settings and saves. Complete
-the local rebuild/activation integration and test it with a supported copy.
+```powershell
+& ./scripts/new_testing_patch.ps1 -Updater ./out/update-tools/release/rbo-update.exe `
+  -Base $installedBase -Target $verifiedTarget -Destination $newDirectory `
+  -Signer $signer -Sequence $nextSequence -Commit $reviewedCommit -Version '0.1.25'
+```
 
-When authorized, build the redistributable tools from a reviewed source
-revision, run the Windows checks, produce hashes and notes, sign the
-immutable manifest offline, and publish the matched payloads. Keep generated
-game runtimes and original game files in their owners' local installations.
+## Verification and recovery
+
+The Windows Rust helper verifies the exact manifest bytes using ECDSA P-256
+and SHA-256 with a 64-byte P1363 signature. It checks the channel, target,
+versions, sequence, fixed file name, signed length and SHA-256. The delta
+copies unchanged blocks and uses XOR differences for changed blocks. It can
+approach the target size. Both base and output digests are checked. The
+client runs only the verified candidate with `--check-artifact` to confirm
+local image compatibility. This check does not prove gameplay compatibility.
+
+Updates and play share the session lock. Activation writes a new local
+executable under Runtime and switches `UserData/active-core.json` only after
+verification. The previous pointer is kept as `previous-core.json` on
+replacement. Offline launch checks the selected executable hash. With the
+game closed, move the active pointer aside to recover the original base, or
+restore the previous pointer together with its matching executable. A manual
+reset also resets the local sequence floor. Keep the base and user data
+intact. Old verified cores are retained for manual recovery. Session manifests
+record the active hash, sequence, version and source commit when logs are on.
+
+## Local tests
+
+```powershell
+cargo test --locked -p rbo-update
+cargo build --locked --release -p rbo-update --target-dir out/update-tools
+pwsh -NoProfile -File tests/test_update_staging.ps1 -Updater out/update-tools/release/rbo-update.exe
+python -B tests/test_testing_feed.py out/update-tools/release/rbo-update.exe
+python -B tests/test_portable_launcher.py
+```
+
+Tests use synthetic data, a disposable signing key, a loopback server and a
+dummy executable which accepts only the artifact check. They exercise the
+background worker, access rejection, redirects, invalid signatures, corrupted
+data, incompatible images, lock contention, repeat checks, two activations,
+stale sequences, offline selection and save preservation. Portable tests
+create and refresh an isolated package and check the launcher without showing
+forms. The separate local `stage` command and optional developer verification
+button remain available for operator-controlled fixtures.
+
+Before live distribution, validate real patch transfer, operator key custody
+and rotation, eligible payloads, rollback and gameplay on tester devices.
+Launcher self-update and dependency bootstrap are separate future work.

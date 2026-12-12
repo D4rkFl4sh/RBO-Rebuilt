@@ -261,6 +261,27 @@ impl Gpu {
             })
         }
     }
+    pub(super) fn log_memory_segments(&self) {
+        let query = || -> windows::core::Result<()> {
+            let device: IDXGIDevice = self.device.cast()?;
+            // The device still owns its adapter; the OS writes into live locals.
+            let adapter: IDXGIAdapter3 = unsafe { device.GetAdapter()? }.cast()?;
+            let mut local = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            let mut nonlocal = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            unsafe {
+                adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut local)?;
+                adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut nonlocal)?;
+            }
+            rbo_diagnostics::line(format_args!(
+                "RBO_RENDER DXGI local_usage_bytes={} local_budget_bytes={} nonlocal_usage_bytes={} nonlocal_budget_bytes={}",
+                local.CurrentUsage, local.Budget, nonlocal.CurrentUsage, nonlocal.Budget,
+            ));
+            Ok(())
+        };
+        // Older adapters may lack IDXGIAdapter3. Diagnostics must never fail a frame.
+        let _ = query();
+    }
+
     pub fn image(&self, w: u32, h: u32, rgba: Option<&[u8]>) -> Result<Image> {
         unsafe {
             if w == 0

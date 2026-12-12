@@ -27,6 +27,9 @@ def regular(path):
     if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or getattr(info,'st_file_attributes',0)&0x400:
         raise ValueError('Character save must be an independent regular file')
     limit=2*1024*1024 if path.suffix.lower() in {'.rep','.sim'} else MAX_SAVE_BYTES
+    # 004339D0 writes the top replay with a .sav extension, unlike numbered slots.
+    if re.fullmatch(r'TARankingTop(?:-[0-9a-f]{64})?\.sav', path.name, re.I):
+        limit=1_300_388
     if not 0<info.st_size<=limit:
         raise ValueError('Character save size outside bounded contract')
     return info

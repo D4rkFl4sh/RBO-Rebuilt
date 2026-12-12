@@ -86,6 +86,14 @@ fn destroy_main_with(session:&Session,destroy:impl FnOnce(HWND)->i32)->Result<Re
 }
 pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
     if matches!(request,Request::DestroyWindow{window:0x10004}){
+        if session.manual_menu && session.frames.borrow().is_empty() {
+            // Main loop exit (return 00439E86). Match the title-bar close path:
+            // NativeObjects drops the HWND once, after IME cleanup and callback
+            // deactivation. WM_DESTROY must not reenter guest cleanup at 00438D60.
+            window(session, 0x10004)?;
+            session.manual_closed.set(true);
+            return Ok(Reply::value(1));
+        }
         return destroy_main_with(session,|hwnd|unsafe{DestroyWindow(hwnd)});
     }
     // SAFETY: APIs receive native handles recovered by kind/ownership checks.
@@ -261,7 +269,7 @@ mod tests {
             }
             let mut objects = super::super::NativeObjects::default();
             objects.windows.push(hwnd);
-            let session = Session {
+            let mut session = Session {
                 next_call: Cell::new(1),
                 active_calls: RefCell::new(vec![]),
                 queued: RefCell::new(BTreeMap::new()),
@@ -355,6 +363,12 @@ mod tests {
             }
             // Drop restores association/open status and destroys our hidden window.
             assert!(invoke(&session,&Request::DestroyWindow{window:0xdeadbeef}).is_err());
+            session.manual_menu = true;
+            assert_eq!(invoke(&session, &Request::DestroyWindow { window: 0x10004 }).unwrap().value, 1);
+            assert!(session.manual_closed.get());
+            assert_eq!(window(&session, 0x10004).unwrap(), hwnd);
+            session.manual_menu = false;
+            session.manual_closed.set(false);
             // A failed native destruction must retain ownership and native error.
             let failed=destroy_main_with(&session,|native|{
                 assert_eq!(native,hwnd);

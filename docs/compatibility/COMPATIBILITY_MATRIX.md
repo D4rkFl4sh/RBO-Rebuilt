@@ -1,15 +1,16 @@
-# Compatibility Matrix
+# Compatibility matrix
 
-No compatibility is verified in the foundation scaffold.
+Windows x86-64 is the current target. Results describe observed playthroughs. They do not guarantee that every class, scene or hardware configuration works.
 
-| Game edition / expansion | Windows x86-64 | Linux x86-64 | Linux ARM64 | Notes |
-|---|---:|---:|---:|---|
-| Base game | No gameplay | Not tested | Not tested | Reference EXE identified; local scalar translation probe only |
-| Expansion 1 | No gameplay | Not tested | Not tested | Reference EXE fingerprint known; not translated |
-| Expansion 2 | No gameplay | Not tested | Not tested | Reference EXE fingerprint known; not translated |
-| Expansion 3 | No gameplay | Not tested | Not tested | Japanese and patched EXE fingerprints known; not translated |
+| Component | Status | Next check |
+| --- | --- | --- |
+| Base game | Completed through credits on the maintainer PC | Retest Stage 7, Area 9 on the affected PC |
+| View Ranking | Pending validation | Open Character Stats, record a best time, restart and verify persistence |
+| Replays | Pending validation | Record a run, restart, play it back and compare the outcome |
+| Vulkan | Tested on Windows | Investigate artifacts reported on integrated graphics |
+| Direct3D 11 | Tested on Windows | Compare frame times on the same hardware |
+| Direct3D 9 | Legacy path | Verify windowed 4:3 behavior |
+| Experimental 16:9 | Partial | Check background edges in narrow arenas |
+| Expansions 1–3 | Unverified | Test independently of the base campaign |
 
-Replace generic expansion labels with verified release names after the installation inventory. Do not infer support from file detection alone.
-
-The first own static scalar experiment was compiled and executed on Windows x86-64.
-It does not initialize graphics, load a stage, execute gameplay, or prove full ABI equivalence.
+Include the build version, graphics backend and exact stage and area in [bug reports](../../CONTRIBUTING.md).

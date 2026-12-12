@@ -274,9 +274,177 @@ pub fn project_axis32(control:u16,depth:u128,origin:i32,coordinate:u32,scale:i32
     #[cfg(not(target_arch="x86_64"))]{None}
 }
 
+// Temporary native environment for vertex and matrix operations. Batched calls
+// never touch it. Otherwise FNSAVE writes the x87 image before FRSTOR reads it.
+// Only raw pointers reach assembly, never a Rust value or the unused tail.
+#[cfg(target_arch = "x86_64")]
+#[repr(C, align(16))]
+struct X87Scratch(core::mem::MaybeUninit<[u8; 128]>);
+
+/// Project both axes using the same depth, x87 environment and scale.
+pub fn project_xy32(control: u16, depth: u128, origins: [i32; 2], coordinates: [u32; 2], scale: i32)
+    -> Option<([u32; 2], u16)>
+{
+    project_pair(control, depth, origins, coordinates, scale, None)
+}
+
+/// 0040F825. Share x87 setup across the projection and translation.
+/// The first two stores still round to binary32 before the second pair.
+pub fn project_translated32(
+    control: u16, depth: u128, origins: [i32; 2], coordinates: [u32; 2],
+    scale: i32, translations: [u32; 2], divisor: u32,
+) -> Option<([u32; 2], u16)> {
+    if !(1..255).contains(&(divisor >> 23 & 255)) || translations.iter().any(|&v| {
+        let e = (v >> 23) & 255;
+        e == 255 || (e == 0 && v & 0x7fffffff != 0)
+    }) { return None; }
+    project_pair(control, depth, origins, coordinates, scale, Some((translations, divisor)))
+}
+
+#[inline(always)]
+fn project_pair(
+    control: u16, depth: u128, origins: [i32; 2], coordinates: [u32; 2],
+    scale: i32, shift: Option<([u32; 2], u32)>,
+) -> Option<([u32; 2], u16)> {
+    let exponent = (depth >> 64) & 0x7fff;
+    if control & 0x3f != 0x3f || control & 0x300 == 0x100
+        || !(1..0x7fff).contains(&exponent) || validate_encoding(depth).is_err()
+        || coordinates.into_iter().any(|v| {
+            let e = (v >> 23) & 255;
+            e == 255 || (e == 0 && v & 0x7fffffff != 0)
+        })
+    {
+        return None;
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut saved = X87Scratch(core::mem::MaybeUninit::uninit());
+        let depth = depth.to_le_bytes();
+        let mut output = [0; 2];
+        let status: u16;
+        let (batched, previous_control) = batch::prepare(control);
+        // SAFETY: the validated inputs and outputs are local. Every axis
+        // leaves the original extended depth on the native stack, and the
+        // final pop balances the load. No callbacks access this environment.
+        unsafe {
+            if batched {
+                if previous_control.is_none() {
+                    core::arch::asm!("fninit", options(nostack, preserves_flags));
+                } else {
+                    core::arch::asm!("fnclex", options(nostack, preserves_flags));
+                }
+                if previous_control != Some(control) {
+                    core::arch::asm!("fldcw [{cw}]", cw = in(reg) &control, options(nostack, preserves_flags));
+                }
+            } else {
+                core::arch::asm!("fnsave [{saved}]", "fldcw [{cw}]",
+                    saved = in(reg) saved.0.as_mut_ptr(), cw = in(reg) &control,
+                    options(nostack, preserves_flags));
+            }
+            core::arch::asm!(
+                "fld tbyte ptr [{depth}]",
+                "fild dword ptr [{origins}]",
+                "fld dword ptr [{coordinates}]",
+                "fsub st(0),st(1)", "fdiv st(0),st(2)", "fimul dword ptr [{scale}]", "fadd st(0),st(1)",
+                "fstp dword ptr [{output}]", "fstp st(0)",
+                "fild dword ptr [{origins}+4]",
+                "fld dword ptr [{coordinates}+4]",
+                "fsub st(0),st(1)", "fdiv st(0),st(2)", "fimul dword ptr [{scale}]", "fadd st(0),st(1)",
+                "fstp dword ptr [{output}+4]", "fstp st(0)", "fstp st(0)",
+                depth = in(reg) depth.as_ptr(), origins = in(reg) origins.as_ptr(),
+                coordinates = in(reg) coordinates.as_ptr(), scale = in(reg) &scale,
+                output = in(reg) output.as_mut_ptr(),
+                options(nostack, preserves_flags));
+            if let Some((translations, divisor)) = shift {
+                // Both offsets use the original X origin. Read each rounded
+                // coordinate before replacing it. DE/IE/OE/UE force fallback.
+                core::arch::asm!(
+                    "fild dword ptr [{origin}]",
+                    "fld dword ptr [{t}]", "fsub st(0),st(1)",
+                    "fdiv dword ptr [{d}]", "fimul dword ptr [{s}]", "fadd st(0),st(1)",
+                    "fadd dword ptr [{xy}]", "fstp dword ptr [{xy}]",
+                    "fld dword ptr [{t}+4]", "fsub st(0),st(1)",
+                    "fdiv dword ptr [{d}]", "fimul dword ptr [{s}]", "fadd st(0),st(1)",
+                    "fadd dword ptr [{xy}+4]", "fstp dword ptr [{xy}+4]", "fstp st(0)",
+                    origin=in(reg) origins.as_ptr(), t=in(reg) translations.as_ptr(),
+                    d=in(reg) &divisor, s=in(reg) &scale, xy=in(reg) output.as_mut_ptr(),
+                    options(nostack, preserves_flags));
+            }
+            core::arch::asm!("fnstsw ax", out("ax") status, options(nostack, preserves_flags));
+            if !batched {
+                core::arch::asm!("frstor [{saved}]", saved = in(reg) saved.0.as_ptr(), options(nostack, preserves_flags));
+            }
+        }
+        (status & 0x1f == 0).then_some((output, status & 0x3f))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (origins, scale);
+        None
+    }
+}
+
 pub fn sum_products32(control: u16, values: &[[u32; 2]]) -> Option<(u32, u16)> {
     sum_products32_sticky(control, false, values)
 }
+/// 0040F7B5. All three ordered products use a single environment.
+/// FCOMP sees extended Z even though its binary32 copy has been stored.
+pub fn vertex_rows32(
+    control: u16, rows: &[[[u32; 2]; 3]; 3], translation: u32, threshold: u32,
+) -> Option<([u32; 3], u16)> {
+    let e = threshold >> 23 & 255;
+    if control & 63 != 63 || control & 0x300 == 0x100 || e == 255
+        || (e == 0 && threshold & 0x7fffffff != 0)
+        || !bounded_product_operand(translation)
+        || !rows.as_flattened().as_flattened().iter().fold(true, |ok, &v| ok & bounded_product_operand(v))
+    { return None; }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut saved = X87Scratch(core::mem::MaybeUninit::uninit());
+        let mut output = [0u32; 3];
+        let status: u16;
+        let (batched, previous) = batch::prepare(control);
+        // SAFETY: fixed checked arrays, masked exceptions and balanced x87
+        // stack. No callbacks or fallible work before the restoration.
+        unsafe {
+            if !batched {
+                core::arch::asm!("fnsave [{p}]", p=in(reg) saved.0.as_mut_ptr(), options(nostack,preserves_flags));
+            } else if previous.is_none() {
+                core::arch::asm!("fninit", options(nostack,preserves_flags));
+            } else {
+                core::arch::asm!("fnclex", options(nostack,preserves_flags));
+            }
+            if !batched || previous != Some(control) {
+                core::arch::asm!("fldcw [{cw}]", cw=in(reg) &control, options(nostack,preserves_flags));
+            }
+            core::arch::asm!(
+                "fld dword ptr [{p}+0]", "fmul dword ptr [{p}+4]",
+                "fld dword ptr [{p}+8]", "fmul dword ptr [{p}+12]", "faddp st(1),st(0)",
+                "fld dword ptr [{p}+16]", "fmul dword ptr [{p}+20]", "faddp st(1),st(0)",
+                "fstp dword ptr [{outp}+0]",
+                "fld dword ptr [{p}+24]", "fmul dword ptr [{p}+28]",
+                "fld dword ptr [{p}+32]", "fmul dword ptr [{p}+36]", "faddp st(1),st(0)",
+                "fld dword ptr [{p}+40]", "fmul dword ptr [{p}+44]", "faddp st(1),st(0)",
+                "fstp dword ptr [{outp}+4]",
+                "fld dword ptr [{p}+48]", "fmul dword ptr [{p}+52]",
+                "fld dword ptr [{p}+56]", "fmul dword ptr [{p}+60]", "faddp st(1),st(0)",
+                "fld dword ptr [{p}+64]", "fmul dword ptr [{p}+68]", "faddp st(1),st(0)",
+                "fadd dword ptr [{z}]", "fst dword ptr [{outp}+8]",
+                "fcomp dword ptr [{limit}]", "fnstsw ax",
+                p=in(reg) rows.as_ptr(), z=in(reg) &translation,
+                outp=in(reg) output.as_mut_ptr(), limit=in(reg) &threshold,
+                out("ax") status, options(nostack,preserves_flags));
+            if !batched {
+                core::arch::asm!("frstor [{p}]", p=in(reg) saved.0.as_ptr(), options(nostack,preserves_flags));
+            }
+        }
+        Some((output, status & 0x453f))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    { None }
+}
+
 /// Source vertex depth: three ordered products, a direct translation FADD,
 /// FST32 without popping, then compare the unrounded80-bit result and pop.
 /// The stored32-bit value must never replace the extended comparison operand.
@@ -306,24 +474,81 @@ pub fn depth_store_compare32(control:u16,values:&[[u32;2];3],translation:u32,thr
 /// ((translation-origin)/divisor)*scale+origin+coordinate. All operations
 /// retain native80-bit intermediates and guestPC/RC, including the final FADD.
 pub fn project_offset32(control:u16,origin:i32,translation:u32,divisor:u32,scale:i32,coordinate:u32)->Option<(u32,u16)>{
-    let normal_or_zero=|v:u32|{let e=v>>23&255;e!=255&&(e!=0||v&0x7fffffff==0)};
-    if control&0x3f!=0x3f||control&0x300==0x100||!normal_or_zero(translation)||!normal_or_zero(coordinate)||!(1..255).contains(&(divisor>>23&255)){return None;}
-    #[cfg(target_arch="x86_64")]{
-        #[repr(C,align(16))]struct Environment([u8;128]);let mut saved=Environment([0;128]);let mut result=0u32;let status:u16;
-        let(batched,previous_control)=batch::prepare(control);
-        if batched{unsafe{if previous_control.is_none(){core::arch::asm!("fninit","fldcw [{control}]",control=in(reg)&control,options(nostack,preserves_flags));}else{core::arch::asm!("fnclex",options(nostack,preserves_flags));if previous_control!=Some(control){core::arch::asm!("fldcw [{control}]",control=in(reg)&control,options(nostack,preserves_flags));}}}}
-        macro_rules! execute{($prefix:literal,$suffix:literal)=>{unsafe{core::arch::asm!($prefix,
-            "fild dword ptr [{origin}]","fld dword ptr [{translation}]","fsub st(0),st(1)",
-            "fdiv dword ptr [{divisor}]","fimul dword ptr [{scale}]","fadd st(0),st(1)",
-            "fadd dword ptr [{coordinate}]","fstp dword ptr [{output}]","fstp st(0)","fnstsw ax",$suffix,
-            saved=in(reg)saved.0.as_mut_ptr(),control=in(reg)&control,origin=in(reg)&origin,translation=in(reg)&translation,divisor=in(reg)&divisor,scale=in(reg)&scale,coordinate=in(reg)&coordinate,output=in(reg)&mut result,out("ax")status,options(nostack,preserves_flags));}}}
-        // SAFETY: fixed own arithmetic and live local buffers; balanced stack,
-        // masked exceptions, and host environment restored at the slice edge.
-        if batched{execute!("# {saved} {control}","");}else{execute!("fnsave [{saved}]\nfldcw [{control}]","frstor [{saved}]");}
-        if status&0x1f!=0{return None;}
-        Some((result,status&0x3f))
+    let ([result], status) = project_offsets32(control, origin, [translation], divisor, scale, [coordinate])?;
+    Some((result, status))
+}
+
+/// Ordered translation for one or two coordinates, sharing the original
+/// origin and native x87 setup. Each axis still rounds independently.
+pub fn project_offsets32<const N: usize>(
+    control: u16,
+    origin: i32,
+    translations: [u32; N],
+    divisor: u32,
+    scale: i32,
+    coordinates: [u32; N],
+) -> Option<([u32; N], u16)> {
+    let normal_or_zero = |value: u32| {
+        let exponent = value >> 23 & 255;
+        exponent != 255 && (exponent != 0 || value & 0x7fffffff == 0)
+    };
+    if !matches!(N, 1 | 2) || control & 0x3f != 0x3f || control & 0x300 == 0x100
+        || !translations.into_iter().chain(coordinates).all(normal_or_zero)
+        || !(1..255).contains(&(divisor >> 23 & 255))
+    {
+        return None;
     }
-    #[cfg(not(target_arch="x86_64"))]{None}
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut saved = X87Scratch(core::mem::MaybeUninit::uninit());
+        let mut output = [0; N];
+        let status: u16;
+        let (batched, previous_control) = batch::prepare(control);
+        // SAFETY: inputs and outputs are local and all exceptions are masked.
+        // The shared origin is popped after the last independent coordinate.
+        unsafe {
+            if batched {
+                if previous_control.is_none() {
+                    core::arch::asm!("fninit", options(nostack, preserves_flags));
+                } else {
+                    core::arch::asm!("fnclex", options(nostack, preserves_flags));
+                }
+                if previous_control != Some(control) {
+                    core::arch::asm!("fldcw [{cw}]", cw = in(reg) &control, options(nostack, preserves_flags));
+                }
+            } else {
+                core::arch::asm!("fnsave [{saved}]", "fldcw [{cw}]",
+                    saved = in(reg) saved.0.as_mut_ptr(), cw = in(reg) &control,
+                    options(nostack, preserves_flags));
+            }
+            core::arch::asm!("fild dword ptr [{origin}]", origin = in(reg) &origin,
+                options(nostack, preserves_flags));
+            for ((translation, coordinate), result) in
+                translations.iter().zip(coordinates.iter()).zip(output.iter_mut())
+            {
+                core::arch::asm!(
+                    "fld dword ptr [{translation}]", "fsub st(0),st(1)",
+                    "fdiv dword ptr [{divisor}]", "fimul dword ptr [{scale}]",
+                    "fadd st(0),st(1)", "fadd dword ptr [{coordinate}]",
+                    "fstp dword ptr [{result}]",
+                    translation = in(reg) translation, divisor = in(reg) &divisor,
+                    scale = in(reg) &scale, coordinate = in(reg) coordinate, result = in(reg) result,
+                    options(nostack, preserves_flags));
+            }
+            core::arch::asm!("fstp st(0)", "fnstsw ax", out("ax") status,
+                options(nostack, preserves_flags));
+            if !batched {
+                core::arch::asm!("frstor [{saved}]", saved = in(reg) saved.0.as_ptr(), options(nostack, preserves_flags));
+            }
+        }
+        (status & 0x1f == 0).then_some((output, status & 0x3f))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (origin, scale);
+        None
+    }
 }
 /// Same bounded expression with the caller's already-sticky precision flag.
 /// Return only defined C1/PE bits. Other physical conditions/exception flags
@@ -412,12 +637,145 @@ pub fn product_rows32<const ROWS:usize,const TERMS:usize>(
     control:u16,precision_sticky:bool,values:&[[[u32;2];TERMS];ROWS],
 )->Option<([u32;ROWS],u16)>{
     if !(1..=16).contains(&ROWS)||!(2..=4).contains(&TERMS)||control&0x3f!=0x3f||control&0x300==0x100{return None;}
-    for &v in values.iter().flatten().flatten(){
-        if v&0x7fffffff!=0&&!(97..=143).contains(&(v>>23&255)){return None;}
+    if !values.iter().flatten().flatten().copied().all(bounded_product_operand) {
+        return None;
     }
+    bounded_product_rows32(control, precision_sticky, values)
+}
+
+#[inline]
+fn bounded_product_operand(value: u32) -> bool {
+    let magnitude = value & 0x7fff_ffff;
+    (magnitude == 0) | (magnitude.wrapping_sub(97 << 23) < (47 << 23))
+}
+
+/// The generator supplies immutable, reviewed operand indices. Runtime plans
+/// (including stress tests and older generated callers) retain the gather path.
+pub trait MatrixPlan<const N: usize, const T: usize> {
+    const FIXED: Option<[[[u8; 2]; T]; N]>;
+    fn indices(&self) -> &[[[u8; 2]; T]; N];
+}
+impl<const N: usize, const T: usize> MatrixPlan<N, T> for [[[u8; 2]; T]; N] {
+    const FIXED: Option<Self> = None;
+    fn indices(&self) -> &Self { self }
+}
+
+// Each displacement is relative to a local 32-word array, never guest memory.
+// Unused rows/terms must also be valid constants during monomorphization.
+#[cfg(target_arch = "x86_64")]
+const fn offset<const N: usize, const T: usize, P: MatrixPlan<N, T>>(
+    row: usize, term: usize, side: usize,
+) -> usize {
+    match P::FIXED {
+        Some(plan) if row < N && term < T => (plan[row][term][side] as usize & 31) * 4,
+        _ => 0,
+    }
+}
+
+const fn valid_fixed<const N: usize, const T: usize, P: MatrixPlan<N, T>>() -> bool {
+    let Some(plan) = P::FIXED else { return false; };
+    let mut i = 0;
+    while i < N {
+        let mut j = 0;
+        while j < T {
+            if plan[i][j][0] >= 32 || plan[i][j][1] >= 32 { return false; }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Only specialize plans whose three rightmost entries really use the
+// affine column, regardless of the source ordering of the four terms.
+const fn affine_column<const N: usize, const T: usize, P: MatrixPlan<N, T>>() -> bool {
+    if N != 16 || T != 4 { return false; }
+    let Some(plan) = P::FIXED else { return false; };
+    let mut r = 0;
+    while r < 3 {
+        let mut seen = 0u8;
+        let mut term = 0;
+        while term < 4 {
+            let [a, b] = plan[r * 4 + 3][term];
+            let (l, h) = if a < b { (a,b) } else { (b,a) };
+            if l > 15 || l % 4 != 3 || h as usize != 16 + r * 4 + (l as usize / 4) {
+                return false;
+            }
+            seen |= 1 << (l / 4);
+            term += 1;
+        }
+        if seen != 15 { return false; }
+        r += 1;
+    }
+    true
+}
+
+/// Use fixed byte offsets when the checked AOT order is known at compile time.
+#[inline(always)]
+pub fn matrix_product_rows32<const ROWS: usize, const TERMS: usize, P: MatrixPlan<ROWS, TERMS>>(
+    control: u16,
+    precision_sticky: bool,
+    input: &[u32; 32],
+    plan: &P,
+) -> Option<([u32; ROWS], u16)> {
+    if !(1..=16).contains(&ROWS) || !(2..=4).contains(&TERMS)
+        || control & 0x3f != 0x3f || control & 0x300 == 0x100
+        // Fixed-size reduction permits vectorized integer checks without
+        // changing any x87 operations or the handling of signed zero.
+        || !input.iter().fold(true, |valid, &v| valid & bounded_product_operand(v))
+    {
+        return None;
+    }
+    if let Some(fixed) = P::FIXED {
+        if matches!((ROWS, TERMS), (9, 3) | (16, 4)) && fixed == *plan.indices() {
+            if !const { valid_fixed::<ROWS, TERMS, P>() } { return None; }
+            return run_products::<ROWS, TERMS, P>(control, precision_sticky, Operands::Direct(input));
+        }
+    }
+    let plan = plan.indices();
+    let mut rows = [[[0; 2]; TERMS]; ROWS];
+    let mut index_bits = 0u8;
+    for (row, expression) in rows.iter_mut().zip(plan) {
+        for (out, &[left, right]) in row.iter_mut().zip(expression) {
+            // Gather only within the local array. Reject any out-of-range
+            // index before entering the numeric kernel or changing status.
+            index_bits |= left | right;
+            *out = [input[(left & 31) as usize], input[(right & 31) as usize]];
+        }
+    }
+    if index_bits >= 32 { return None; }
+    bounded_product_rows32(control, precision_sticky, &rows)
+}
+
+#[inline]
+fn bounded_product_rows32<const ROWS: usize, const TERMS: usize>(
+    control: u16,
+    precision_sticky: bool,
+    values: &[[[u32; 2]; TERMS]; ROWS],
+) -> Option<([u32; ROWS], u16)> {
+    run_products::<ROWS, TERMS, [[[u8; 2]; TERMS]; ROWS]>(
+        control, precision_sticky, Operands::Gathered(values),
+    )
+}
+
+enum Operands<'a, const N: usize, const T: usize> {
+    Gathered(&'a [[[u32; 2]; T]; N]),
+    Direct(&'a [u32; 32]),
+}
+
+#[inline]
+fn run_products<const ROWS: usize, const TERMS: usize, P: MatrixPlan<ROWS, TERMS>>(
+    control: u16, precision_sticky: bool, operands: Operands<'_, ROWS, TERMS>,
+) -> Option<([u32; ROWS], u16)> {
     #[cfg(target_arch="x86_64")]{
-        #[repr(C,align(16))]struct Environment([u8;128]);
-        let mut saved=Environment([0;128]);let mut output=[0u32;ROWS];let status:u16;
+        // 004101D0. With these exact columns every product in rows 3,
+        // 7 and 11 is zero and each sum contains at least one +0. Outside
+        // round-down this always yields +0. Row 15 still produces C1.
+        let skip_column = const { affine_column::<ROWS, TERMS, P>() }
+            && control & 0xc00 != 0x400
+            && matches!(&operands, Operands::Direct(v) if
+                (v[3] | v[7] | v[11] | v[19] | v[23] | v[27]) == 0 && v[15] == 0x3f800000);
+        let mut saved = X87Scratch(core::mem::MaybeUninit::uninit());let mut output=[0u32;ROWS];let status:u16;
         let(batched,previous_control)=batch::prepare(control);
         // SAFETY: fixed own arithmetic, live checked arrays, masked exceptions.
         // The native stack is balanced for every row. Between setup and restore
@@ -431,16 +789,61 @@ pub fn product_rows32<const ROWS:usize,const TERMS:usize>(
                 }
             }else{core::arch::asm!("fnsave [{saved}]","fldcw [{control}]",saved=in(reg)saved.0.as_mut_ptr(),control=in(reg)&control,options(nostack,preserves_flags));}
         }
-        for(pairs,result)in values.iter().zip(output.iter_mut()){
-            macro_rules! row{($tail:literal)=>{unsafe{core::arch::asm!(
-                "fld dword ptr [{values}]","fmul dword ptr [{values}+4]",
-                "fld dword ptr [{values}+8]","fmul dword ptr [{values}+12]","faddp st(1),st(0)",
-                $tail,"fstp dword ptr [{output}]",
-                values=in(reg)pairs.as_ptr(),output=in(reg)result,options(nostack,preserves_flags));}}}
-            match TERMS{
-                3=>row!("fld dword ptr [{values}+16]\nfmul dword ptr [{values}+20]\nfaddp st(1),st(0)"),
-                4=>row!("fld dword ptr [{values}+16]\nfmul dword ptr [{values}+20]\nfaddp st(1),st(0)\nfld dword ptr [{values}+24]\nfmul dword ptr [{values}+28]\nfaddp st(1),st(0)"),
-                _=>row!(""), // TERMS==2, checked before acquiring the environment.
+        match operands {
+            Operands::Direct(input) => {
+                // 004101D0, 00410590 and 00410430. Retain the exact FLD/FMUL
+                // order, every intermediate FADDP and the final C1-producing store.
+                macro_rules! direct {
+                    ($r:literal, $tail:literal $(, $extra:ident = $side:literal)*) => {
+                        // SAFETY: offset is in 0..=124 and the caller selects exactly
+                        // nine or sixteen stores into output. The x87 stack balances.
+                        unsafe { core::arch::asm!(
+                            "fld dword ptr [{src}+{a}]", "fmul dword ptr [{src}+{b}]",
+                            "fld dword ptr [{src}+{c}]", "fmul dword ptr [{src}+{d}]", "faddp st(1),st(0)",
+                            "fld dword ptr [{src}+{e}]", "fmul dword ptr [{src}+{f}]", "faddp st(1),st(0)",
+                            $tail, "fstp dword ptr [{dst}+{store_offset}]",
+                            src = in(reg) input.as_ptr(), dst = in(reg) output.as_mut_ptr(),
+                            store_offset = const $r * 4,
+                            a = const offset::<ROWS, TERMS, P>($r, 0, 0),
+                            b = const offset::<ROWS, TERMS, P>($r, 0, 1),
+                            c = const offset::<ROWS, TERMS, P>($r, 1, 0),
+                            d = const offset::<ROWS, TERMS, P>($r, 1, 1),
+                            e = const offset::<ROWS, TERMS, P>($r, 2, 0),
+                            f = const offset::<ROWS, TERMS, P>($r, 2, 1),
+                            $($extra = const offset::<ROWS, TERMS, P>($r, 3, $side),)*
+                            options(nostack, preserves_flags)
+                        ); }
+                    };
+                }
+                macro_rules! four {
+                    ($r:literal) => {
+                        direct!($r, "fld dword ptr [{src}+{g}]\nfmul dword ptr [{src}+{h}]\nfaddp st(1),st(0)", g = 0, h = 1)
+                    };
+                }
+                if ROWS == 9 && TERMS == 3 {
+                    direct!(0, ""); direct!(1, ""); direct!(2, "");
+                    direct!(3, ""); direct!(4, ""); direct!(5, "");
+                    direct!(6, ""); direct!(7, ""); direct!(8, "");
+                } else if ROWS == 16 && TERMS == 4 {
+                    four!(0); four!(1); four!(2); if !skip_column { four!(3); }
+                    four!(4); four!(5); four!(6); if !skip_column { four!(7); }
+                    four!(8); four!(9); four!(10); if !skip_column { four!(11); }
+                    four!(12); four!(13); four!(14); four!(15);
+                }
+            }
+            Operands::Gathered(values) => {
+                for(pairs,result)in values.iter().zip(output.iter_mut()){
+                    macro_rules! row{($tail:literal)=>{unsafe{core::arch::asm!(
+                        "fld dword ptr [{values}]","fmul dword ptr [{values}+4]",
+                        "fld dword ptr [{values}+8]","fmul dword ptr [{values}+12]","faddp st(1),st(0)",
+                        $tail,"fstp dword ptr [{output}]",
+                        values=in(reg)pairs.as_ptr(),output=in(reg)result,options(nostack,preserves_flags));}}}
+                    match TERMS{
+                        3=>row!("fld dword ptr [{values}+16]\nfmul dword ptr [{values}+20]\nfaddp st(1),st(0)"),
+                        4=>row!("fld dword ptr [{values}+16]\nfmul dword ptr [{values}+20]\nfaddp st(1),st(0)\nfld dword ptr [{values}+24]\nfmul dword ptr [{values}+28]\nfaddp st(1),st(0)"),
+                        _=>row!(""), // TERMS==2, checked before acquiring the environment.
+                    }
+                }
             }
         }
         unsafe{
@@ -512,6 +915,113 @@ unsafe fn hardware(bits: u128, control: u16, operation: Operation) -> (u128, u16
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn direct_matrix_matches_gathered_bits_and_status() {
+        macro_rules! compare {
+            ($n:literal, $t:literal) => {{
+                type Order = [[[u8; 2]; $t]; $n];
+                const ORDER: Order = {
+                    let mut order = [[[0; 2]; $t]; $n];
+                    let mut row = 0;
+                    while row < $n {
+                        let mut term = 0;
+                        while term < $t {
+                            let i = (row * 7 + term * 11) as u8 & 31;
+                            order[row][term] = [i, 31 - i];
+                            term += 1;
+                        }
+                        row += 1;
+                    }
+                    order
+                };
+                struct Fixed;
+                impl MatrixPlan<$n, $t> for Fixed {
+                    const FIXED: Option<Order> = Some(ORDER);
+                    fn indices(&self) -> &Order { &ORDER }
+                }
+                for pc in [0x007f, 0x027f, 0x037f] {
+                    for rc in [0, 0x400, 0x800, 0xc00] {
+                        for sticky in [false, true] {
+                            for seed in 0..16u32 {
+                                let input = std::array::from_fn(|i| {
+                                    let bits = (i as u32 + seed * 32).wrapping_mul(0x9e3779b9);
+                                    match bits & 15 {
+                                        0 => 0,
+                                        1 => 0x80000000,
+                                        _ => (bits & 0x807fffff) | ((100 + (bits >> 16) % 40) << 23),
+                                    }
+                                });
+                                let check = || {
+                                    let expected = matrix_product_rows32(pc | rc, sticky, &input, &ORDER).unwrap();
+                                    assert_eq!(matrix_product_rows32(pc | rc, sticky, &input, &Fixed), Some(expected));
+                                };
+                                check();
+                                compiled_slice(check);
+                            }
+                        }
+                    }
+                }
+            }};
+        }
+        compare!(9, 3);
+        compare!(16, 4);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn affine_column_matches_ordered_products_including_negative_zero() {
+        type Order = [[[u8; 2]; 4]; 16];
+        const PLAN: Order = {
+            let mut p = [[[0;2];4];16];
+            let mut i = 0;
+            while i < 16 {
+                let mut j = 0;
+                while j < 4 {
+                    p[i][j] = [(i%4+4*j) as u8,(16+i/4*4+j) as u8];
+                    j += 1;
+                }
+                i += 1;
+            }
+            p
+        };
+        struct Fixed;
+        impl MatrixPlan<16,4> for Fixed {
+            const FIXED: Option<Order> = Some(PLAN);
+            fn indices(&self) -> &Order { &PLAN }
+        }
+        assert!(affine_column::<16,4,Fixed>());
+        for rc in [0,0x400,0x800,0xc00] {
+            for last in [0,0x80000000,0x3f800000] {
+                let mut input = [(-1.25f32).to_bits();32];
+                for i in [3,7,11,19,23,27] { input[i] = 0; }
+                input[15] = 0x3f800000;
+                input[27] = last;
+                let expected = matrix_product_rows32(0x37f|rc,false,&input,&PLAN).unwrap();
+                assert_eq!(matrix_product_rows32(0x37f|rc,false,&input,&Fixed),Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_guards_match_scalar_bounds_and_reject_high_indices() {
+        for sign in [0u32, 1 << 31] {
+            for exponent in 0..=255u32 {
+                for fraction in [0, 1, 0x7fffff] {
+                    let bits = sign | (exponent << 23) | fraction;
+                    let expected = bits & 0x7fffffff == 0 || (97..=143).contains(&exponent);
+                    assert_eq!(bounded_product_operand(bits), expected);
+                }
+            }
+        }
+        for bad in 32..=255u8 {
+            for pair in [[bad, 0], [31, bad]] {
+                assert!(matrix_product_rows32(0x037f, false, &[0; 32],
+                    &[[[0, 1], pair]]).is_none());
+            }
+        }
+    }
+
     #[test]
     fn zero_angle_shortcut_matches_raw_hardware_and_keeps_signed_zero_and_control_guards(){
         #[cfg(target_arch="x86_64")]

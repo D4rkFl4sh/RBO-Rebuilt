@@ -7,7 +7,7 @@ use rustc_apfloat::{
     ieee::{Double, Single, X87DoubleExtended},
     Float, FloatConvert, Round, Status,
 };
-pub use rbo_numeric_x87::Binary;
+pub use rbo_numeric_x87::{Binary, MatrixPlan};
 
 #[derive(Clone, Copy, Default)]
 struct Slot {
@@ -77,6 +77,7 @@ impl X87State {
     }
     /// Exact widening without host float intermediates; special values use a
     /// fixed native FLD so denormal/invalid flags and NaN payloads are retained.
+    #[inline]
     pub fn fld32(&mut self, value: u32) -> Result<()> {
         self.wait()?;
         let exponent = value >> 23 & 255;
@@ -117,6 +118,18 @@ impl X87State {
         let(output,status)=rbo_numeric_x87::product_rows32(self.control,self.status&0x20!=0,values)?;
         self.status=(self.status&!0x200)|(status&0x200)|(status&0x3f);Some(output)
     }
+    #[inline(always)]
+    pub(crate) fn try_matrix_product_rows32<const N: usize, const T: usize>(
+        &mut self, input: &[u32; 32], plan: &impl MatrixPlan<N, T>,
+    ) -> Option<[u32; N]> {
+        if !self.is_empty() || self.wait().is_err() { return None; }
+        let (output,status) = rbo_numeric_x87::matrix_product_rows32(
+            self.control, self.status & 0x20 != 0, input, plan)?;
+        self.status = (self.status & !0x200) | status;
+        Some(output)
+    }
+
+    #[cfg(test)]
     pub(crate) fn try_depth_store_compare32(&mut self,values:&[[u32;2];3],translation:u32,threshold:u32)->Option<u32>{
         if !self.is_empty()||self.wait().is_err(){return None;}
         let(value,status)=rbo_numeric_x87::depth_store_compare32(self.control,values,translation,threshold)?;
@@ -132,18 +145,10 @@ impl X87State {
         translation: u32,
         threshold: u32,
     ) -> Option<[u32; 3]> {
-        let previous_status = self.status;
-        let result = (|| {
-            Some([
-                self.try_sum_products32(&rows[0])?,
-                self.try_sum_products32(&rows[1])?,
-                self.try_depth_store_compare32(&rows[2], translation, threshold)?,
-            ])
-        })();
-        if result.is_none() {
-            self.status = previous_status;
-        }
-        result
+        if !self.is_empty() || self.wait().is_err() { return None; }
+        let (output, status) = rbo_numeric_x87::vertex_rows32(self.control, rows, translation, threshold)?;
+        self.status = (self.status & !0x4700) | status;
+        Some(output)
     }
     pub(crate) fn try_project_axis32(&mut self,origin:i32,coordinate:u32,scale:i32)->Option<u32>{
         if self.len()!=1||self.wait().is_err(){return None;}
@@ -152,6 +157,54 @@ impl X87State {
         // FSTP ST(0) clears C1; other condition bits and exceptions are sticky.
         self.status=(self.status&!0x200)|(status&0x3f);Some(value)
     }
+
+    #[inline]
+    pub(crate) fn try_project_xy32<const POP_DEPTH: bool>(
+        &mut self, origins: [i32; 2], coordinates: [u32; 2], scale: i32,
+    ) -> Option<[u32; 2]> {
+        let [depth] = &*self.stack else { return None };
+        if self.status & 0x3f & !self.control != 0 { return None; }
+        let (output, status) =
+            rbo_numeric_x87::project_xy32(self.control, depth.bits, origins, coordinates, scale)?;
+        self.status = (self.status & !0x200) | status;
+        if POP_DEPTH {
+            self.stack.pop();
+            self.set_top((self.status >> 11 & 7) + 1);
+        }
+        Some(output)
+    }
+
+    /// 0040F825..0040F8A5. Keep both binary32 rounding boundaries.
+    /// Neither numeric kernel writes virtual state if the other declines.
+    #[inline]
+    pub(crate) fn try_project_translated32(
+        &mut self, origins: [i32; 2], coordinates: [u32; 2], scale: i32,
+        translations: [u32; 2], divisor: u32,
+    ) -> Option<[u32; 2]> {
+        let [depth] = &*self.stack else { return None };
+        if self.status & 0x3f & !self.control != 0 { return None; }
+        let (output, status) = rbo_numeric_x87::project_translated32(
+            self.control, depth.bits, origins, coordinates, scale, translations, divisor,
+        )?;
+        // FSTP ST(0) at 0040F864 pops depth and clears C1. The following
+        // balanced offset operations preserve TOP and sticky exceptions.
+        self.stack.pop();
+        self.status = (self.status & !0x200) | status;
+        self.set_top((self.status >> 11 & 7) + 1);
+        Some(output)
+    }
+
+    #[inline]
+    pub(crate) fn try_project_offsets32(
+        &mut self, origin: i32, translations: [u32; 2], divisor: u32, scale: i32, coordinates: [u32; 2],
+    ) -> Option<[u32; 2]> {
+        if !self.is_empty() || self.wait().is_err() { return None; }
+        let (results, status) =
+            rbo_numeric_x87::project_offsets32(self.control, origin, translations, divisor, scale, coordinates)?;
+        self.status = (self.status & !0x200) | status;
+        Some(results)
+    }
+
     pub(crate) fn try_project_offset32(&mut self,origin:i32,translation:u32,divisor:u32,scale:i32,coordinate:u32)->Option<u32>{
         if !self.is_empty()||self.wait().is_err(){return None;}
         let(value,status)=rbo_numeric_x87::project_offset32(self.control,origin,translation,divisor,scale,coordinate)?;
@@ -527,6 +580,43 @@ impl X87State {
     pub fn fstp32(&mut self) -> Result<u32> {
         self.store32(true)
     }
+    /// CRT 0047010C forces round-toward-zero. For normal magnitudes below
+    /// 2^63, discarded significand bits determine precision exactly. No host
+    /// float conversion, stack clone or control-word change is necessary.
+    #[inline]
+    pub(crate) fn try_truncate_pop(&mut self) -> Option<u64> {
+        let bits = self.stack.last()?.bits;
+        let exponent = ((bits >> 64) & 0x7fff) as i32;
+        let significand = bits as u64;
+        if self.status & !self.control & 0x3f != 0 { return None; }
+        let (value, inexact) = if exponent == 0 && significand == 0 {
+            (0, false)
+        } else if exponent > 0 && exponent < 16383 + 63 && significand >> 63 == 1 {
+            if exponent < 16383 {
+                (0, true)
+            } else {
+                let shift = 16383 + 63 - exponent;
+                let magnitude = significand >> shift;
+                let value = if bits >> 79 != 0 { magnitude.wrapping_neg() } else { magnitude };
+                (value, magnitude << shift != significand)
+            }
+        } else {
+            // Keep the existing conversion for special encodings and limits.
+            // FISTP only pops after the last fallible operation.
+            let (control, status) = (self.control, self.status);
+            self.control |= 0x0c00;
+            let result = self.fistp64().ok();
+            self.control = control;
+            if result.is_none() { self.status = status; }
+            return result;
+        };
+        if inexact && self.control & 0x20 == 0 { return None; }
+        self.status = (self.status & !0x200) | if inexact { 0x20 } else { 0 };
+        self.stack.pop();
+        self.set_top((self.status >> 11 & 7) + 1);
+        Some(value)
+    }
+
     /// Rounded signed 64-bit store. Masked invalid returns x87 integer indefinite.
     pub fn fistp64(&mut self) -> Result<u64> {
         self.wait()?;
@@ -568,6 +658,12 @@ impl X87State {
     fn store32(&mut self, pop: bool) -> Result<u32> {
         self.wait()?;
         let bits=self.top_bits()?;
+        // Both signed zeros narrow exactly, including under directed rounding.
+        if bits == 0 || bits == (1u128 << 79) {
+            self.status &= !0x200;
+            if pop { self.stack.pop(); self.set_top((self.status >> 11 & 7) + 1); }
+            return Ok((bits >> 48) as u32);
+        }
         let exponent=((bits>>64)&0x7fff)as u32;
         let significand=bits as u64;
         // Common finite range: integer rounding of the low40 significand bits.
@@ -636,6 +732,23 @@ impl X87State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zero_stores_match_general_conversion() {
+        for sign in [0, 0x80000000u32] {
+            for rounding in 0..4 {
+                for pop in [false, true] {
+                    let mut fast = X87State::default();
+                    fast.control |= rounding << 10;
+                    fast.fld32(sign).unwrap();
+                    fast.status |= 0x220;
+                    let mut reference = fast.clone();
+                    assert_eq!(fast.store32(pop), reference.store32_general(pop));
+                    assert_eq!((fast.status, fast.len()), (reference.status, reference.len()));
+                }
+            }
+        }
+    }
+
     #[test]
     fn register_arithmetic_exchange_compare_and_pop_preserve_stack_layout() {
         let mut f=X87State::default();
@@ -819,6 +932,43 @@ mod tests {
             assert_eq!((f.status,f.control,f.len()),(reference.status,reference.control,reference.len()));
             assert_eq!(f.stack.iter().map(|v|(v.bits,v.integer)).collect::<Vec<_>>(),reference.stack.iter().map(|v|(v.bits,v.integer)).collect::<Vec<_>>());
         }}}}}
+    }
+}
+
+#[cfg(test)]
+mod truncate_tests {
+    use super::*;
+
+    #[test]
+    fn truncation_matches_original_fistp_and_rolls_back_unmasked_faults() {
+        let mut seed = 91u64;
+        for control in [0x037f, 0x047f, 0x0a7f, 0x0f7f, 0x035f, 0x037e] {
+            for exponent in [0, 1, 16381, 16382, 16383, 16384, 16413, 16444, 16445, 16446, 16447, 32767] {
+                for sign in [0u128, 1] {
+                    for i in 0..128 {
+                        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                        let sig = match i {
+                            0 => 0, 1 => 1 << 63, 2 => u64::MAX, _ => seed | (1 << 63),
+                        };
+                        let bits = sign << 79 | (exponent as u128) << 64 | sig as u128;
+                        let mut actual = X87State::default();
+                        actual.fild32(17).unwrap();
+                        actual.stack.push(Slot { bits, integer: None });
+                        actual.control = control;
+                        actual.status = 0x4700 | (i & 1) * 32;
+                        let mut reference = actual.clone();
+                        reference.control |= 0xc00;
+                        let expected = reference.fistp64().ok();
+                        let before = actual.clone();
+                        assert_eq!(actual.try_truncate_pop(), expected, "{bits:x}");
+                        let state = if expected.is_some() { reference } else { before };
+                        assert_eq!(actual.control, control);
+                        assert_eq!((actual.status, actual.len(), actual.top_bits().unwrap()),
+                                   (state.status, state.len(), state.top_bits().unwrap()));
+                    }
+                }
+            }
+        }
     }
 }
 

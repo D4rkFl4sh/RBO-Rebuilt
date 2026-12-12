@@ -2,6 +2,18 @@
 //! Quarter-rate bins retain actual sums; only a partially selected boundary bin
 //! is approximated by its mean (error <0.25 below1023.75 rates/second).
 use std::time::Duration;
+
+/// Strict tester floor. Compare durations before rounding displayed FPS.
+pub(super) fn at_or_below_60(elapsed: Duration) -> bool {
+    elapsed.as_nanos() * 60 >= 1_000_000_000
+}
+
+#[test]
+fn tester_floor_is_strict_at_the_nanosecond_boundary() {
+    assert!(!at_or_below_60(Duration::from_nanos(16_666_666)));
+    assert!(at_or_below_60(Duration::from_nanos(16_666_667)));
+    assert!(at_or_below_60(Duration::from_millis(25)));
+}
 #[derive(Clone,Default)]struct Bin{count:u64,sum:f64}
 pub(super) struct LowRate{bins:[Option<Box<[Bin;64]>>;64],samples:u64}
 impl Default for LowRate{fn default()->Self{Self{bins:std::array::from_fn(|_|None),samples:0}}}

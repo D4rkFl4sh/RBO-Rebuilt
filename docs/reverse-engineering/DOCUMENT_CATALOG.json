@@ -10,7 +10,7 @@
       "sha256": "d3dee9ddb642bc0289becb3d3fec027f8520d5485b3a7e3ad3112e840d0c4ccd",
       "encoding": "utf-8-sig",
       "lines": 649,
-      "assessment": "Inventario de otra instalación; hashes parcialmente coincidentes, cifras no aplicables globalmente a OG."
+      "assessment": "Inventory from another installation with partial hashes."
     },
     {
       "path": "Analisis/02_dependencias.md",
@@ -18,7 +18,7 @@
       "sha256": "32b8f13657e0aca4bc91bc3f8a14b8aa391ac070df03e8fce3a395e5bb327f20",
       "encoding": "utf-8-sig",
       "lines": 751,
-      "assessment": "Imports de cinco binarios; separar Ex3 histórico modificado, Ex3 japonés y Ex3 OG."
+      "assessment": "Imports from five binaries. Distinguish historical Ex3 builds."
     },
     {
       "path": "Analisis/03_datos.md",
@@ -26,7 +26,7 @@
       "sha256": "bc71767c8f42dec4d7db453b00b19fff44f643223248816d563612c1acb2dd6b",
       "encoding": "utf-8-sig",
       "lines": 394,
-      "assessment": "Cabeceras, muestras y heurísticas; evidencia orientativa, no especificación de todos los formatos."
+      "assessment": "Header samples and heuristic findings."
     },
     {
       "path": "Analisis/03b_pac_nombres.txt",
@@ -34,7 +34,7 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "encoding": "utf-8-sig",
       "lines": 0,
-      "assessment": "Archivo vacío; no proporciona un directorio PAC."
+      "assessment": "Empty file without a PAC directory."
     },
     {
       "path": "Analisis/03b_pac_toc.md",
@@ -42,7 +42,7 @@
       "sha256": "2f3d1d524dd9fd2d7059fe88f5514b8b57f43752ca4574f5617d6c72bf5c5ccc",
       "encoding": "utf-8-sig",
       "lines": 155,
-      "assessment": "Hipótesis XOR fijo sin tabla válida; superada por el índice variable posterior."
+      "assessment": "Superseded fixed XOR hypothesis."
     },
     {
       "path": "Analisis/03c_pac_coincidencias.txt",
@@ -50,7 +50,7 @@
       "sha256": "bc76dee639b636fe38e88ca206934bf36d320dd6b5151011b14ca0236c6aaec5",
       "encoding": "utf-8-sig",
       "lines": 6052,
-      "assessment": "Listado completo procesado por estructura; nombres candidatos, falsos positivos y referencias internas, no índice."
+      "assessment": "Full structural listing."
     },
     {
       "path": "Analisis/03c_pac_escaneo.md",
@@ -58,7 +58,7 @@
       "sha256": "8dafd8a8e4d728e482568ef94b1556a321d5696d8e8ba194c24a1e5fe1c3e198",
       "encoding": "utf-8-sig",
       "lines": 311,
-      "assessment": "Escaneo de cadenas; conserva evidencia exploratoria pero no determina entradas PAC."
+      "assessment": "Exploratory string scan."
     },
     {
       "path": "Analisis/04a_acceso_archivos.md",
@@ -66,7 +66,7 @@
       "sha256": "9893c3d4b72ee4d589b1593f941e3e8b2f8891724f4f9c6f2db15af6fae5c8c7",
       "encoding": "utf-8-sig",
       "lines": 252,
-      "assessment": "Resumen histórico; recuentos contrastados con el CSV completo."
+      "assessment": "Historical totals cross-checked against the full CSV."
     },
     {
       "path": "Analisis/06_ghidra_paso4-6_deepseek.md",
@@ -74,7 +74,7 @@
       "sha256": "994b8cf483d384158142dc670e4375d11ac1c23544d400a2242f9c92e342c8ea",
       "encoding": "utf-8-sig",
       "lines": 151,
-      "assessment": "Identifica binario japonés por hash; métricas estáticas no garantizan facilidad de reconstrucción."
+      "assessment": "Japanese executable identified by hash."
     },
     {
       "path": "Analisis/07_formato_pac_deepseek.md",
@@ -82,7 +82,7 @@
       "sha256": "da317c008f16db2fe0e5fb027e95e5c3e26850c40a23cfef379a2dcf4b743786",
       "encoding": "utf-8-sig",
       "lines": 159,
-      "assessment": "Índice reproducido en 12 PAC actuales; flag=0 y lecturas parciales pendientes."
+      "assessment": "Index reproduced for 12 PAC archives. Flag zero and partial reads need verification."
     },
     {
       "path": "Analisis/08_formato_dat_deepseek.md",
@@ -90,7 +90,7 @@
       "sha256": "32270b3378cf8c1c553bb3b049a79d988e62f2dae50a7dfd56f665ea212e3378",
       "encoding": "utf-8-sig",
       "lines": 110,
-      "assessment": "Error crítico: offsets y longitudes confundidos con secciones; revisar semántica y tamaños."
+      "assessment": "Offsets and lengths were mistaken for sections."
     },
     {
       "path": "Analisis/09_patrones_dat_deepseek.md",
@@ -98,7 +98,7 @@
       "sha256": "52ac6e0a707b8ed8150f85f488400d16ca211ff8df73ca490f057fcf66276f89",
       "encoding": "utf-8-sig",
       "lines": 92,
-      "assessment": "Tabla incompleta y límite DAT erróneo; 1000 posiciones, unidades de 0x5C; semántica pendiente."
+      "assessment": "Incomplete table. Check 1000 DAT slots of size 0x5C."
     },
     {
       "path": "Analisis/DOCUMENTACION_deepseek.md",
@@ -106,7 +106,7 @@
       "sha256": "87b51a03856e4f27b7ed3bcbdb9b095679fd0673a030f652a4656726ac17a3a6",
       "encoding": "utf-8-sig",
       "lines": 201,
-      "assessment": "Consolidación histórica que propaga errores DAT y decisiones ya reemplazadas."
+      "assessment": "Historical summary repeats earlier errors."
     },
     {
       "path": "Analisis/Ghidra_RBO_Ex3_deepseek/script_deepseek.log",
@@ -114,7 +114,7 @@
       "sha256": "67e84005c6b6a45eacbad803d2cc860870f6a921ee6fc4e5677b3763387e1c74",
       "encoding": "utf-8-sig",
       "lines": 1,
-      "assessment": "Una entrada de generación del conteo de llamadas; no prueba de juego."
+      "assessment": "Call count generation input."
     },
     {
       "path": "Analisis/Procmon.CSV",
@@ -122,7 +122,7 @@
       "sha256": "1169d8c0bbfe4784c6ad2e7219182b9344706c2275552677731444d9131cc32c",
       "encoding": "utf-8-sig",
       "lines": 168427,
-      "assessment": "168340 eventos procesados íntegramente; dos sesiones históricas, contiene entorno privado."
+      "assessment": "168340 events processed."
     },
     {
       "path": "Analisis/RBO_Ex3_launch_flow.txt",
@@ -130,7 +130,7 @@
       "sha256": "dbe7e33f4159365a761da89bca39ecc6e9b9116f05b88d699fb2e76cab486c53",
       "encoding": "utf-8-sig",
       "lines": 3030,
-      "assessment": "Arranque y salida normal con valor 1; funciones repetidas por referencias, no ensayos nuevos."
+      "assessment": "Startup and normal exit with return value 1."
     },
     {
       "path": "Analisis/RBO_Ex3_startup_xrefs.txt",
@@ -138,7 +138,7 @@
       "sha256": "2c6bde537bf3b52cb41e93fac040028ec5e2132f694e1cfec21a40dbb8725b85",
       "encoding": "utf-8-sig",
       "lines": 2991,
-      "assessment": "Instalación/cliente/rutas; nombre del EXE insuficiente sin hash en la cabecera del volcado."
+      "assessment": "Installation and client paths. Executable name alone is insufficient."
     },
     {
       "path": "Analisis/RBO_Roadmap.md",
@@ -146,7 +146,7 @@
       "sha256": "81e7a2eacc7eafda20a15dc570be9c64d4c508bd10c8e2aae820df1e436b97fd",
       "encoding": "utf-8-sig",
       "lines": 156,
-      "assessment": "Recompilación estática y alcance antiguo; no sustituye el contexto maestro de RBO Native."
+      "assessment": "Earlier static recompilation scope."
     },
     {
       "path": "Analisis/ghidra_capa_archivos_deepseek.log",
@@ -154,7 +154,7 @@
       "sha256": "66e068d46eae2da2ee507ad4fca394b94392abfaafb8009208566364754d5e32",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_capa_archivos_deepseek.txt",
@@ -162,7 +162,7 @@
       "sha256": "18a0763768b42797c97e424c9f85955e316266ffdc37a5c021ea72ef07f8f775",
       "encoding": "utf-8-sig",
       "lines": 175,
-      "assessment": "Mapa de seis envoltorios; guía de navegación, sin garantía de cobertura de E/S de todas las bibliotecas."
+      "assessment": "Navigation map for six wrappers."
     },
     {
       "path": "Analisis/ghidra_chara_deepseek.log",
@@ -170,7 +170,7 @@
       "sha256": "be2e046eea51e2da41f428df3c59d1bf39f2678496dee3145b8f315f1cbae2c2",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_dat_deepseek.log",
@@ -178,7 +178,7 @@
       "sha256": "4811c3cb6ac8d29e9481c6b5e161e58d3e5dada365c1121d5e3fdb1f01fd4d45",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_dat_firmas_deepseek.txt",
@@ -186,7 +186,7 @@
       "sha256": "5ea64b26ae99bbde21787e35b50bcf4653f355b921fb287dcfbd52ac19c6923c",
       "encoding": "utf-8-sig",
       "lines": 3,
-      "assessment": "Búsqueda de inmediatos sin coincidencias; no prueba ausencia de validación."
+      "assessment": "No matching immediate values. Inconclusive."
     },
     {
       "path": "Analisis/ghidra_dat_marca_deepseek.txt",
@@ -194,7 +194,7 @@
       "sha256": "5ea64b26ae99bbde21787e35b50bcf4653f355b921fb287dcfbd52ac19c6923c",
       "encoding": "utf-8-sig",
       "lines": 3,
-      "assessment": "Búsqueda de marca sin coincidencias; no prueba ausencia de validación."
+      "assessment": "No matching signature. Inconclusive."
     },
     {
       "path": "Analisis/ghidra_datmarca_deepseek.log",
@@ -202,7 +202,7 @@
       "sha256": "bd98ff3b60a8a748b34f4091e8410c16917129617aed3171f30a68de2c0a733a",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_datparser2_deepseek.log",
@@ -210,7 +210,7 @@
       "sha256": "bd32fe13df0abc55cf94ccefecab6b7e1f61cfd436dba03a8f1742e79ad553e7",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_datparser_deepseek.log",
@@ -218,7 +218,7 @@
       "sha256": "adb197e4ef269c633359de9e6792192e6a9152f5c72d1d4015402d02d3e67ca4",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_decompilado_chara_deepseek.txt",
@@ -226,7 +226,7 @@
       "sha256": "457b15266380152556ac910d9f29665bfa76b93a0ff22e09a8398fe2b2fe0054",
       "encoding": "utf-8-sig",
       "lines": 182,
-      "assessment": "Cadena DAT/FOB y llamadas de comandos; salida decompilada, no código propio reutilizable."
+      "assessment": "Decompiled DAT and FOB command chain."
     },
     {
       "path": "Analisis/ghidra_decompilado_dat_deepseek.txt",
@@ -234,7 +234,7 @@
       "sha256": "f7510510d084f566f8aa77f350711054c01a45513d0025c6e568aab15df02388",
       "encoding": "utf-8-sig",
       "lines": 3,
-      "assessment": "Cabecera solamente; cero funciones, no implementación DAT."
+      "assessment": "Header only. No DAT implementation."
     },
     {
       "path": "Analisis/ghidra_decompilado_datmarca_deepseek.txt",
@@ -242,7 +242,7 @@
       "sha256": "f7510510d084f566f8aa77f350711054c01a45513d0025c6e568aab15df02388",
       "encoding": "utf-8-sig",
       "lines": 3,
-      "assessment": "Cabecera solamente; cero funciones, no implementación DAT."
+      "assessment": "Header only. No DAT implementation."
     },
     {
       "path": "Analisis/ghidra_decompilado_datparser2_deepseek.txt",
@@ -250,7 +250,7 @@
       "sha256": "c43e12dc9ffe995c1ea78dc425754138ebcb303fb2ee5949b6336b1cafeaa9bd",
       "encoding": "utf-8-sig",
       "lines": 345,
-      "assessment": "Evidencia de 1000 posiciones y división por 0x5C; tipos y pila sin recuperar completamente."
+      "assessment": "Evidence of 1000 slots and division by 0x5C."
     },
     {
       "path": "Analisis/ghidra_decompilado_datparser_deepseek.txt",
@@ -258,7 +258,7 @@
       "sha256": "733a59ffd872b4c2e3c9a0e61d051d2a736e07180cb03afcfedd1ec8368bf863",
       "encoding": "utf-8-sig",
       "lines": 122,
-      "assessment": "Selección/carga de datos; distinción entre código de retorno y semántica pendiente."
+      "assessment": "Data selection and loading. Verify return semantics."
     },
     {
       "path": "Analisis/ghidra_decompilado_loader_deepseek.txt",
@@ -266,7 +266,7 @@
       "sha256": "333a7e68e006d19bef965d7e7d306bdc8447f205b5a07a4d48713176658c4a83",
       "encoding": "utf-8-sig",
       "lines": 161,
-      "assessment": "Carga y comandos set_command_check_data/CharaSeLoad; no especificación de máquina FOB completa."
+      "assessment": "Command loading including CharaSeLoad."
     },
     {
       "path": "Analisis/ghidra_decompilado_nucleo_deepseek.txt",
@@ -274,7 +274,7 @@
       "sha256": "b5f76d844f9dece628ba62062836e9fdc6f3497f319bbd265923eeb6cd39454e",
       "encoding": "utf-8-sig",
       "lines": 1968,
-      "assessment": "Índice PAC y capa de lectura; contrastados puntos centrales, no auditoría de todas las funciones."
+      "assessment": "PAC index and read layer with selected points verified."
     },
     {
       "path": "Analisis/ghidra_decompilado_pac2_deepseek.txt",
@@ -282,7 +282,7 @@
       "sha256": "6678342a4223d7ca449e590e45007cf439994222a53815b3962313ad65064478",
       "encoding": "utf-8-sig",
       "lines": 377,
-      "assessment": "Registro de archivos, rutas y auxiliares; abrir archivos no determina toda su precedencia."
+      "assessment": "File access and path records."
     },
     {
       "path": "Analisis/ghidra_decompilado_pac_deepseek.txt",
@@ -290,7 +290,7 @@
       "sha256": "ec0bdda7029026c1730faf4bf40d6db9bf58e75f8b9c4515823e844e833fee24",
       "encoding": "utf-8-sig",
       "lines": 635,
-      "assessment": "Candidatos de carga gráfica/scripts; no todos son funciones del formato PAC."
+      "assessment": "Candidate graphics and script loaders."
     },
     {
       "path": "Analisis/ghidra_headless_deepseek.log",
@@ -298,7 +298,7 @@
       "sha256": "61a2977d8095a9a0d7064607b37a9d05bb43a653846de5f5993d974c51e8eed5",
       "encoding": "utf-8-sig",
       "lines": 233,
-      "assessment": "Registra importación de EXE histórico de backups y análisis; identidad vinculada al informe 06."
+      "assessment": "Historical backup executable import."
     },
     {
       "path": "Analisis/ghidra_inmediatos_3d_deepseek.txt",
@@ -306,7 +306,7 @@
       "sha256": "5a9f21fb492aaa20447faef31d22f13a6722d3e21b3a841d053ec50d223ce688",
       "encoding": "utf-8-sig",
       "lines": 28,
-      "assessment": "24 coincidencias diversas; ADD 0x3D en lector PAC es la pista relevante."
+      "assessment": "24 matches. Investigate ADD 0x3D in the PAC reader."
     },
     {
       "path": "Analisis/ghidra_llamadas_directx_deepseek.txt",
@@ -314,7 +314,7 @@
       "sha256": "a53ae4638edfec48a960861b21b11b0ca400347a4d1644d7f63aca6834c197a7",
       "encoding": "utf-8-sig",
       "lines": 323,
-      "assessment": "Conteos de sitios de llamadas/imports, no frecuencias temporales ni cobertura COM completa."
+      "assessment": "Static call sites and imports without runtime frequencies."
     },
     {
       "path": "Analisis/ghidra_loader_deepseek.log",
@@ -322,7 +322,7 @@
       "sha256": "42048f56f340e614ce6cdb39da84675f1af37e642cae2e2cef622cc3c53b408e",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_nucleo_deepseek.log",
@@ -330,7 +330,7 @@
       "sha256": "6d441cac7177a515f14bd52068e976e355928a8cf1f366b616116b128978d256",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_pac2_deepseek.log",
@@ -338,7 +338,7 @@
       "sha256": "6aeeea3a5b2ee69ff1a83d7fe1a6bc45ccbdee80d72d60e0c4efafaeb3ac92d2",
       "encoding": "utf-8-sig",
       "lines": 46,
-      "assessment": "Registro auxiliar de ejecución de scripts; éxito de guardado no demuestra éxito de cada script."
+      "assessment": "Auxiliary script execution log. Saving output does not verify correctness."
     },
     {
       "path": "Analisis/ghidra_pac_cadenas_deepseek.txt",
@@ -346,7 +346,7 @@
       "sha256": "ec7e2336336252afba0df986cc8284c758889904552bf9f55c68cc2c779eab81",
       "encoding": "utf-8-sig",
       "lines": 566,
-      "assessment": "Rutas y referencias para navegación; no prueba uso de cada ruta ni orden total de carga."
+      "assessment": "Navigation references only."
     },
     {
       "path": "Analisis/ghidra_pac_deepseek.log",
@@ -354,7 +354,7 @@
       "sha256": "5b94836eed10e40ea073e24b2830f73a3611bd3c91405885dc385caea0165c14",
       "encoding": "utf-8-sig",
       "lines": 196,
-      "assessment": "Incluye dos intentos fallidos de compilación y ejecución posterior del script; conservar la secuencia."
+      "assessment": "Includes two failed compilation attempts."
     },
     {
       "path": "Analisis/ghidra_xor3d_deepseek.txt",
@@ -362,7 +362,7 @@
       "sha256": "5e5055eda1bff3e5fd37e6661466e47e294fecdc6f969acd3c06df6c2ca386b1",
       "encoding": "utf-8-sig",
       "lines": 4,
-      "assessment": "Cero XOR inmediatos; transformación PAC usa cálculo previo de clave."
+      "assessment": "No immediate XOR matches."
     },
     {
       "path": "Assets_Documentation.md",
@@ -370,7 +370,7 @@
       "sha256": "d64713c9108fd05f5b4ad561e610713f7f1210609d0652f6e4cecb374e0ed379",
       "encoding": "utf-8-sig",
       "lines": 170,
-      "assessment": "Catálogo útil para orientación; conteos erróneos y compresión no demostrada."
+      "assessment": "Catalog with unreliable counts."
     },
     {
       "path": "GAME_ASSETS.md",
@@ -378,7 +378,7 @@
       "sha256": "86de01999eb2280a496e3833d975d1478050d77a54930153582d8c3e2d6264ef",
       "encoding": "utf-8-sig",
       "lines": 33,
-      "assessment": "Resumen del catálogo; repite conteos no coincidentes con inventario actual."
+      "assessment": "Summary repeats inconsistent counts."
     },
     {
       "path": "GameCopy/DATA/_NOTICE.TXT",
@@ -386,7 +386,7 @@
       "sha256": "eba0b15b90511d2cca9250b65831ddb647246972a2e5aac208a4205419911e84",
       "encoding": "utf-8-sig",
       "lines": 112,
-      "assessment": "Información Ex3 traducida; material de terceros separado del código MIT."
+      "assessment": "Translated third-party Ex3 information."
     },
     {
       "path": "GameCopy/DATA/etc/_dammy_etc.txt",
@@ -394,7 +394,7 @@
       "sha256": "4535acfad40f7d0128b9cd876ba5d232e8927ea65eaad9fa0e5ae2cd220f4306",
       "encoding": "cp932",
       "lines": 6,
-      "assessment": "Explica marcadores de conversión Ex2 a Ex3; no tratarlos como basura a borrar."
+      "assessment": "Ex2 to Ex3 conversion markers."
     },
     {
       "path": "GameCopy/RBO.txt",
@@ -402,7 +402,7 @@
       "sha256": "914d32041c3ac486c6137cb9a51f06c4c746b276082c1f1bbf037b24ce29df2c",
       "encoding": "gb18030 (revised after language inspection)",
       "lines": 248,
-      "assessment": "Consejos/controles chinos; GB18030, build no fijado y afirmaciones secundarias."
+      "assessment": "Chinese controls and tips in GB18030."
     },
     {
       "path": "GameCopy/RBO_ex1.txt",
@@ -410,7 +410,7 @@
       "sha256": "f5ce3e33143833f7013050beb0bba1f7df50aac5fee4c83bcc15513313e03ec3",
       "encoding": "gb18030 (revised after language inspection)",
       "lines": 253,
-      "assessment": "Consejos chinos de expansión y controles; GB18030, versión no demostrada."
+      "assessment": "Chinese expansion tips in GB18030."
     },
     {
       "path": "GameCopy/Translation Patch Readme.txt",
@@ -418,7 +418,7 @@
       "sha256": "af0da3543df2b737ba9320bffda9de88465f16d967ed7c313c9d1a96844d5c93",
       "encoding": "utf-8-sig",
       "lines": 50,
-      "assessment": "Parche inglés v9, exclusivo Ex3, restricciones del autor; no reutilizar traducción como MIT."
+      "assessment": "English patch v9 for Ex3 only."
     },
     {
       "path": "GameCopy/launcher.log",
@@ -426,7 +426,7 @@
       "sha256": "5d978a8a0cdbb7ad34013fced03fe9d712f1e15b92be11ae6133b339497ec92e",
       "encoding": "utf-8-sig",
       "lines": 8,
-      "assessment": "Dos sesiones con wrapper de tres y nueve segundos; retorno 1 no diagnostica la causa."
+      "assessment": "Two wrapper sessions of three and nine seconds."
     },
     {
       "path": "GameCopy/manual/index.htm",
@@ -434,7 +434,7 @@
       "sha256": "d94f19efc283bc34df6b773211d84b3e18d7aab64fc7a61cc1917ab58e253d11",
       "encoding": "cp932",
       "lines": 4,
-      "assessment": "Contenedor HTML de marcos; remite al contenido y navegación."
+      "assessment": "HTML frameset."
     },
     {
       "path": "GameCopy/manual/main.htm",
@@ -442,7 +442,7 @@
       "sha256": "287a685f4a4fb17505e3f75a53f9f2d7a8ee90bf692da81bcbc8c8420d008cf8",
       "encoding": "cp932",
       "lines": 713,
-      "assessment": "Manual primario: controles/progresión/replays, 60 dibujo y 120 cálculo; parte de comandos está en imágenes."
+      "assessment": "Primary manual covering controls, progression and replays."
     },
     {
       "path": "GameCopy/manual/sub.htm",
@@ -450,7 +450,7 @@
       "sha256": "01fff665ca4f6464ac1c279b0ce283f667fc1c0384eefec539c8fead1d7e99a6",
       "encoding": "cp932",
       "lines": 22,
-      "assessment": "Índice del manual y atribuciones; no especificación de formatos."
+      "assessment": "Manual index and credits."
     },
     {
       "path": "GameCopy/manual_ex1/index.htm",
@@ -458,7 +458,7 @@
       "sha256": "09023785394c03e3b6e2ddb38340327784631dcd9ec2a41fe66874eae04a97b0",
       "encoding": "cp932",
       "lines": 65,
-      "assessment": "Dependencia de base, balance/conversión y pérdida de replays; diferencias de edición relevantes."
+      "assessment": "Base dependency, balance and conversion risks."
     },
     {
       "path": "GameCopy/manual_ex2/index.htm",
@@ -466,7 +466,7 @@
       "sha256": "d03848422ef93d3f82d3eec1b3f07d4f93081d97a5afb6271e840134eaedcd13",
       "encoding": "cp932",
       "lines": 69,
-      "assessment": "Requiere base y Ex1; actualización secuencial y mapa añadido."
+      "assessment": "Requires base and Ex1 in sequence."
     },
     {
       "path": "GameCopy/manual_ex3/index.htm",
@@ -474,7 +474,7 @@
       "sha256": "360750b126083db83537014b91bf90564b7770ccacba6d660291b38375c6b28d",
       "encoding": "cp932",
       "lines": 68,
-      "assessment": "Requiere base y Ex1/Ex2; Amatsu y tamaños de pantalla; dependencia de ediciones previas."
+      "assessment": "Requires base and Ex1 and Ex2."
     },
     {
       "path": "Launcher/CHANGELOG.md",
@@ -482,7 +482,7 @@
       "sha256": "a0aa61e7c7adf4ad14365a90baf92ae4d815d1a78163be06f238c2b8480717bb",
       "encoding": "utf-8-sig",
       "lines": 25,
-      "assessment": "Historial 0.1.0–0.2.0; funcionalidades del lanzador y aclaración del cap de presentación."
+      "assessment": "Launcher history from 0.1.0 to 0.2.0."
     },
     {
       "path": "Launcher/README.md",
@@ -490,7 +490,7 @@
       "sha256": "0e098dd51f8ccc8c08a291ea84018585524e0ed986ca36eeee496675c566bd20",
       "encoding": "utf-8-sig",
       "lines": 67,
-      "assessment": "Uso, perfiles y límites del lanzador; README atrasado frente a notas finales."
+      "assessment": "Launcher usage, profiles and limitations."
     },
     {
       "path": "RAGNAROK_BATTLE_OFFLINE_GUIDE.pdf",
@@ -498,7 +498,7 @@
       "sha256": "d875a3f16e3c28757b22d047c24f43f6c0e880a5e8b362dab8d33ec9dc75a3c7",
       "encoding": "PDF text extraction",
       "lines": 407,
-      "assessment": "14 páginas: clases, comandos, requisitos y desbloqueos; casos de prueba candidatos, sin fórmulas verificadas."
+      "assessment": "14 pages on classes, commands and requirements."
     },
     {
       "path": "README.md",
@@ -506,7 +506,7 @@
       "sha256": "2034f6d9fde5f0d760413dbabfb5599820a88caf939b01edd99c38a27df1cedf",
       "encoding": "utf-8-sig",
       "lines": 23,
-      "assessment": "Presenta lanzador, no motor nativo; estado resumido anterior a las últimas pruebas."
+      "assessment": "Launcher presentation only."
     },
     {
       "path": "TECHNICAL_NOTES.md",
@@ -514,7 +514,7 @@
       "sha256": "41919e25f1aa9aa89fab4899a7afee80232e237664866453ebeb0c62c88420ab",
       "encoding": "utf-8-sig",
       "lines": 97,
-      "assessment": "Cronología más completa: éxito directo sin wrapper e interacción problemática con dgVoodoo2."
+      "assessment": "Timeline includes direct success without a wrapper."
     }
   ]
 }

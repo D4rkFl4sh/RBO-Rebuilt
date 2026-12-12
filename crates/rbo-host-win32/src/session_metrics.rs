@@ -22,7 +22,7 @@ pub(super) fn native_memory(){
  let previous=unsafe{windows_sys::Win32::Foundation::GetLastError()};
  rbo_runtime::files::log_read_ahead();
  let mut counters:PROCESS_MEMORY_COUNTERS_EX=unsafe{std::mem::zeroed()};counters.cb=std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>()as u32;
- if unsafe{GetProcessMemoryInfo(GetCurrentProcess(),&mut counters as *mut _ as *mut PROCESS_MEMORY_COUNTERS,counters.cb)}!=0{rbo_diagnostics::line(format_args!("RBO_MEMORY process working_set_bytes={} private_bytes={}",counters.WorkingSetSize,counters.PrivateUsage));}
+ if unsafe{GetProcessMemoryInfo(GetCurrentProcess(),&mut counters as *mut _ as *mut PROCESS_MEMORY_COUNTERS,counters.cb)}!=0{rbo_diagnostics::line(format_args!("RBO_MEMORY process working_set_bytes={} private_bytes={} peak_working_set_bytes={} peak_commit_bytes={}",counters.WorkingSetSize,counters.PrivateUsage,counters.PeakWorkingSetSize,counters.PeakPagefileUsage));}
  unsafe{windows_sys::Win32::Foundation::SetLastError(previous);}
 }
 #[cfg(test)]mod native_memory_tests{#[test]fn diagnostic_query_preserves_source_last_error(){unsafe{let old=windows_sys::Win32::Foundation::GetLastError();windows_sys::Win32::Foundation::SetLastError(0x1234);super::native_memory();assert_eq!(windows_sys::Win32::Foundation::GetLastError(),0x1234);windows_sys::Win32::Foundation::SetLastError(old);}}}
@@ -30,6 +30,17 @@ pub(super) fn native_memory(){
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Scene(u8);
 impl Scene {
+    // Diagnostic label only. Source 00439776 selects gameplay from View Ranking.
+    const RANKING_REPLAY: Self = Self(13);
+    fn destination(from: Option<Self>, raw: u32) -> Self {
+        let scene = Self::from_raw(raw);
+        if from == Some(Self(10)) && scene == Self(0) {
+            Self::RANKING_REPLAY
+        } else {
+            scene
+        }
+    }
+
     fn from_raw(value: u32) -> Self {
         // Scene1 enters the same gameplay initializer as0, which normalizes it
         // to0. Both can represent gameplay/demonstration; do not claim to tell
@@ -46,7 +57,9 @@ impl Scene {
             2 => "title".into(),
             4 => "tavern".into(),
             6 => "stage_select".into(),
+            10 => "view_ranking".into(),
             12 => "unknown".into(),
+            13 => "ranking_replay".into(),
             n => format!("source_scene_{n}"),
         }
     }
@@ -61,11 +74,13 @@ fn ms(d: Duration) -> f64 {
 struct Rate {
     low:crate::low_rate::LowRate,
     intervals: u64,
+    at_or_below_60: u64,
     elapsed: Duration,
 }
 impl Rate {
     fn add(&mut self, elapsed: Duration) {
         self.low.add(elapsed,1);
+        self.at_or_below_60 += u64::from(crate::low_rate::at_or_below_60(elapsed));
         self.intervals += 1;
         self.elapsed += elapsed;
     }
@@ -80,7 +95,32 @@ struct Loads {
     elapsed: Duration,
     initialization: Duration,
 }
+pub(super) const LOAD_FILES: usize = 0;
+pub(super) const LOAD_GRAPHICS: usize = 1;
+pub(super) const LOAD_AUDIO: usize = 2;
+pub(super) const LOAD_OTHER: usize = 3;
+
+#[derive(Default)]
+struct TextureCosts {
+    first_service: Option<Instant>,
+    times: [Duration; 3],
+    calls: [u64; 3],
+}
+impl TextureCosts {
+    fn report(&self, scene: Scene, phase: &str) {
+        if self.calls != [0; 3] {
+            let [create, lock, unlock] = self.calls;
+            let [a, b, c] = self.times.map(ms);
+            rbo_diagnostics::line(format_args!(
+                "RBO_METRIC texture_services scene={} phase={phase} creates={create} locks={lock} unlocks={unlock} create_ms={a:.3} lock_ms={b:.3} unlock_ms={c:.3}", scene.label()
+            ));
+        }
+    }
+}
+
 struct Pending {
+    service_time: [Duration; 4],
+    textures: TextureCosts,
     from: Option<Scene>,
     to: Scene,
     started: Instant,
@@ -95,7 +135,9 @@ struct Pending {
 pub(super) struct Metrics {
     gameplay:crate::gameplay_metrics::GameplayMetrics,
     camera_report:Option<Instant>,
+    tavern_textures: TextureCosts,
     logic_last: Option<(Instant,u64)>,
+    tick_last: Option<Instant>,
     logic_total: Rate,
     logic_scenes:BTreeMap<Scene,Rate>,
     gaps:BTreeMap<Scene,(u64,Duration,Duration)>,
@@ -128,15 +170,45 @@ impl Metrics {
     pub(super) fn next_boundary(&self) -> u32 {
         self.next
     }
+    pub(super) fn measuring_initialization(&self) -> bool {
+        self.next == INITIALIZED && self.load.is_some()
+    }
+    pub(super) fn in_tavern(&self) -> bool {
+        self.scene == Some(Scene(4)) && self.transition.is_none() && self.load.is_none()
+            && !self.movie && !self.minimized && !self.paused
+    }
+    pub(super) fn tavern_texture_service(&mut self, index: usize, started: Instant) {
+        if self.in_tavern() {
+            self.tavern_textures.first_service.get_or_insert(started);
+            self.texture_service(index, started.elapsed());
+        }
+    }
+    pub(super) fn texture_service(&mut self, index: usize, elapsed: Duration) {
+        let costs = if self.in_tavern() {
+            &mut self.tavern_textures
+        } else if let Some(load) = &mut self.load {
+            &mut load.textures
+        } else {
+            return;
+        };
+        costs.calls[index] += 1;
+        costs.times[index] += elapsed;
+    }
+    pub(super) fn initialization_service(&mut self, category: usize, elapsed: Duration) {
+        if let Some(load) = &mut self.load {
+            load.service_time[category] += elapsed;
+        }
+    }
     pub(super) fn boundary(&mut self, pc: u32, raw_scene: u32, next_scene: u32, now: Instant) {
         if !self.enabled {
             return;
         }
         match pc {
             TEARDOWN => {
+                self.tavern_textures = TextureCosts::default();
                 self.gameplay.reset("scene_end");
                 self.report_fps("scene_end");
-                self.last = None;self.logic_last=None;
+                self.last = None;self.logic_last=None;self.tick_last=None;
                 self.abort_load("replaced_before_first_present");
                 self.transition = Some(now);
                 self.transition_interrupted = self.movie || self.minimized || self.paused;
@@ -145,12 +217,14 @@ impl Metrics {
             INIT => {
                 self.gameplay.reset("load_begin");
                 self.report_fps("load_begin");
-                self.last = None;self.logic_last=None;
+                self.last = None;self.logic_last=None;self.tick_last=None;
                 self.abort_load("replaced_before_initialization");
                 let paused = self.movie || self.minimized || self.paused;
                 self.load = Some(Pending {
+                    service_time: [Duration::ZERO; 4],
+                    textures: TextureCosts::default(),
                     from: self.scene,
-                    to: Scene::from_raw(raw_scene),
+                    to: Scene::destination(self.scene, raw_scene),
                     started: self.transition.take().unwrap_or(now),
                     init_started: now,
                     initialized: None,
@@ -165,8 +239,20 @@ impl Metrics {
                 if next_scene == 255 {
                     self.abort_load("initialization_failed");
                 } else if let Some(load) = &mut self.load {
-                    load.to = Scene::from_raw(raw_scene);
+                    load.to = Scene::destination(load.from, raw_scene);
                     load.initialized = Some(now);
+                    if matches!(load.to, Scene(0) | Scene::RANKING_REPLAY) {
+                        native_memory();
+                    }
+                    let total = now.saturating_duration_since(load.init_started);
+                    load.textures.report(load.to, "initialization");
+                    let [files, graphics, audio, other] = load.service_time;
+                    let outside_services = total.saturating_sub(files + graphics + audio + other);
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_METRIC init_breakdown from={} to={} total_ms={:.3} file_services_ms={:.3} graphics_services_ms={:.3} audio_services_ms={:.3} other_services_ms={:.3} outside_services_ms={:.3} interrupted={}",
+                        label(load.from), load.to.label(), ms(total), ms(files), ms(graphics),
+                        ms(audio), ms(other), ms(outside_services), load.contaminated
+                    ));
                     rbo_diagnostics::line(format_args!("RBO_METRIC load_initialized from={} to={} elapsed_ms={:.3} completed=false",label(load.from),load.to.label(),ms(now.saturating_duration_since(load.started))));
                 }
                 self.next = TEARDOWN;
@@ -176,6 +262,9 @@ impl Metrics {
     }
     /// Feed only successful native presentations. First frame establishes the
     /// baseline; all later intervals, including hitches, contribute actual time.
+    pub(super) fn awaiting_first_present(&self) -> bool {
+        self.load.as_ref().is_some_and(|load| load.initialized.is_some())
+    }
     pub(super) fn presented(&mut self, now: Instant) {
         if !self.enabled || self.movie || self.minimized || self.paused {
             return;
@@ -195,7 +284,7 @@ impl Metrics {
                 .saturating_sub(load.excluded);
             let init = initialized.saturating_duration_since(load.init_started);
             self.scene = Some(load.to);
-            self.last = None;self.logic_last=None;
+            self.last = None;self.logic_last=None;self.tick_last=None;
             if load.contaminated {
                 // An interrupted load is useful evidence, but cannot be used
                 // as a comparable load-time average or counted as completed.
@@ -211,13 +300,26 @@ impl Metrics {
         let Some(scene) = self.scene else {
             return;
         };
+        let tavern = std::mem::take(&mut self.tavern_textures);
         if let Some(last) = self.last.replace(now) {
             let elapsed = now.saturating_duration_since(last);
             // Zero/reversed timestamps do not form a valid measured interval.
             if elapsed.is_zero() {
                 return;
             }
+            // Texture preparation is observable, unlike the user's confirmation.
+            // Record bursts even when they are shorter than the stutter threshold.
+            if let Some(first) = tavern.first_service {
+                let [creates, locks, unlocks] = tavern.calls;
+                if creates > 0 && unlocks > 0 && first >= last && first <= now {
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_PROFILE tavern_texture_burst creates={creates} locks={locks} unlocks={unlocks} texture_to_present_ms={:.3} frame_gap_ms={:.3}",
+                        ms(now.duration_since(first)), ms(elapsed)
+                    ));
+                }
+            }
             if elapsed>=Duration::from_millis(100){
+                tavern.report(scene, "presentation_gap");
                 let gap=self.gaps.entry(scene).or_default();gap.0+=1;gap.1+=elapsed;gap.2=gap.2.max(elapsed);
                 let session_ms=ms(now.saturating_duration_since(self.started.unwrap_or(now)));
                 rbo_diagnostics::line(format_args!("RBO_METRIC stutter scene={} gap_ms={:.3} threshold_ms=100 count={} max_gap_ms={:.3} session_ms={session_ms:.3} kind=presentation_gap",scene.label(),ms(elapsed),gap.0,ms(gap.2)));
@@ -236,7 +338,7 @@ impl Metrics {
             return;
         }
         self.report_fps("movie_boundary");
-        self.last = None;self.logic_last=None;
+        self.last = None;self.logic_last=None;self.tick_last=None;
         self.movie = movie;
         self.update_load_pause(now);
     }
@@ -246,7 +348,7 @@ impl Metrics {
         }
         self.gameplay.reset("visibility_boundary");
         self.report_fps("visibility_boundary");
-        self.last = None;self.logic_last=None;
+        self.last = None;self.logic_last=None;self.tick_last=None;
         self.minimized = minimized;
         self.update_load_pause(now);
     }
@@ -267,7 +369,7 @@ impl Metrics {
     }
     pub(super) fn set_paused(&mut self,paused:bool,now:Instant){
         if !self.enabled||self.paused==paused{return;}
-        self.report_fps("pause_boundary");self.gameplay.reset("pause_boundary");self.last=None;self.logic_last=None;self.paused=paused;self.update_load_pause(now);
+        self.report_fps("pause_boundary");self.gameplay.reset("pause_boundary");self.last=None;self.logic_last=None;self.tick_last=None;self.paused=paused;self.update_load_pause(now);
     }
     pub(super) fn observe_gameplay(&mut self,memory:&rbo_runtime::Memory,total:u64,now:Instant){
         if !self.enabled||self.movie||self.minimized||self.paused||self.transition.is_some()||self.load.is_some()||self.scene!=Some(Scene(0)){self.gameplay.reset("excluded");return;}
@@ -281,19 +383,35 @@ impl Metrics {
             }
         }
     }
+    // Per-update samples for lows. Keep the independent present counters
+    // for throughput and the diagnostic frame trace.
+    pub(super) fn logic_tick(&mut self, memory: &rbo_runtime::Memory, at: Instant) {
+        if !self.enabled || self.movie || self.minimized || self.paused ||
+            self.transition.is_some() || self.load.is_some() { return; }
+        let Some(scene @ (Scene(0|2|3|4|6|7|10|11) | Scene::RANKING_REPLAY)) = self.scene else {return;};
+        if let Some(last) = self.tick_last.replace(at) {
+            let dt = at.saturating_duration_since(last);
+            self.logic_total.low.add(dt,1);
+            self.logic_window.low.add(dt,1);
+            self.logic_scenes.entry(scene).or_default().low.add(dt,1);
+        }
+        if scene == Scene(0) {
+            self.gameplay.logic_tick(crate::gameplay_metrics::location(memory),at);
+        }
+    }
     pub(super) fn observe_logic(&mut self,total:u64,now:Instant) {
-        if !self.enabled||self.movie||self.minimized||self.paused||self.transition.is_some()||self.load.is_some()||!matches!(self.scene,Some(Scene(0|2|4|6))){self.logic_last=None;return;}
+        if !self.enabled||self.movie||self.minimized||self.paused||self.transition.is_some()||self.load.is_some()||!matches!(self.scene,Some(Scene(0|2|3|4|6|7|10|11) | Scene::RANKING_REPLAY)){self.logic_last=None;self.tick_last=None;return;}
         if let Some((previous,n))=self.logic_last.replace((now,total)) {
             let elapsed=now.saturating_duration_since(previous);
             if let Some(updates)=total.checked_sub(n) {
-                if !elapsed.is_zero(){for rate in [&mut self.logic_total,&mut self.logic_window,self.logic_scenes.entry(self.scene.unwrap()).or_default()]{rate.low.add(elapsed,updates);rate.intervals+=updates;rate.elapsed+=elapsed;}}
+                if !elapsed.is_zero(){for rate in [&mut self.logic_total,&mut self.logic_window,self.logic_scenes.entry(self.scene.unwrap()).or_default()]{rate.intervals+=updates;rate.elapsed+=elapsed;}}
             }
         }
         if self.logic_window.elapsed>=REPORT_EVERY {self.report_logic("interval");}
     }
     fn report_logic(&mut self,reason:&str){
         if !self.logic_window.elapsed.is_zero(){
-            rbo_diagnostics::line(format_args!("RBO_METRIC logic scene={} updates={} measured_ms={:.3} mean_updates_per_second={:.3} low_1pct_avg_aps={:.3} reason={reason}",label(self.scene),self.logic_window.intervals,ms(self.logic_window.elapsed),self.logic_window.fps().unwrap_or(0.),self.logic_window.low.mean().unwrap_or(0.)));
+            rbo_diagnostics::line(format_args!("RBO_METRIC logic scene={} updates={} measured_ms={:.3} mean_updates_per_second={:.3} low_1pct_avg_aps={:.3} aps_basis=update_interval reason={reason}",label(self.scene),self.logic_window.intervals,ms(self.logic_window.elapsed),self.logic_window.fps().unwrap_or(0.),self.logic_window.low.mean().unwrap_or(0.)));
         }
         self.logic_window=Rate::default();
     }
@@ -328,7 +446,7 @@ impl Metrics {
         self.abort_load("session_ended");
         for (scene, rate) in &self.rates {
             if let Some(fps) = rate.fps() {
-                rbo_diagnostics::line(format_args!("RBO_METRIC fps_summary scene={} mean_fps={fps:.3} intervals={} measured_ms={:.3} low_1pct_avg_fps={:.3}",scene.label(),rate.intervals,ms(rate.elapsed),rate.low.mean().unwrap_or(0.)));
+                rbo_diagnostics::line(format_args!("RBO_METRIC fps_summary scene={} mean_fps={fps:.3} intervals={} measured_ms={:.3} low_1pct_avg_fps={:.3} frames_at_or_below_60fps={} low_1pct_fps_ge_100={}",scene.label(),rate.intervals,ms(rate.elapsed),rate.low.mean().unwrap_or(0.),rate.at_or_below_60,rate.low.mean().is_some_and(|fps|fps>=100.)));
             }
         }
         if let Some(fps) = self.overall.fps() {
@@ -341,8 +459,8 @@ impl Metrics {
         for ((from, to), stats) in &self.loads {
             rbo_diagnostics::line(format_args!("RBO_METRIC load_summary from={} to={} mean_ms={:.3} mean_initialization_ms={:.3} samples={}",label(*from),to.label(),ms(stats.elapsed)/stats.count as f64,ms(stats.initialization)/stats.count as f64,stats.count));
         }
-        if !self.logic_total.elapsed.is_zero(){rbo_diagnostics::line(format_args!("RBO_METRIC logic_summary scene=all updates={} measured_ms={:.3} mean_updates_per_second={:.3} low_1pct_avg_aps={:.3}",self.logic_total.intervals,ms(self.logic_total.elapsed),self.logic_total.fps().unwrap_or(0.),self.logic_total.low.mean().unwrap_or(0.)));}
-        for(scene,rate)in &self.logic_scenes{if !rate.elapsed.is_zero(){rbo_diagnostics::line(format_args!("RBO_METRIC logic_summary scene={} updates={} measured_ms={:.3} mean_updates_per_second={:.3} low_1pct_avg_aps={:.3}",scene.label(),rate.intervals,ms(rate.elapsed),rate.fps().unwrap_or(0.),rate.low.mean().unwrap_or(0.)));}}
+        if !self.logic_total.elapsed.is_zero(){rbo_diagnostics::line(format_args!("RBO_METRIC logic_summary scene=all updates={} measured_ms={:.3} mean_updates_per_second={:.3} low_1pct_avg_aps={:.3} aps_basis=update_interval",self.logic_total.intervals,ms(self.logic_total.elapsed),self.logic_total.fps().unwrap_or(0.),self.logic_total.low.mean().unwrap_or(0.)));}
+        for(scene,rate)in &self.logic_scenes{if !rate.elapsed.is_zero(){rbo_diagnostics::line(format_args!("RBO_METRIC logic_summary scene={} updates={} measured_ms={:.3} mean_updates_per_second={:.3} low_1pct_avg_aps={:.3} aps_basis=update_interval",scene.label(),rate.intervals,ms(rate.elapsed),rate.fps().unwrap_or(0.),rate.low.mean().unwrap_or(0.)));}}
         for(scene,(count,total,max))in &self.gaps{rbo_diagnostics::line(format_args!("RBO_METRIC stutter_summary scene={} count={count} total_gap_ms={:.3} max_gap_ms={:.3} threshold_ms=100 kind=presentation_gap",scene.label(),ms(*total),ms(*max)));}
         self.enabled = false;
     }
@@ -350,6 +468,20 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tick_low_excludes_pause_and_empty_frames() {
+        let t=Instant::now();let mut m=Metrics::default();m.enable();load(&mut m,t,0,0.,1.,2.);
+        let memory=rbo_runtime::Memory::default();
+        for i in 0..=100 {
+            let now=at(t,2.+i as f64/200.);
+            if i%2==0 { m.logic_tick(&memory,now); }
+            m.observe_logic(i/2,now);
+        }
+        m.set_paused(true,at(t,3.));m.set_paused(false,at(t,10.));
+        m.logic_tick(&memory,at(t,11.));
+        assert_eq!(m.logic_total.low.mean(),Some(100.));
+        assert_eq!(m.logic_scenes[&Scene(0)].low.mean(),Some(100.));
+    }
     #[test]fn focus_pause_is_excluded_from_fps_aps_and_stutter_intervals(){
         let t=Instant::now();let mut m=Metrics::default();m.enable();load(&mut m,t,0,0.,1.,2.);
         m.observe_logic(0,at(t,2.));m.presented(at(t,3.));m.observe_logic(120,at(t,3.));
@@ -375,6 +507,25 @@ mod tests {
         m.set_minimized(true,at(t,4.));m.presented(at(t,40.));m.set_minimized(false,at(t,50.));m.presented(at(t,51.));assert_eq!(m.gaps[&Scene(4)].0,2);
         m.set_movie(true,at(t,52.));m.presented(at(t,60.));m.set_movie(false,at(t,70.));m.presented(at(t,71.));assert_eq!(m.gaps[&Scene(4)].0,2);
         m.boundary(TEARDOWN,4,0,at(t,72.));load(&mut m,t,0,73.,80.,81.);m.presented(at(t,81.01));assert!(!m.gaps.contains_key(&Scene(0)));
+    }
+    #[test]
+    fn ranking_replay_has_separate_timing_and_returns_to_menu() {
+        let t = Instant::now();
+        let mut m = Metrics::default();
+        m.enable();
+        for (index, raw) in [10, 0, 10, 2, 0].into_iter().enumerate() {
+            let start = index as f64 * 5.;
+            if index > 0 {
+                m.boundary(TEARDOWN, raw, raw, at(t, start));
+            }
+            load(&mut m, t, raw, start, start + 1., start + 2.);
+            let total = index as u64 * 120;
+            m.observe_logic(total, at(t, start + 2.));
+            m.observe_logic(total + 120, at(t, start + 3.));
+        }
+        assert_eq!(m.logic_scenes[&Scene(10)].intervals, 240);
+        assert_eq!(m.logic_scenes[&Scene::RANKING_REPLAY].intervals, 120);
+        assert_eq!(m.logic_scenes[&Scene(0)].intervals, 120);
     }
     #[test]fn observed_logic_rates_are_separate_for_title_tavern_stage_select_and_gameplay(){
         let t=Instant::now();let mut m=Metrics::default();m.enable();let mut total=0;

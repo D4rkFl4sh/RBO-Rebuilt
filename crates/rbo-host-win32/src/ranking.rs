@@ -10,6 +10,7 @@ use std::{
 const LIMIT: usize = 160 * 1024 * 1024;
 const FIRST: u32 = 0xf4000001;
 struct OpenFile {
+    dirty: bool,
     bytes: Vec<u8>,
     position: usize,
 }
@@ -42,23 +43,27 @@ impl RankingFiles {
     }
     fn commit(&self, bytes: &[u8]) -> Result<()> {
         let path = self.path()?;
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
+        // Keep the previous ranking until all records are safely on disk.
+        let pending = path.with_extension(format!("sav.{}.tmp", std::process::id()));
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(path)
+            .open(&pending)
             .map_err(|e| e.to_string())?;
-        file.write_all(bytes).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())
+        let result = file.write_all(bytes).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(error) = result.and_then(|_| std::fs::rename(&pending, &path)) {
+            let _ = std::fs::remove_file(&pending);
+            return Err(error.to_string());
+        }
+        Ok(())
     }
     /// Bounded probe shutdown emulates process-owned file closure without invoking game teardown.
     pub(crate) fn flush_open(&self) -> Result<()> {
         for file in self.open.values() {
-            self.commit(&file.bytes)?;
+            if file.dirty {
+                self.commit(&file.bytes)?;
+            }
         }
         Ok(())
     }
@@ -89,7 +94,14 @@ impl RankingFiles {
                 .checked_add(1)
                 .filter(|v| *v < 0xf5000000)
                 .ok_or("Ranking handles exhausted")?;
-            self.open.insert(handle, OpenFile { bytes, position: 0 });
+            self.open.insert(
+                handle,
+                OpenFile {
+                    bytes,
+                    position: 0,
+                    dirty: !existed || *truncate,
+                },
+            );
             let mut reply = Reply::value(handle);
             reply.last_error = Some(if existed { 183 } else { 0 });
             return Ok(Some(reply));
@@ -124,9 +136,13 @@ impl RankingFiles {
                     .ok_or("Ranking write cap exceeded")?;
                 if !bytes.is_empty() {
                     if end > file.bytes.len() {
+                        file.dirty = true;
                         file.bytes.resize(end, 0);
                     }
-                    file.bytes[file.position..end].copy_from_slice(bytes);
+                    if file.bytes[file.position..end] != bytes[..] {
+                        file.dirty = true;
+                        file.bytes[file.position..end].copy_from_slice(bytes);
+                    }
                     file.position = end;
                 }
                 Reply::with_bytes(1, *written, (bytes.len() as u32).to_le_bytes().to_vec())
@@ -192,7 +208,9 @@ impl RankingFiles {
             }
             Request::CloseHandle { .. } => {
                 let file = self.open.remove(&handle).unwrap();
-                self.commit(&file.bytes)?;
+                if file.dirty {
+                    self.commit(&file.bytes)?;
+                }
                 Reply::value(1)
             }
             _ => unreachable!(),
@@ -221,6 +239,22 @@ mod tests {
     fn call(store: &mut RankingFiles, request: Request) -> Reply {
         store.invoke(&request).unwrap().unwrap()
     }
+    #[test]
+    fn unchanged_ranking_skips_commit_and_failed_replace_keeps_previous_data() {
+        let (source, local) = fixture();
+        let path = local.join("TARanking.sav");
+        std::fs::write(&path, b"original").unwrap();
+        let mut store = RankingFiles::new(&local, &source).unwrap();
+        let pending = path.with_extension(format!("sav.{}.tmp", std::process::id()));
+        std::fs::write(&pending, b"occupied").unwrap();
+        let handle = call(&mut store, Request::OpenLocalRanking { truncate: false }).value;
+        store.flush_open().unwrap();
+        call(&mut store, Request::CloseHandle { handle });
+        assert!(store.commit(b"replacement").is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
+        assert_eq!(std::fs::read(pending).unwrap(), b"occupied");
+    }
+
     #[test]
     fn buffered_sparse_io_matches_native_file_and_preserves_source_hardlink() {
         let (source, local) = fixture();

@@ -212,3 +212,11 @@ impl Drop for Context {
         }
     }
 }
+
+
+/// Cache the host's parallel capacity so render preparation performs no
+/// per-frame CPU topology query.
+pub fn has_parallel_capacity() -> bool {
+    static MULTICORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MULTICORE.get_or_init(|| std::thread::available_parallelism().is_ok_and(|n| n.get() > 1))
+}

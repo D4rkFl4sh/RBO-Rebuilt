@@ -557,6 +557,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         self.log_storage();
         Ok(())
     }
+
     pub fn target(&mut self, id: u32, w: u32, h: u32) -> Result<()> {
         if w == 0 || h == 0 || w > 4096 || h > 4096 {
             return Err("Invalid Vulkan target dimensions".into());
@@ -666,35 +667,45 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         if w == 0 || h == 0 || w > 4096 || h > 4096 || rgba.len() != w as usize * h as usize * 4 {
             return Err("Vulkan texture size mismatch".into());
         }
-        let t = image(
-            &self.device,
-            w,
-            h,
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        );
+        // Pending draws and cached bindings retain an Arc to their exact
+        // texture. Only reuse an unshared allocation of the same dimensions.
+        let reusable = self.textures.get(&id).filter(|texture| {
+            let size = texture._image.size();
+            Arc::strong_count(texture) == 1 && size.width == w && size.height == h
+        });
+        let replacement = if reusable.is_none() {
+            Some(image(
+                &self.device,
+                w,
+                h,
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            ))
+        } else {
+            None
+        };
+        let target = replacement.as_ref().or_else(|| reusable.map(|t| &t._image))
+            .ok_or("Missing Vulkan texture allocation")?;
         self.queue.write_texture(
-            t.as_image_copy(),
+            target.as_image_copy(),
             rgba,
             wgpu::ImageDataLayout {
                 offset: 0,
                 bytes_per_row: Some(w * 4),
                 rows_per_image: Some(h),
             },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        if let Some(old)=self.textures.get(&id){let pointer=Arc::as_ptr(old)as usize;self.texture_bindings.retain(|key,_|key.0!=pointer);}
-        self.textures.insert(
-            id,
-            Arc::new(Texture {
+        if let Some(t) = replacement {
+            if let Some(old) = self.textures.get(&id) {
+                let pointer = Arc::as_ptr(old) as usize;
+                self.texture_bindings.retain(|key, _| key.0 != pointer);
+            }
+            self.textures.insert(id, Arc::new(Texture {
                 view: t.create_view(&Default::default()),
                 _image: t,
-            }),
-        );
+            }));
+        }
         self.submit_uploads(rgba.len());
         Ok(())
     }
@@ -824,6 +835,9 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             .max(32) as usize;
         let FrameScratch{mut vertices,mut uniforms,mut ranges,mut pipelines,mut bindings}=std::mem::take(&mut self.scratch);
         vertices.clear();uniforms.clear();ranges.clear();pipelines.clear();bindings.clear();
+        // Keep frame preparation on the submission thread. Pack vertices
+        // during the same pass that assigns uniforms and checks adjacent draws.
+        let mut vertex_end = 0;
         for (index,c) in commands.iter().enumerate() {
             if let Command::Draw {
                 vertices: v,
@@ -833,11 +847,12 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 ..
             } = c
             {
-                let begin = vertices.len() as u64;
+                let begin = vertex_end;
+                vertex_end += v.len() as u64;
                 vertices.extend_from_slice(v);
                 if index>0&&compatible_draws(&commands[index-1],c){
                     let offset=ranges[index-1].as_ref().unwrap().1;
-                    ranges.push(Some((begin..vertices.len()as u64,offset)));
+                    ranges.push(Some((begin..vertex_end,offset)));
                     pipelines.push(pipelines[index-1].clone());
                     continue;
                 }
@@ -855,7 +870,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                     uniforms.extend_from_slice(&word.to_le_bytes());
                 }
                 uniforms.resize(uniforms.len() + stride - 32, 0);
-                ranges.push(Some((begin..vertices.len() as u64, offset)));
+                ranges.push(Some((begin..vertex_end, offset)));
                 pipelines.push(Some(self.pipeline(*state)?));
             } else {
                 ranges.push(None);
@@ -1208,11 +1223,11 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
  }
  #[test]fn repeated_sprites_share_one_uniform_and_one_ordered_gpu_draw(){
   let mut r=Renderer::new().unwrap();r.target(1,16,16).unwrap();r.viewport([0,0,16,16,0f32.to_bits(),1f32.to_bits()]);
-  for _ in 0..1000{r.draw(&quad(0xff00ff00)).unwrap();}
+  for _ in 0..4096{r.draw(&quad(0xff00ff00)).unwrap();}
   let p=r.readback(1).unwrap();assert!(p.chunks_exact(4).all(|v|v==[0,255,0,255]));
-  assert_eq!(r.batch_counts,[1000,1]);assert_eq!(r.frame_uniforms.as_ref().unwrap().1,4096);
+  assert_eq!(r.batch_counts,[4096,1]);assert_eq!(r.frame_uniforms.as_ref().unwrap().1,4096);
   let capacities=(r.commands.capacity(),r.scratch.vertices.capacity(),r.scratch.uniforms.capacity());
-  for _ in 0..1000{r.draw(&quad(0xff00ff00)).unwrap();}r.flush().unwrap();
+  for _ in 0..4096{r.draw(&quad(0xff00ff00)).unwrap();}r.flush().unwrap();
   assert_eq!((r.commands.capacity(),r.scratch.vertices.capacity(),r.scratch.uniforms.capacity()),capacities);
  }
  #[test]fn loading_uploads_are_submitted_in_bounded_batches_without_presents(){

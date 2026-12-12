@@ -9,7 +9,8 @@ use std::{
     collections::BTreeMap,
     ffi::c_void,
     ptr,
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError},
@@ -56,6 +57,7 @@ struct Entry {
     slot: u32,
     process: Arc<Process>,
     context: Context,
+    stopping: Arc<AtomicBool>,
     host: Box<dyn Host + Send>,
     outcome: Arc<Mutex<Option<Result<u32>>>>,
 }
@@ -83,12 +85,50 @@ pub struct NativeThreads {
     next: u32,
     diagnostic: bool,
     completed: Vec<DiagnosticTrace>,
+    retired: Vec<usize>,
+    stopping: Arc<AtomicBool>,
 }
+// Preserve the guest timeout and wait-all behavior while letting shutdown
+// interrupt a worker blocked in an infinite Win32 wait.
+fn invoke_worker(entry: &mut Entry, request: &rbo_runtime::Request)
+    -> Result<Option<rbo_runtime::services::Reply>>
+{
+    use rbo_runtime::Request;
+    let timeout = match request {
+        Request::WaitForSingle { milliseconds, .. }
+        | Request::WaitForMultiple { milliseconds, .. } => *milliseconds,
+        _ => return entry.host.invoke(request).map(Some),
+    };
+    if timeout <= 25 {
+        return entry.host.invoke(request).map(Some);
+    }
+    let deadline = (timeout != u32::MAX).then(|| Instant::now() + Duration::from_millis(timeout.into()));
+    let mut request = request.clone();
+    loop {
+        if entry.stopping.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let milliseconds = deadline.map_or(25, |end| {
+            let ns = end.saturating_duration_since(Instant::now()).as_nanos();
+            ns.div_ceil(1_000_000).min(25) as u32
+        });
+        match &mut request {
+            Request::WaitForSingle { milliseconds: limit, .. }
+            | Request::WaitForMultiple { milliseconds: limit, .. } => *limit = milliseconds,
+            _ => unreachable!(),
+        }
+        let reply = entry.host.invoke(&request)?;
+        if reply.value != 258 || deadline.is_some_and(|end| Instant::now() >= end) {
+            return Ok(Some(reply));
+        }
+    }
+}
+
 unsafe extern "system" fn start(pointer: *mut c_void) -> u32 {
     // SAFETY: CreateThread receives one Box ownership; callback executes once.
     let mut entry = unsafe { Box::from_raw(pointer as *mut Entry) };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u32> {
-        loop {
+        while !entry.stopping.load(Ordering::Acquire) {
             match entry.process.advance(&mut entry.context)? {
                 Suspension::Yielded => std::thread::yield_now(),
                 Suspension::Stopped => return Ok(entry.context.result()),
@@ -101,12 +141,15 @@ unsafe extern "system" fn start(pointer: *mut c_void) -> u32 {
                         )?;
                         return Ok(code);
                     }
-                    let reply = entry.host.invoke(&pending.request)?;
+                    let Some(reply) = invoke_worker(&mut entry, &pending.request)? else { break };
+                    if entry.stopping.load(Ordering::Acquire) { break; }
                     record(&entry.trace, &pending.request, &reply)?;
                     entry.process.complete(&mut entry.context, pending, reply)?;
                 }
             }
         }
+        entry.host.worker_failed("Session shutdown");
+        Ok(0)
     }))
     .unwrap_or_else(|_| Err("Panic in native AOT thread".into()));
     if let Err(message)=&result {
@@ -164,6 +207,7 @@ impl NativeThreads {
         context: Context,
         host: Box<dyn Host + Send>,
     ) -> Result<CreateOutcome> {
+        self.reap_retired();
         let slot = context.slot()?;
         if self.threads.len() >= 16 || self.next >= 0x1000000 {
             process.retire_context_slot(slot)?;
@@ -187,6 +231,7 @@ impl NativeThreads {
             slot,
             process,
             context,
+            stopping: self.stopping.clone(),
             host,
             outcome: outcome.clone(),
         });
@@ -252,22 +297,44 @@ impl NativeThreads {
             .threads
             .remove(&token)
             .ok_or("Unknown/released native AOT thread")?;
-        if unsafe { CloseHandle(thread.pointer as _) } == 0 {
-            self.threads.insert(token, thread);
-            return Err("Native thread close failed".into());
-        }
+        // Release the guest token immediately but retain the OS handle
+        // until the worker has released its VM and audio leases.
+        self.retired.push(thread.pointer);
+        self.reap_retired();
         if let Some(trace) = thread.trace {
             self.completed.push(trace);
         }
         Ok(())
     }
+
+    fn reap_retired(&mut self) {
+        self.retired.retain(|&handle| {
+            if unsafe { WaitForSingleObject(handle as _, 0) } == 0 {
+                unsafe { CloseHandle(handle as _) };
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    pub(crate) fn shutdown(&mut self) -> Result<()> {
+        self.stopping.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        for handle in self.threads.values().map(|thread| thread.pointer).chain(self.retired.iter().copied()) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if unsafe { WaitForSingleObject(handle as _, remaining.as_millis() as u32) } != 0 {
+                return Err("Timed out releasing a native x86 worker during shutdown".into());
+            }
+        }
+        self.reap_retired();
+        Ok(())
+    }
 }
 impl Drop for NativeThreads {
     fn drop(&mut self) {
-        for thread in self.threads.values() {
-            unsafe {
-                CloseHandle(thread.pointer as _);
-            }
+        for handle in self.threads.values().map(|thread| thread.pointer).chain(self.retired.iter().copied()) {
+            unsafe { CloseHandle(handle as _) };
         }
     }
 }
@@ -407,6 +474,41 @@ mod tests {
             _ => Err("Unknown wait worker".into()),
         }
     }
+    #[test]
+    fn shutdown_joins_blocked_worker_after_guest_closes_its_handle() {
+        use rbo_runtime::{image::Import, shared::SharedMachine, Request};
+        use std::sync::mpsc;
+
+        struct WaitingHost(Option<mpsc::Sender<()>>);
+        impl Host for WaitingHost {
+            fn invoke(&mut self, request: &Request) -> Result<rbo_runtime::services::Reply> {
+                let Request::WaitForSingle { milliseconds, .. } = request else {
+                    return Err("Unexpected request in shutdown fixture".into());
+                };
+                if let Some(ready) = self.0.take() {
+                    ready.send(()).map_err(|error| error.to_string())?;
+                }
+                std::thread::sleep(Duration::from_millis((*milliseconds).into()));
+                Ok(rbo_runtime::services::Reply::value(258))
+            }
+        }
+        let imports = vec![Import {
+            stub: 0x20000000, slot: 0, library: "KERNEL32.dll".into(),
+            name: Some("WaitForSingleObject".into()), ordinal: None,
+        }];
+        let machine = SharedMachine::new(Machine::from_image(Memory::default(), imports, b"", false).unwrap());
+        let process = Arc::new(Process::from_shared(machine.clone(), waiting_worker));
+        let context = process.create_context(0, 0x402000, 1).unwrap();
+        let (ready, waiting) = mpsc::channel();
+        let mut threads = NativeThreads::default();
+        let (token, _) = threads.create(process, context, Box::new(WaitingHost(Some(ready)))).unwrap();
+        waiting.recv_timeout(Duration::from_secs(1)).unwrap();
+        threads.close(token).unwrap();
+        assert!(!threads.owns(token));
+        threads.shutdown().unwrap();
+        assert!(machine.try_into_inner().is_ok());
+    }
+
     #[test]
     fn native_thread_host_waits_on_event_shared_with_main_host() {
         use rbo_runtime::{image::Import, Request};

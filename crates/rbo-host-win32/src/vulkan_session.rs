@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 pub(super) struct State {
     memory_report:Option<std::time::Instant>,
     textures: BTreeMap<u32, Texture>,
+    // Only the current, never-bound atlas may have outstanding writes.
+    pending_upload: Option<u32>,
     lock: Option<(u32, u32, Option<String>)>,
     pub(super) initial: u32,
     device: u32,
@@ -18,6 +20,7 @@ pub(super) struct State {
 struct Texture {
     descriptor: Vec<u8>,
     pixels: Vec<u8>,
+    uploaded: bool,
     pitch: u32,
 }
 fn word(d: &[u8], i: usize) -> u32 {
@@ -60,29 +63,90 @@ fn rgba(t: &Texture) -> Result<Vec<u8>> {
         return Err("Vulkan RGB texture bit count".into());
     }
     let masks = [word(d, 88), word(d, 92), word(d, 96), word(d, 100)];
-    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
-    for y in 0..h {
-        for x in 0..w {
-            let i = (y * t.pitch + x * (bits / 8)) as usize;
-            let v = if bits == 16 {
-                u16::from_le_bytes(t.pixels[i..i + 2].try_into().unwrap()) as u32
-            } else {
-                word(&t.pixels, i)
-            };
-            for (c, m) in masks.iter().enumerate() {
-                out.push(if *m == 0 {
-                    if c == 3 {
-                        255
-                    } else {
-                        0
-                    }
+    let row_bytes = w as usize * 4;
+    let mut out = vec![0; row_bytes * h as usize];
+    if row_bytes == 0 || h == 0 {
+        return Ok(out);
+    }
+    // Specialize common byte layouts and 16-bit masks once per image.
+    // Same integer rounding as the generic path, including one-bit alpha.
+    let table = if bits == 16 {
+        type Lookup = std::sync::OnceLock<Box<[[u8; 4]]>>;
+        static RGB565: Lookup = Lookup::new();
+        static RGB555: Lookup = Lookup::new();
+        static ARGB1555: Lookup = Lookup::new();
+        static ARGB4444: Lookup = Lookup::new();
+        let slot = match masks {
+            [0xf800, 0x7e0, 0x1f, 0] => Some(&RGB565),
+            [0x7c00, 0x3e0, 0x1f, 0] => Some(&RGB555),
+            [0x7c00, 0x3e0, 0x1f, 0x8000] => Some(&ARGB1555),
+            [0xf00, 0xf0, 0xf, 0xf000] => Some(&ARGB4444),
+            _ => None,
+        };
+        slot.map(|slot| slot.get_or_init(|| {
+            (0..=65535u32).map(|value| masks.map(|mask| {
+                if mask == 0 { return 255; }
+                let shift = mask.trailing_zeros();
+                let max = mask >> shift;
+                ((((value & mask) >> shift) * 255 + max / 2) / max) as u8
+            })).collect::<Vec<_>>().into_boxed_slice()
+        }).as_ref())
+    } else { None };
+    let channels = masks.map(|mask| {
+        let shift = mask.trailing_zeros();
+        (mask, shift, mask.checked_shr(shift).unwrap_or(0))
+    });
+    let decode_rows = |first_row: usize, output: &mut [u8]| {
+        for (row, dest) in output.chunks_exact_mut(row_bytes).enumerate() {
+            let start = (first_row + row) * t.pitch as usize;
+            let pixel_bytes = (bits / 8) as usize;
+            let source = &t.pixels[start..start + w as usize * pixel_bytes];
+            if let Some(table) = table {
+                for (pixel, dst) in source.chunks_exact(2).zip(dest.chunks_exact_mut(4)) {
+                    dst.copy_from_slice(&table[u16::from_le_bytes([pixel[0], pixel[1]]) as usize]);
+                }
+                continue;
+            }
+            if bits == 32 && matches!(masks, [0xff0000, 0xff00, 0xff, 0 | 0xff000000]) {
+                for (pixel, dst) in source.chunks_exact(4).zip(dest.chunks_exact_mut(4)) {
+                    let alpha = if masks[3] == 0 { 255 } else { pixel[3] };
+                    dst.copy_from_slice(&[pixel[2], pixel[1], pixel[0], alpha]);
+                }
+                continue;
+            }
+            for (pixel, dest) in source.chunks_exact(pixel_bytes).zip(dest.chunks_exact_mut(4)) {
+                let value = if bits == 16 {
+                    u16::from_le_bytes(pixel.try_into().unwrap()) as u32
                 } else {
-                    let shift = m.trailing_zeros();
-                    let max = *m >> shift;
-                    ((((v & m) >> shift) * 255 + max / 2) / max) as u8
-                });
+                    u32::from_le_bytes(pixel.try_into().unwrap())
+                };
+                for (index, &(mask, shift, max)) in channels.iter().enumerate() {
+                    dest[index] = if mask == 0 {
+                        if index == 3 { 255 } else { 0 }
+                    } else {
+                        ((((value & mask) >> shift) * 255 + max / 2) / max) as u8
+                    };
+                }
             }
         }
+    };
+    // Large uploads can amortize a worker. Each half reads the same immutable
+    // texture and writes to independent rows of the final upload buffer.
+    if out.len() >= 512 * 1024 && h >= 2 && rbo_render_vulkan::has_parallel_capacity() {
+        let middle = h as usize / 2;
+        let parallel = std::thread::scope(|scope| {
+            let (top, bottom) = out.split_at_mut(middle * row_bytes);
+            if std::thread::Builder::new().spawn_scoped(scope, || decode_rows(0, top)).is_err() {
+                return false;
+            }
+            decode_rows(middle, bottom);
+            true
+        });
+        if !parallel {
+            decode_rows(0, &mut out);
+        }
+    } else {
+        decode_rows(0, &mut out);
     }
     Ok(out)
 }
@@ -117,6 +181,21 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
     if let Some(id) = device_id {
         if !s.objects.borrow().graphics.devices.contains_key(&id) {
             return Err("Unknown/released Vulkan device".into());
+        }
+    }
+    // Loading writes an atlas in many Lock/Unlock pairs. Keep the latest
+    // pixels in its existing CPU shadow and submit once when changing surfaces
+    // or starting rendering. Never postpone an update to a resident texture.
+    if matches!(r, Request::DrawSurfaceLock { .. } | Request::Direct3DScene { .. }) {
+        let mut o = s.objects.borrow_mut();
+        let state = &mut o.graphics.vulkan;
+        if let Some(id) = state.pending_upload {
+            if !matches!(r, Request::DrawSurfaceLock { object, .. } if *object == id) {
+                let t = state.textures.get_mut(&id).ok_or("Missing pending texture")?;
+                renderer.borrow_mut().upload(id, word(&t.descriptor, 12), word(&t.descriptor, 8), &rgba(t)?)?;
+                t.uploaded = true;
+                state.pending_upload = None;
+            }
         }
     }
     let result = match r {
@@ -191,8 +270,9 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 descriptor: descriptor.clone(),
                 pixels: vec![0; pitch as usize * h as usize],
                 pitch,
+                // A newly created texture is often overwritten before its first bind.
+                uploaded: false,
             };
-            renderer.borrow_mut().upload(guest, w, h, &rgba(&t)?)?;
             s.objects
                 .borrow_mut()
                 .graphics
@@ -233,13 +313,12 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 .textures
                 .contains_key(object) =>
         {
-            let (w, h, bytes) = {
-                let mut o = s.objects.borrow_mut();
-                let t = o.graphics.vulkan.textures.get_mut(object).unwrap();
-                t.pixels.fill(0);
-                (word(&t.descriptor, 12), word(&t.descriptor, 8), rgba(t)?)
-            };
-            renderer.borrow_mut().upload(*object, w, h, &bytes)?;
+            let mut o = s.objects.borrow_mut();
+            let t = o.graphics.vulkan.textures.get_mut(object).unwrap();
+            t.pixels.fill(0);
+            if t.uploaded {
+                renderer.borrow_mut().upload(*object, word(&t.descriptor, 12), word(&t.descriptor, 8), &rgba(t)?)?;
+            }
             Reply::value(0)
         }
         Request::DrawSurfaceRelease { object }
@@ -261,12 +340,14 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 return Err("Release of locked Vulkan texture".into());
             }
             renderer.borrow_mut().release_texture(*object);
-            s.objects
-                .borrow_mut()
-                .graphics
-                .vulkan
-                .textures
-                .remove(object);
+            {
+                let mut o = s.objects.borrow_mut();
+                let state = &mut o.graphics.vulkan;
+                if state.pending_upload == Some(*object) {
+                    state.pending_upload = None;
+                }
+                state.textures.remove(object);
+            }
             // The texture and its binding are gone; retire the guest identity
             // as well, so a long session does not exhaust the bounded pool.
             let mut reply=Reply::value(0);
@@ -317,7 +398,16 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 .borrow()
                 .memory
                 .validate_write(*destination, 124)?;
-            s.machine.borrow_mut().memory.map_texture_lock(&bytes)?;
+            // Preserve SHA-256 for readbacks, landscape fingerprints, large
+            // surfaces and all differential probes. The live bridge compares
+            // ordinary writes byte-for-byte across the suspension instead.
+            if s.manual_menu && !readback && bytes.len() <= 1024 * 1024
+                && (word(&desc, 12), word(&desc, 8)) != (2048, 1024)
+            {
+                s.machine.borrow_mut().memory.map_local_texture_lock(*object, &bytes)?;
+            } else {
+                s.machine.borrow_mut().memory.map_texture_lock(&bytes)?;
+            }
             s.objects.borrow_mut().graphics.vulkan.lock = Some((*object, bytes.len() as u32, hash));
             let mut reply = Reply::with_bytes(0, *destination, desc);
             reply.writes.push(Write {
@@ -326,7 +416,8 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             });
             reply
         }
-        Request::DrawSurfaceUnlock { object, sha256 } => {
+        Request::DrawSurfaceUnlock { object, .. }
+        | Request::DrawSurfaceUnlockLocal { object, .. } => {
             let (locked, length, readback) = s
                 .objects
                 .borrow()
@@ -338,34 +429,56 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             if locked != *object {
                 return Err("Vulkan unlock identity mismatch".into());
             }
-            let pixels = s
-                .machine
-                .borrow()
-                .memory
-                .read(rbo_runtime::memory::TEXTURE_LOCK_SHADOW, length as usize)?
-                .to_vec();
-            if rbo_runtime::image::digest(&pixels) != *sha256
-                || readback.as_ref().is_some_and(|v| v != sha256)
-            {
-                return Err("Vulkan unlock digest mismatch/readback modified".into());
+            let machine = s.machine.borrow();
+            let pixels = machine.memory.read(rbo_runtime::memory::TEXTURE_LOCK_SHADOW, length as usize)?;
+            if machine.memory.texture_lock_bytes()?.len() != pixels.len() {
+                return Err("Vulkan unlock length mismatch".into());
             }
+            let digest = match r {
+                Request::DrawSurfaceUnlockLocal { snapshot, .. } => {
+                    if !s.manual_menu || readback.is_some() || !machine.memory.is_local_texture(*object)
+                        || !snapshot.matches(pixels)
+                    {
+                        return Err("Local texture changed across Unlock".into());
+                    }
+                    None
+                }
+                Request::DrawSurfaceUnlock { sha256, .. } => {
+                    if machine.memory.texture_lock_digest()? != sha256.as_str()
+                        || readback.as_ref().is_some_and(|v| v != sha256)
+                    {
+                        return Err("Vulkan unlock digest mismatch/readback modified".into());
+                    }
+                    Some(sha256.as_str())
+                }
+                _ => unreachable!(),
+            };
             if readback.is_none() {
-                let (w, h, bytes) = {
-                    let mut o = s.objects.borrow_mut();
-                    let t = o
-                        .graphics
-                        .vulkan
-                        .textures
-                        .get_mut(object)
-                        .ok_or("Texture released during Lock")?;
-                    t.pixels = pixels;
-                    (word(&t.descriptor, 12), word(&t.descriptor, 8), rgba(t)?)
-                };
-                renderer.borrow_mut().upload(*object, w, h, &bytes)?;
-                let eligible=stage02_landscape(w,h,sha256)||stage02_landscape_sample(w,h,&bytes);
-                renderer.borrow_mut().landscape_edges(*object,eligible);
-                if eligible{eprintln!("RBO_VISUAL Stage2 original landscape identified: texture={object} width={w} height={h}");}
+                let mut o = s.objects.borrow_mut();
+                let state = &mut o.graphics.vulkan;
+                let t = state.textures.get_mut(object).ok_or("Texture released during Lock")?;
+                if pixels.len() != t.pixels.len() {
+                    return Err("Texture shadow size changed".into());
+                }
+                t.pixels.copy_from_slice(pixels);
+                let (w, h) = (word(&t.descriptor, 12), word(&t.descriptor, 8));
+                // Landscape recognition needs this exact Unlock's digest.
+                if !t.uploaded && (w, h) != (2048, 1024) {
+                    state.pending_upload = Some(*object);
+                } else {
+                    let bytes = rgba(t)?;
+                    let mut render = renderer.borrow_mut();
+                    render.upload(*object, w, h, &bytes)?;
+                    t.uploaded = true;
+                    let eligible = digest.is_some_and(|sha| stage02_landscape(w, h, sha))
+                        || stage02_landscape_sample(w, h, &bytes);
+                    render.landscape_edges(*object, eligible);
+                    if eligible {
+                        eprintln!("RBO_VISUAL Stage2 original landscape identified: texture={object} width={w} height={h}");
+                    }
+                }
             }
+            drop(machine);
             s.machine.borrow_mut().memory.unmap_texture_lock(length)?;
             s.objects.borrow_mut().graphics.vulkan.lock = None;
             Reply::value(0)
@@ -402,6 +515,20 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             Reply::value(0)
         }
         Request::Direct3DBindTexture { texture, .. } => {
+            // Preserve the zero surface (including opaque formats) when bound
+            // before the first Unlock. All subsequent uploads remain ordered.
+            let mut o = s.objects.borrow_mut();
+            let state = &mut o.graphics.vulkan;
+            if let Some(t) = state.textures.get_mut(texture) {
+                if !t.uploaded {
+                    renderer.borrow_mut().upload(*texture, word(&t.descriptor, 12), word(&t.descriptor, 8), &rgba(t)?)?;
+                    t.uploaded = true;
+                    if state.pending_upload == Some(*texture) {
+                        state.pending_upload = None;
+                    }
+                }
+            }
+            drop(o);
             renderer.borrow_mut().bind_texture(Some(*texture))?;
             Reply::value(0)
         }
@@ -527,7 +654,17 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 let mut o = s.objects.borrow_mut();
                 o.graphics.present_count += 1;
                 let now=std::time::Instant::now();
-                if o.graphics.vulkan.memory_report.is_none_or(|last|now.duration_since(last).as_secs()>=10){o.graphics.vulkan.memory_report=Some(now);crate::session_metrics::native_memory();}
+                let load_sample = o.metrics.awaiting_first_present();
+                if load_sample || o.graphics.vulkan.memory_report.is_none_or(|last| now.duration_since(last).as_secs() >= 10) {
+                    o.graphics.vulkan.memory_report = Some(now);
+                    crate::session_metrics::native_memory();
+                    if load_sample {
+                        use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+                        let last_error = unsafe { GetLastError() };
+                        renderer.borrow().log_storage();
+                        unsafe { SetLastError(last_error) };
+                    }
+                }
                 o.metrics.set_minimized(false,now);
                 o.metrics.presented(now);
                 o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
@@ -592,6 +729,7 @@ mod tests {
             descriptor,
             pixels,
             pitch: 8,
+            uploaded: false,
         }
     }
     #[test]
@@ -619,6 +757,27 @@ mod tests {
                 rgba(&texture(bits, masks, value)).unwrap(),
                 expected.repeat(2)
             );
+        }
+    }
+    #[test]
+    fn large_texture_preserves_odd_rows_and_pitch_across_worker_boundary() {
+        let mut image = texture(16, [0xf800, 0x7e0, 0x1f, 0], 0);
+        let (width, height) = (513_u32, 257_u32);
+        image.descriptor[8..12].copy_from_slice(&height.to_le_bytes());
+        image.descriptor[12..16].copy_from_slice(&width.to_le_bytes());
+        image.pitch = width * 2 + 6;
+        image.pixels = vec![0xa5; (image.pitch * height) as usize];
+        for (y, row) in image.pixels.chunks_exact_mut(image.pitch as usize).enumerate() {
+            let bits = if y % 2 == 0 { 0xf800_u16 } else { 0x1f_u16 };
+            for pixel in row[..width as usize * 2].chunks_exact_mut(2) {
+                pixel.copy_from_slice(&bits.to_le_bytes());
+            }
+        }
+        let output = rgba(&image).unwrap();
+        assert_eq!(output.len(), (width * height * 4) as usize);
+        for (y, row) in output.chunks_exact(width as usize * 4).enumerate() {
+            let expected = if y % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] };
+            assert!(row.chunks_exact(4).all(|pixel| pixel == expected));
         }
     }
     #[test]
@@ -662,6 +821,43 @@ mod tests {
         assert_eq!(s.objects.borrow().free_com.len(),1);
         assert!(s.objects.borrow().graphics.vulkan.textures.is_empty());
     }
+    #[test]
+    fn local_unlock_checks_every_byte_and_keeps_the_lock_on_mismatch() {
+        let mut s = super::super::tests::session();
+        s.manual_menu = true;
+        let adapter = super::super::d3d9_adapter::Adapter::new().unwrap();
+        s.objects.borrow_mut().graphics.modern = Some(std::rc::Rc::new(adapter));
+        let object = super::super::super::reserve_com_object(&s).unwrap();
+        s.objects.borrow_mut().graphics.vulkan.textures.insert(
+            object, texture(32, [0xff0000, 0xff00, 0xff, 0xff000000], 0));
+        let destination = rbo_runtime::machine::STACK_BASE;
+        let lock = Request::DrawSurfaceLock { object, destination, flags: 0x4800 };
+        invoke(&s, &lock).unwrap().unwrap();
+        let shadow = rbo_runtime::memory::TEXTURE_LOCK_SHADOW;
+        let (unlock, cleanup) = {
+            let mut m = s.machine.borrow_mut();
+            let sp = m.regs[4];
+            m.memory.write32(sp + 4, object).unwrap();
+            m.memory.write32(sp + 8, 0).unwrap();
+            m.memory.write8(shadow + 15, 77).unwrap();
+            rbo_runtime::services::import_request(
+                &m, "RBOCOM", Some("IDirectDrawSurface7::Unlock")).unwrap()
+        };
+        assert_eq!(cleanup, 8);
+        assert!(matches!(&unlock, Request::DrawSurfaceUnlockLocal { .. }));
+        for pos in [0, 8, 15] {
+            let old = s.machine.borrow().memory.read8(shadow + pos).unwrap();
+            s.machine.borrow_mut().memory.write8(shadow + pos, old ^ 1).unwrap();
+            assert!(invoke(&s, &unlock).is_err());
+            s.machine.borrow_mut().memory.write8(shadow + pos, old).unwrap();
+        }
+        invoke(&s, &unlock).unwrap().unwrap();
+        assert_eq!(s.objects.borrow().graphics.vulkan.textures[&object].pixels[15], 77);
+        assert!(!s.machine.borrow().memory.is_local_texture(object));
+        assert!(invoke(&s, &unlock).is_err());
+        invoke(&s, &Request::DrawSurfaceRelease { object }).unwrap();
+    }
+
     #[test]
     fn vulkan_lock_upload_checks_hash_identity_and_retires_shadow() {
         let s = super::super::tests::session();
@@ -722,7 +918,21 @@ mod tests {
             s.objects.borrow().graphics.vulkan.textures[&object].pixels[..4],
             [10, 20, 30, 128]
         );
+        assert_eq!(s.objects.borrow().graphics.vulkan.pending_upload, Some(object));
+        invoke(&s, &request).unwrap();
+        let shadow = rbo_runtime::memory::TEXTURE_LOCK_SHADOW;
+        let hash = {
+            let mut m = s.machine.borrow_mut();
+            assert_eq!(m.memory.read(shadow, 4).unwrap(), &[10, 20, 30, 128]);
+            m.memory.write(shadow + 4, &[1, 2, 3, 4]).unwrap();
+            rbo_runtime::image::digest(m.memory.read(shadow, 16).unwrap())
+        };
+        invoke(&s, &Request::DrawSurfaceUnlock { object, sha256: hash }).unwrap();
+        assert!(!s.objects.borrow().graphics.vulkan.textures[&object].uploaded);
+        assert_eq!(s.objects.borrow().graphics.vulkan.textures[&object].pixels[..8],
+            [10, 20, 30, 128, 1, 2, 3, 4]);
         invoke(&s, &Request::DrawSurfaceRelease { object }).unwrap();
+        assert_eq!(s.objects.borrow().graphics.vulkan.pending_upload, None);
         assert!(s.objects.borrow().graphics.vulkan.textures.is_empty());
     }
 }

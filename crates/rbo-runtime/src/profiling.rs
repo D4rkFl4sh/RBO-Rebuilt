@@ -8,6 +8,7 @@ pub(crate) struct Profiler {
     blocks: u64,
     samples: BTreeMap<u32, (u64, u128)>,
     dots: [u64; 2],
+    loading: Option<BTreeMap<u32, (u64, u128)>>,
 }
 impl Default for Profiler {
     fn default() -> Self {
@@ -18,12 +19,30 @@ impl Default for Profiler {
             blocks: 0,
             samples: BTreeMap::new(),
             dots: [0; 2],
+            loading: None,
         }
     }
 }
 impl Profiler {
+    pub fn load_boundary(&mut self, begin: bool, scene: u32) {
+        if begin {
+            self.loading = Some(BTreeMap::new());
+        } else if let Some(samples) = self.loading.take() {
+            let mut rows: Vec<_> = samples.iter().collect();
+            top_samples(&mut rows);
+            let top: Vec<_> = rows.into_iter().map(|(pc,(n,ns))| format!("{pc:08x}:{n}:{ns}")).collect();
+            rbo_diagnostics::line(format_args!(
+                "RBO_PROFILE init_blocks scene_id={} samples={} top_pc_count_sample_ns={:?}",
+                scene, samples.values().map(|v| v.0).sum::<u64>(), top));
+        }
+    }
     pub fn dot_counts(&self) -> [u64; 2] {
         self.dots
+    }
+    #[inline]
+    pub fn dot_hits(&mut self, count: u64) {
+        self.dots[0] += count;
+        self.dots[1] += count;
     }
     #[inline]
     pub fn dot(&mut self, hit: bool) {
@@ -49,6 +68,13 @@ impl Profiler {
     }
     pub fn end(&mut self, pc: u32, start: Instant) {
         let ns = start.elapsed().as_nanos();
+        if let Some(samples) = &mut self.loading {
+            if samples.len() < 4096 || samples.contains_key(&pc) {
+                let entry = samples.entry(pc).or_default();
+                entry.0 += 1;
+                entry.1 += ns;
+            }
+        }
         if self.samples.len() < 4096 || self.samples.contains_key(&pc) {
             let v = self.samples.entry(pc).or_default();
             v.0 += 1;
@@ -78,6 +104,19 @@ fn top_samples(rows:&mut Vec<(&u32,&(u64,u128))>){
     rows.sort_unstable_by_key(key);
 }
 #[cfg(test)]mod tests{
+    #[test]
+    fn grouped_products_preserve_counts() {
+        let mut grouped = super::Profiler::default();
+        let mut scalar = super::Profiler::default();
+        for count in [2, 9, 16, 9] {
+            grouped.dot(false);
+            scalar.dot(false);
+            grouped.dot_hits(count);
+            for _ in 0..count { scalar.dot(true); }
+            assert_eq!(grouped.dot_counts(), scalar.dot_counts());
+        }
+    }
+
  use super::*;
  #[test]fn partial_profile_sort_matches_full_stable_sort_including_ties(){
   for count in[0,1,15,16,17,100,4096]{

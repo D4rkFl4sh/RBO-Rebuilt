@@ -1493,6 +1493,9 @@
     Function { start: 0x00433ea0, end: 0x00433ebe, group: "stage1_initialization", name: "dependency_00433ea0" },
     Function { start: 0x00433ee0, end: 0x00433f4c, group: "stage1_initialization", name: "dependency_00433ee0" },
     Function { start: 0x004341f0, end: 0x00434299, group: "stage1_initialization", name: "dependency_004341f0" },
+    // 0043449E alternate input path: increment the source counter and
+    // tail-dispatch to the existing 004341F0 helper with the caller frame.
+    Function { start: 0x004342a0, end: 0x004342ab, group: "stage1_initialization", name: "advance_counter_004342a0" },
     Function { start: 0x00434300, end: 0x0043432c, group: "stage1_initialization", name: "dependency_00434300" },
     Function { start: 0x00434330, end: 0x00434348, group: "stage1_initialization", name: "dependency_00434330" },
     Function { start: 0x00434540, end: 0x004348b3, group: "stage1_initialization", name: "dependency_00434540" },

@@ -1,4 +1,5 @@
 mod auth;
+mod delta;
 
 use std::{
     collections::BTreeSet,
@@ -181,10 +182,17 @@ impl Drop for Staging {
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [command, source, store, key, installed, launcher] = args.as_slice() else {
+    if let [cmd, base, target, output] = args.as_slice() {
+        if cmd == "make-delta" {
+            return delta::create(Path::new(base), Path::new(target), Path::new(output));
+        }
+    }
+    let [command, source, store, key, installed, launcher, extra @ ..] = args.as_slice() else {
         return Err("usage: rbo-update stage <local-source> <local-store> <trusted-key-blob> <installed-sequence> <launcher-version>".into());
     };
-    if command != "stage" {
+    if !matches!(command.to_str(), Some("inspect" | "rebuild" | "stage"))
+        || extra.len() != usize::from(command == "rebuild")
+    {
         return Err("Expected the stage command".into());
     }
     let source = Path::new(source);
@@ -205,6 +213,26 @@ fn run() -> Result<(), String> {
             .to_str()
             .ok_or("Invalid installed launcher version")?,
     )?;
+    if command != "stage" {
+        let [file] = manifest.files.as_slice() else {
+            return Err("Expected one core patch".into());
+        };
+        if file.name != "core.patch" || file.component != "core" || !manifest.rebuild_required {
+            return Err("Only local core rebuilds are supported".into());
+        }
+        if command == "inspect" {
+            println!(
+                "{}",
+                serde_json::json!({"sequence":manifest.sequence,"size":file.size,"version":manifest.version,"commit":manifest.source_commit})
+            );
+            return Ok(());
+        }
+        let patch = source.join("core.patch");
+        if fs::metadata(&patch).map_err(|e| e.to_string())?.len() != file.size {
+            return Err("Wrong patch length".into());
+        }
+        return delta::rebuild(Path::new(store), &patch, &file.sha256, Path::new(&extra[0]));
+    }
     let store = Path::new(store)
         .canonicalize()
         .map_err(|err| err.to_string())?;

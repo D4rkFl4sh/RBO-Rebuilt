@@ -1,10 +1,13 @@
 """Assemble a personal portable package; original data is read-only input."""
 import argparse
+import tomllib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
+import subprocess
 
 
 def read(path):
@@ -29,21 +32,156 @@ def character_exports(profile,config):
             regular(source);result.append((source.name,source))
     return result
 
+def portable_ui(root):
+    ui=(root/'scripts/rbo_launcher.ps1').read_text(encoding='utf-8-sig')
+    needle="$store=Join-Path $root 'out/launcher'"
+    if ui.count(needle)!=1:raise ValueError('Launcher storage contract changed')
+    ui=ui.replace(needle,"$store=Join-Path $root 'UserData'")
+    start=ui.index('$results.Add_Click({');end=ui.index('$manage=New-Object',start)
+    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Los logs estan desactivados.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No hay registros en esta ubicacion.'}}else{$status.Text='Todavia no hay una prueba terminada.'}})
+'''+ui[end:]
+    ui=ui.replace("$manage.Text='Builds'","$manage.Text='Actualizar'").replace("'rbo_builder.ps1'","'tester_dialog.ps1'")
+    if "tester_dialog.ps1" not in ui or "rbo_builder.ps1" in ui:raise ValueError("Portable launcher role mismatch")
+    version_lookup = "    & (Join-Path $PSScriptRoot 'project_version.ps1') -SelectedBuild"
+    if ui.count(version_lookup) != 1:
+        raise ValueError('Launcher version contract changed')
+    ui = ui.replace(version_lookup, """    . (Join-Path $PSScriptRoot 'tester_update.ps1')
+    $package = Get-Content -LiteralPath (Join-Path $root 'portable-package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    (Get-RboActiveCore $root $package).version""")
+    # Existing installations receive the signed UI, not a replacement runner.
+    # Only normalize a legacy directory created during this launch.
+    before = " $runner=Join-Path $PSScriptRoot 'run_current_test.ps1'"
+    after = '$code=$script:process.ExitCode;'
+    if ui.count(before) != 1 or ui.count(after) != 1:
+        raise ValueError('Launcher session hooks changed')
+    ui = ui.replace(before, " $script:logStart=[DateTime]::UtcNow.AddSeconds(-2)\n" + before)
+    ui = ui.replace(after, after + "if($logs.Checked){Complete-RboLogName $store $script:logStart};")
+    return ui.replace('$timer=New-Object Windows.Forms.Timer;', LEGACY_LOG_NAME + '\n$timer=New-Object Windows.Forms.Timer;')
+
+
+LEGACY_LOG_NAME = r"""
+function Complete-RboLogName([string]$store, [datetime]$since) {
+    try {
+        $pointer = Join-Path $store 'last-result.path'
+        $relative = [IO.File]::ReadAllText($pointer).Trim()
+        if ($relative -cnotmatch '^UserData/Logs/run-([0-9]{8}-[0-9]{6}-[a-f0-9]{8})$') { return }
+        $suffix = $Matches[1]
+        $logsDir = Join-Path $store 'Logs'
+        $old = Join-Path $logsDir ('run-' + $suffix)
+        $manifest = Join-Path $old 'run-manifest.json'
+        if ([IO.File]::GetLastWriteTimeUtc($manifest) -lt $since) { return }
+        foreach ($item in @($store, $logsDir, $old, $manifest)) {
+            if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) { return }
+        }
+        $version = [string]([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).core_version
+        if ($version -notmatch '^[0-9][a-zA-Z0-9._-]{0,63}$') { return }
+        $leaf = "run-v$version-$suffix"
+        $new = Join-Path $logsDir $leaf
+        if ([IO.Directory]::Exists($new)) { return }
+        [IO.Directory]::Move($old, $new)
+        try {
+            [IO.File]::WriteAllText($pointer, "UserData/Logs/$leaf", [Text.UTF8Encoding]::new($false))
+        } catch {
+            [IO.Directory]::Move($new, $old)
+            throw
+        }
+    } catch {
+        # Log maintenance must never change the game exit status.
+        Write-Verbose $_.Exception.Message
+    }
+}
+"""
+
+
+def update_channel(root,dest):
+    channel=root/'.updates/testing'
+    if channel.exists():
+        policy=read(channel/'update-policy.json')
+        if set(policy)!={'endpoint'} or not isinstance(policy['endpoint'],str):raise ValueError('Only an endpoint may be packaged')
+        from urllib.parse import urlsplit
+        url=urlsplit(policy['endpoint'])
+        if url.scheme!='https' or not url.hostname or url.username is not None or url.query or url.fragment:raise ValueError('Expected a credential-free HTTPS endpoint')
+        key=channel/'update-public.blob'
+        if key.stat().st_size!=72:raise ValueError('Expected a P-256 public key')
+        if key.read_bytes()[:8]!=b'ECS1\x20\0\0\0':raise ValueError('Invalid public key header')
+        return key,policy
+    elif (dest/'Updater/update-policy.json').exists():
+        raise ValueError('Restore the trusted channel settings before refreshing this enrolled package')
+    return None
+
+
+GITHUB_TESTING_ORIGIN = 'https://github.com/D4rkFl4sh/RBO-Native-Updates'
+
+TESTER_PUBLIC = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILvzJV7tsDTV9QATgGXhzDnhUCT+vwcrWNIfqZYVEbRH'
+
+def shared_tester_key(root):
+    # Only an explicitly provisioned, read-only Testing identity may be bundled.
+    key = root / '.updates/testing/shared_ed25519'
+    if not key.exists():
+        raise ValueError('Falta la clave privada compartida de testers en .updates/testing/shared_ed25519.')
+    if key.is_symlink() or not key.is_file() or key.stat().st_nlink != 1:
+        raise ValueError('Se requiere un archivo de clave de testers independiente.')
+    tool = Path(os.environ['WINDIR']) / 'System32/OpenSSH/ssh-keygen.exe'
+    result = subprocess.run([tool, '-y', '-P', '', '-f', key], capture_output=True, timeout=10)
+    if result.returncode or result.stdout.split()[:2] != TESTER_PUBLIC.encode().split():
+        raise ValueError('Clave de testers incorrecta o protegida. Se requiere la identidad RBO-Testing registrada.')
+    return key
+
+
+def portable_git_root(explicit_root=None):
+    # An explicit MinGit distribution takes precedence. Git for Windows
+    # keeps its runtime relative to cmd/git.exe, so keep its full tree.
+    configured = explicit_root or os.environ.get('RBO_PORTABLE_GIT_ROOT')
+    git = shutil.which('git.exe')
+    candidates = []
+    if configured:
+        candidates.append(Path(configured))
+    else:
+        if git:
+            candidates.extend(Path(git).resolve().parents[:3])
+        for name in ('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)'):
+            if os.environ.get(name):
+                candidates.append(Path(os.environ[name]) / 'Git')
+        for package_root in {Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'WindowsApps'}:
+            candidates.extend(
+                path / 'dependencies/native/git'
+                for path in sorted(package_root.glob('OpenAI.CodexPrimaryRuntime*'), reverse=True)
+            )
+    for candidate in candidates:
+        if ((candidate / 'cmd/git.exe').is_file()
+                and (candidate / 'LICENSE.txt').is_file()
+                and any((candidate / arch / 'bin/git.exe').is_file()
+                        for arch in ('ucrt64', 'mingw64', 'clangarm64'))):
+            return candidate.resolve(strict=True)
+    raise ValueError('Configure RBO_PORTABLE_GIT_ROOT with an extracted MinGit distribution or a Git for Windows runtime.')
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--build',type=Path,required=True)
     p.add_argument('--destination',type=Path,required=True)
     p.add_argument('--update',action='store_true')
+    p.add_argument('--skip-character-export', action='store_true')
+    p.add_argument('--product-version')
+    p.add_argument('--git-root', type=Path)
     p.add_argument('--game-root',type=Path,default=Path('C:/Decompiler/Projects/RBOOG/Ragnarok Battle Offline OG'))
     a=p.parse_args();root=Path(__file__).resolve().parents[1]
     build=a.build.resolve(strict=True);dest=a.destination.absolute()
     if not build.is_relative_to(root/'out') or dest!=root/'Portable':raise ValueError('Only an ignored local build and the requested Portable folder are allowed')
     if dest.exists()and(dest.is_symlink()or(any(dest.iterdir())and not(dest/'Runtime/portable-runtime.json').is_file())):raise ValueError('Unknown existing portable folder')
+    enrollment=update_channel(root,dest)
+    git_root = portable_git_root(a.git_root) if enrollment and enrollment[1]['endpoint'] == GITHUB_TESTING_ORIGIN else None
+    shared = shared_tester_key(root) if git_root else None
     old_package=read(dest/'portable-package.json')if(dest/'portable-package.json').is_file()else None
     if old_package and not a.update:raise ValueError('Use --update to preserve UserData and refresh a known package')
     old_files={v['path']:v for v in old_package['files']}if old_package else{}
     original=a.game_root.resolve(strict=True)
     manifest=read(build/'build-manifest.json');selection=read(root/'out/launcher/current-build.json')
+    launcher_version = tomllib.loads((root / 'Cargo.toml').read_text(encoding='utf8'))['workspace']['package']['version']
+    version = a.product_version if a.product_version is not None else manifest.get('product_version', launcher_version)
+    if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version) or any(
+        len(part) > 20 or int(part) > 2**64 - 1 for part in version.split('.')
+    ):
+        raise ValueError('Invalid product version. Use three numeric components without leading zeros.')
     if digest(original/'rbo.exe')!=manifest['source_sha256']:raise ValueError('Original copy does not match the selected base executable')
     if manifest.get('portable_artifact_version')!=1:raise ValueError('Recompile current code before creating a portable package')
     if manifest['profile']!='title-frame'or manifest['source_data_policy']!='base_stage_scripts_and_stage_select_packed':raise ValueError('Unsupported source policy/profile')
@@ -97,20 +235,30 @@ def main():
         if source.is_file():copy(source,'GameData/'+source.relative_to(original).as_posix(),'game_data')
     if (original/'rbo.INI').is_file():copy(original/'rbo.INI','GameData/rbo.INI','game_data')
     copy(Path(movie['asset']),'Media/opening.avi','prepared_movie',movie['asset_sha256'])
-    ui=(root/'scripts/rbo_launcher.ps1').read_text(encoding='utf-8-sig')
-    needle="$store=Join-Path $root 'out/launcher'"
-    if ui.count(needle)!=1:raise ValueError('Launcher storage contract changed')
-    ui=ui.replace(needle,"$store=Join-Path $root 'UserData'")
-    start=ui.index('$results.Add_Click({');end=ui.index('$script:process=$null',start)
-    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Los logs estan desactivados.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No hay registros en esta ubicacion.'}}else{$status.Text='Todavia no hay una prueba terminada.'}})
-'''+ui[end:]
+    ui=portable_ui(root)
     write('scripts/rbo_launcher.ps1',ui,'launcher_script',bom=True)
+    for script in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1'):
+        copy(root/'scripts'/script,'scripts/'+script,'launcher_script')
+    copy(root/'out/update-tools/release/rbo-update.exe','Updater/rbo-update.exe','updater')
+    if enrollment:
+        key,policy=enrollment
+        copy(key,'Updater/update-public.blob','update_public_key')
+        write('Updater/update-policy.json',json.dumps(policy),'update_policy')
+    if shared:
+        copy(shared, "Updater/shared_ed25519", "tester_identity")
+        write("Updater/shared_ed25519.pub", TESTER_PUBLIC + " RBO-Testing", "tester_public")
+    if git_root:
+        for source in sorted(git_root.rglob('*')):
+            if source.is_symlink():
+                raise ValueError('Portable Git distribution contains a symbolic link')
+            if source.is_file():
+                copy(source, 'Updater/Git/' + source.relative_to(git_root).as_posix(), 'updater_git')
     copy(root/'scripts/session_process.ps1','scripts/session_process.ps1','launcher_script')
     write('scripts/run_current_test.ps1',(root/'scripts/portable_runner.ps1').read_text(encoding='utf-8-sig'),'launcher_script',bom=True)
     write('Verify-Portable.ps1','''param([switch]$Full)
 $ErrorActionPreference='Stop'
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable-package.json') -Raw -Encoding UTF8|ConvertFrom-Json
-foreach($file in $manifest.files){$path=Join-Path $PSScriptRoot $file.path;if(-not(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -ne $file.bytes){throw ('Archivo incompleto: '+$file.path)};if($Full -or $file.category -in @('runtime','launcher','vc_runtime')){if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.sha256){throw ('Archivo cambiado: '+$file.path)}}}
+foreach($file in $manifest.files){$path=Join-Path $PSScriptRoot $file.path;if(-not(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -ne $file.bytes){throw ('Archivo incompleto: '+$file.path)};if($Full -or $file.category -in @('runtime','launcher','vc_runtime','updater_git')){if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.sha256){throw ('Archivo cambiado: '+$file.path)}}}
 Write-Output ('Paquete verificado: '+$manifest.files.Count+' archivos. Los guardados y preferencias son independientes.')
 ''','verification_script',bom=True)
     for name in ['LICENSE','THIRD_PARTY_NOTICES.md']:
@@ -125,11 +273,14 @@ el EXE. Las rutas se calculan al iniciar y se adaptan a la letra de la unidad.
 
 UserData contiene tus preferencias y partidas; conserva esta carpeta al actualizar.
 Puedes activar o desactivar los logs en el launcher. Los registros estan en UserData/Logs y las copias de partidas en UserData/SaveBackups.
+Para actualizar desde GitHub usa el Git incluido en el paquete y el Cliente OpenSSH de Windows.
+Pulsa Actualizar para buscar e instalar actualizaciones. Si falta acceso, contacta al administrador.
+No redistribuyas el paquete ni su clave.
 El launcher permite elegir resolucion, controles, volumen, modo de ventana y pausa.
 Para4:3 directo, desactiva16:9 nativo y selecciona, por ejemplo,1280x960.
 
 GameData contiene una copia personal de tus recursos originales. El juego que
-se ejecuta es Runtime/rbo-bounded-init.exe, compilado en Rust; no se incluye ni
+se ejecuta es la base local o su actualizacion verificada. No se incluye ni
 se ejecuta el rbo.exe original. El opening validado esta en Media/opening.avi.
 Vulkan es la API predeterminada. Tambien puedes elegir Direct3D 11 en el launcher.
 Ambas permiten resolucion nativa,16:9 y los modos de pantalla disponibles.
@@ -154,8 +305,12 @@ La validacion visual y de funcionamiento en el segundo equipo queda pendiente.
             if candidate.is_file()and candidate.stat().st_size==source.stat().st_size:source=candidate;break
         usercopy(source,'Configuration/'+name)
     # Existing portable characters belong to that user; updates preserve them.
-    for name,source in character_exports(root/'out/launcher/characters',dest/'UserData/Configuration'):
-        usercopy(source,'Configuration/'+name)
+    export_characters = not a.skip_character_export and (
+        old_package is None or old_package.get('export_development_characters', True)
+    )
+    if export_characters:
+        for name,source in character_exports(root/'out/launcher/characters',dest/'UserData/Configuration'):
+            usercopy(source,'Configuration/'+name)
     for category,pattern in [('gallery','gamecg*.cg')]:
         for source in sorted((root/'out/launcher'/category).glob(pattern)):
             if source.is_file():usercopy(source,'Configuration/'+source.name)
@@ -168,7 +323,8 @@ La validacion visual y de funcionamiento en el segundo equipo queda pendiente.
             pair=[dest/'UserData/Configuration'/('replay'+slot+'.'+ext)for ext in ['rep','sim']]
             if any(p.exists()for p in pair)and not all(p.exists()for p in pair):raise ValueError('Unpaired portable replay preserved: '+slot)
         for name,source in replay_files:usercopy(source,'Configuration/'+name)
-    package=dict(schema_version=1,graphics_api_version=manifest.get('graphics_api_version',0),source_build=build.relative_to(root).as_posix(),personal_copy=True,source_sha256=manifest['source_sha256'],source_data_policy=manifest['source_data_policy'],runtime_sha256=digest(exe),opening_bytes=movie['asset_bytes'],opening_sha256=movie['asset_sha256'],backend='Vulkan',available_backends=(['vulkan','d3d9','d3d11'] if manifest.get('graphics_api_version',0)>=2 else ['vulkan','d3d9']),files=files,initial_user_files=mutable,selected_development_build=selection['build'],game_executed=False,manual_acceptance='pending user')
+    package=dict(schema_version=1,product_version=version,launcher_version=launcher_version,graphics_api_version=manifest.get('graphics_api_version',0),source_build=build.relative_to(root).as_posix(),personal_copy=True,source_sha256=manifest['source_sha256'],source_data_policy=manifest['source_data_policy'],runtime_sha256=digest(exe),opening_bytes=movie['asset_bytes'],opening_sha256=movie['asset_sha256'],backend='Vulkan',available_backends=(['vulkan','d3d9','d3d11'] if manifest.get('graphics_api_version',0)>=2 else ['vulkan','d3d9']),files=files,initial_user_files=mutable,selected_development_build=selection['build'],game_executed=False,manual_acceptance='pending user')
+    package['export_development_characters'] = export_characters
     (dest/'portable-package.json').write_text(json.dumps(package,indent=2)+'\n',encoding='utf-8')
     actual=sum(p.stat().st_size for p in dest.rglob('*')if p.is_file())
     print(json.dumps(dict(portable=str(dest),bytes=actual,gb=actual/1e9,gib=actual/1024**3,immutable_files=len(files),user_files=len(mutable),runtime_sha256=package['runtime_sha256'],game_executed=False)))

@@ -12,7 +12,10 @@ $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 if($manifest.profile -ne 'title-frame' -or $hash -ne $manifest.compilation_storage.executable_sha256){throw 'Build no verificado.'}
 $folder=Join-Path $out 'launcher';New-Item -ItemType Directory -Path $folder -Force|Out-Null
 $relative=$build.Substring($root.Length+1).Replace('\','/')
-$text=@{build=$relative;executable_sha256=$hash;test_goal=$TestGoal;visual_acceptance='pending user';selected_on=(Get-Date -Format o)}|ConvertTo-Json
+$productVersion = if ($manifest.product_version) {
+    & (Join-Path $PSScriptRoot 'project_version.ps1') -VersionToValidate $manifest.product_version
+} else { & (Join-Path $PSScriptRoot 'project_version.ps1') }
+$text=@{build=$relative;product_version=$productVersion;executable_sha256=$hash;test_goal=$TestGoal;visual_acceptance='pending user';selected_on=(Get-Date -Format o)}|ConvertTo-Json
 $temporary=Join-Path $folder ('current-'+[Guid]::NewGuid().ToString('N')+'.tmp')
 [IO.File]::WriteAllText($temporary,$text,[Text.UTF8Encoding]::new($false))
 Move-Item -LiteralPath $temporary -Destination (Join-Path $folder 'current-build.json') -Force

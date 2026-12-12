@@ -1,6 +1,13 @@
 //! Exact base replay names; all storage remains isolated from source files.
 pub fn name(path:&str)->Option<String>{
  let lower=path.to_ascii_lowercase();let file=lower.strip_prefix(".\\data\\savedata\\")?;
+ // View Ranking 004308F0 exports a replay via 00433B60 and its
+ // 640x480 preview via 00434980. These are not numbered replay slots.
+ match file {
+     "tarankingtop.sav" => return Some("TARankingTop.sav".into()),
+     "tarankingtop.sim" => return Some("TARankingTop.sim".into()),
+     _ => {}
+ }
  let stem=file.strip_suffix(".rep").or_else(||file.strip_suffix(".sim"))?;
  let slot=stem.strip_prefix("replay")?;if !slot.is_empty()&&(slot.len()!=2||!slot.bytes().all(|c|c.is_ascii_digit())){return None;}
  let ext=if file.ends_with(".rep"){"rep"}else{"sim"};Some(format!("Replay{slot}.{ext}"))

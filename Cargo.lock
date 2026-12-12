@@ -712,7 +712,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rbo-bridge-experiment"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "rbo-x87-experiment",
  "serde_json",
@@ -721,11 +721,11 @@ dependencies = [
 
 [[package]]
 name = "rbo-diagnostics"
-version = "0.2.0"
+version = "0.1.25"
 
 [[package]]
 name = "rbo-host-win32"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "rbo-diagnostics",
  "rbo-render-vulkan",
@@ -736,11 +736,11 @@ dependencies = [
 
 [[package]]
 name = "rbo-numeric-x87"
-version = "0.2.0"
+version = "0.1.25"
 
 [[package]]
 name = "rbo-recomp"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "iced-x86",
  "object",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "rbo-render-vulkan"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "ash 0.38.0+1.3.281",
  "naga",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "rbo-runtime"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "rbo-diagnostics",
  "rbo-numeric-x87",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "rbo-update"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "serde",
  "serde_json",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "rbo-x87-experiment"
-version = "0.2.0"
+version = "0.1.25"
 dependencies = [
  "rustc_apfloat",
 ]

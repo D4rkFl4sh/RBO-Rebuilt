@@ -6,6 +6,18 @@ spec = importlib.util.spec_from_file_location("performance_summary", Path(__file
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 class PerformanceSummaryTests(unittest.TestCase):
+    def test_texture_and_replay_costs_keep_their_scene_and_phase(self):
+        report = module.summarize([
+            'RBO_METRIC texture_services scene=tavern phase=presentation_gap creates=2 locks=0 unlocks=0 create_ms=2 lock_ms=0 unlock_ms=0',
+            'RBO_METRIC init_breakdown from=view_ranking to=ranking_replay total_ms=20 file_services_ms=2 graphics_services_ms=13 audio_services_ms=0 other_services_ms=1 outside_services_ms=4 interrupted=false',
+            'RBO_METRIC gameplay_area stage=1 area=4 frames=598 updates=1111 measured_ms=10002 max_present_gap_ms=27 low_1pct_avg_fps=46 low_1pct_avg_aps=47 reason=interval',
+            'RBO_METRIC gameplay_area stage=1 area=4 frames=2 updates=1 measured_ms=40 max_present_gap_ms=25 low_1pct_avg_fps=40 low_1pct_avg_aps=0 reason=scene_end',
+        ])
+        self.assertEqual(report['texture_services'][0]['phase'], 'presentation_gap')
+        self.assertEqual(report['initialization_samples'][0]['to_scene'], 'ranking_replay')
+        self.assertEqual(report['worst_full_windows_by_area'][0]['low_1pct_avg_aps'], 47)
+        self.assertEqual(report['invalid_records'], 0)
+
     def test_one_percent_lows_keep_full_session_tails_and_do_not_average_window_lows(self):
         report=module.summarize([
             'RBO_METRIC fps scene=gameplay_or_demonstration intervals=600 measured_ms=10000 low_1pct_avg_fps=2',

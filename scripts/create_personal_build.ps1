@@ -1,11 +1,15 @@
 # Local build assistant. Original installation is input only and is never run.
-param([switch]$Recompile,[switch]$SkipPortable,[switch]$ValidateOnly,[ValidateSet('create','update')][string]$PortableOperation='update',[string]$GameExecutable='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe')
+param([switch]$Recompile,[switch]$SkipPortable,[switch]$ValidateOnly,[switch]$SkipCharacterExport,[string]$ProductVersion,[ValidateSet('create','update')][string]$PortableOperation='update',[string]$GameExecutable='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $python='C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe'
 if(-not(Test-Path -LiteralPath $python)){throw 'Falta la herramienta de construccion de este proyecto.'}
 $selection=Get-Content -LiteralPath (Join-Path $root 'out/launcher/current-build.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $build=Join-Path $root $selection.build
+$versionScript = Join-Path $PSScriptRoot 'project_version.ps1'
+$version = if ($PSBoundParameters.ContainsKey('ProductVersion')) {
+    & $versionScript -VersionToValidate $ProductVersion
+} else { & $versionScript -SelectedBuild }
 if($SkipPortable -and -not $Recompile){throw 'Crear solo una build requiere recompilar.'}
 if($ValidateOnly){@{project=$root;destination=(Join-Path $root 'Portable');selected_build=$build;recompile=[bool]$Recompile;portable=(-not $SkipPortable);game_executed=$false}|ConvertTo-Json;return}
 Push-Location $root
@@ -14,7 +18,7 @@ try{
   $previous=$build
   $relative='out/f4-startup/personal-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
   Write-Host 'Compilando el codigo actual. Esto puede tardar varios minutos.'
-  & (Join-Path $PSScriptRoot 'build_initialization.ps1') -GameExecutable $GameExecutable -OutputDirectory $relative -Profile title-frame -OptimizeProbe -OptimizationLevel 3 -SourceDataPolicy base_stage_scripts_and_stage_select_packed -BuildOnly
+  & (Join-Path $PSScriptRoot 'build_initialization.ps1') -GameExecutable $GameExecutable -OutputDirectory $relative -Profile title-frame -OptimizeProbe -OptimizationLevel 3 -ProductVersion $version -SourceDataPolicy base_stage_scripts_and_stage_select_packed -BuildOnly
   $build=Join-Path $root $relative
   $config=Join-Path $build 'local-config';[IO.Directory]::CreateDirectory($config)|Out-Null
   foreach($name in @('SystemConfig.cnf','TARanking.sav')){[IO.File]::Copy((Join-Path $previous ('local-config/'+$name)),(Join-Path $config $name),$true)}
@@ -24,8 +28,24 @@ try{
  }
  if($SkipPortable){Write-Host ('Build creada y seleccionada: '+$build);return}
  Write-Host 'Preparando Portable y verificando los archivos. UserData se conserva al actualizar.'
- $portableArgs=@((Join-Path $PSScriptRoot 'build_portable.py'),'--build',$build,'--destination',(Join-Path $root 'Portable'),'--game-root',(Split-Path -Parent $GameExecutable))
+ $env:CARGO_HOME='C:\Decompiler\Projects\tools\rbo-native\rust\cargo'
+ $env:RUSTUP_HOME='C:\Decompiler\Projects\tools\rbo-native\rust\rustup'
+ & (Join-Path $env:CARGO_HOME 'bin/cargo.exe') +1.100.0 build --release --locked --offline -p rbo-update --target-dir out/update-tools
+ if($LASTEXITCODE -ne 0){throw 'No se pudo construir el actualizador.'}
+ $portableArgs=@((Join-Path $PSScriptRoot 'build_portable.py'),'--build',$build,'--product-version',$version,'--destination',(Join-Path $root 'Portable'),'--game-root',(Split-Path -Parent $GameExecutable))
+ $channelPolicy=Join-Path $root '.updates/testing/update-policy.json'
+ if(-not $env:RBO_PORTABLE_GIT_ROOT -and (Test-Path -LiteralPath $channelPolicy)){
+  $policy=Get-Content -LiteralPath $channelPolicy -Raw -Encoding UTF8 | ConvertFrom-Json
+  if($policy.endpoint -ceq 'https://github.com/D4rkFl4sh/RBO-Native-Updates'){
+   # The desktop Builder may have neither Git in PATH nor permission to
+   # enumerate WindowsApps. Resolve installed packages through the Windows API.
+   . (Join-Path $PSScriptRoot 'github_testing.ps1')
+   $git=Find-RboChannelGit
+   $portableArgs+=@('--git-root',(Split-Path -Parent (Split-Path -Parent $git)))
+  }
+ }
  if($PortableOperation -eq 'update'){$portableArgs+='--update'}
+ if($SkipCharacterExport){$portableArgs+='--skip-character-export'}
  & $python @portableArgs
  if($LASTEXITCODE -ne 0){throw 'No se pudo terminar el paquete portable; revisa el mensaje anterior.'}
  Write-Host ('Portable preparado: '+(Join-Path $root 'Portable'))

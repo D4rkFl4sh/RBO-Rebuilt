@@ -2,15 +2,26 @@
 use crate::{image::Import, services::import_request, Host, Memory, Permission, Result};
 use serde::Serialize;
 
+#[path = "rotation.rs"]
+mod rotation;
+#[path = "fixed_step.rs"]
+mod fixed_step;
+#[path = "channel_table.rs"]
+mod channel_table;
+
+#[cfg(test)]
+#[path = "projection_stress.rs"]
+mod projection_stress;
+
 pub const STACK_BASE: u32 = 0x70000000;
 pub const STACK_SIZE: u32 = 0x10000;
 pub const INITIAL_SP: u32 = STACK_BASE + 0xF000;
 pub const INPUT_BASE: u32 = 0x71000000;
 pub const HEAP_BASE: u32 = 0x30000000;
-// Start Game resource loading exceeds the earlier 32 MiB startup-only budget.
-// Keep a finite nonoverlapping 64 MiB arena, still within Memory's 128 MiB
-// aggregate mapping limit. Only explicitly released ranges may be reused.
+// Preserve the original heap addresses until the initial arena fills.
 pub const HEAP_SIZE: u32 = 0x4000000;
+const HEAP_OVERFLOW_BASE: u32 = 0x80000000;
+const HEAP_CHUNK_SIZE: u32 = 16 * 1024 * 1024;
 pub const TEB_BASE: u32 = 0x7FFDE000;
 pub const OPERATOR_NEW: u32 = 0x46FE13;
 pub const HANDLER_ALLOC: u32 = 0x46fe25;
@@ -175,10 +186,19 @@ pub struct Machine {
     pub steps: u64,
     /// Host-only count of observed source gameplay updates; never a game clock.
     pub logic_updates: u64,
+    logic_timestamp: Option<std::time::Instant>,
+    fixed_step: fixed_step::FixedStep,
+    slice_left: u64,
+    slice_stop: u32,
+    slice_checkpoint: u32,
+    qpc_frequency: u64,
     pub visual:crate::presentation::VisualState,
     pub memory: Memory,
     imports: ImportLookup,
     profiler:crate::profiling::Profiler,
+    // Host scratch only, shared by the three checked 16-bit row converters.
+    texture_row: Option<Box<[u8;8192]>>,
+    rotations: rotation::RotationCache,
     pub services: Vec<ServiceTrace>,
     live_diagnostics:bool,
     services_seen:usize,
@@ -187,6 +207,7 @@ pub struct Machine {
     last_source_file_size:Option<u32>,
     pub allocations: Vec<(u32, u32)>,
     heap_next: u32,
+    heap_end: u32,
     active_allocations: std::collections::BTreeMap<u32,u32>,
     free_heap: std::collections::BTreeMap<u32,u32>,
     heap_reuses:u64,
@@ -259,16 +280,25 @@ impl Machine {
             fs_base: TEB_BASE,
             steps: 0,
             logic_updates: 0,
+            logic_timestamp: None,
+            fixed_step: Default::default(),
+            slice_left: 0,
+            slice_stop: 0,
+            slice_checkpoint: 0,
+            qpc_frequency: 0,
             visual:Default::default(),
             memory,
             imports: ImportLookup::new(imports),
             profiler:Default::default(),
+            texture_row: None,
+            rotations: Default::default(),
             services: vec![],
             live_diagnostics:false,services_seen:0,recent_services:Default::default(),last_source_file:None,last_source_file_size:None,
             allocations: vec![],
             released_allocations: std::collections::BTreeSet::new(),
             global_allocations: std::collections::BTreeSet::new(),
             heap_next: HEAP_BASE,
+            heap_end: HEAP_BASE + HEAP_SIZE,
             active_allocations:Default::default(),
             free_heap:Default::default(),
             heap_reuses:0,
@@ -500,6 +530,20 @@ impl Machine {
     /// slots, faults and short budgets. No callbacks/services occur in this
     /// loop. Count, pointer and data are read-only during the skipped entries.
     pub fn scan_empty_i32_slots(&mut self,count_address:u32,pointer_address:u32,index:usize,value:usize,pointer:usize,last_pc:u32,head:u32,exit:u32)->Option<u32>{
+        self.scan_frame_slots::<false>(count_address, pointer_address, index, value, pointer, last_pc, head, exit)
+    }
+
+    /// Continue the reviewed 0045CAC9 loop. Reuse the lookup even when the
+    /// current entry is live. Empty runs still use the original scan.
+    pub fn try_frame_slot(&mut self) -> Option<u32> {
+        self.scan_frame_slots::<true>(self.regs[6].wrapping_add(8), self.regs[6].wrapping_add(12),
+            7, 0, 2, 0x45cb7b, 0x45cac9, 0x45cb81)
+    }
+
+    fn scan_frame_slots<const INCLUDE_LIVE_SLOT: bool>(
+        &mut self, count_address: u32, pointer_address: u32, index: usize, value: usize,
+        pointer: usize, last_pc: u32, head: u32, exit: u32,
+    ) -> Option<u32> {
         if index>=8||value>=8||pointer>=8||index==value||index==pointer||value==pointer{return None;}
         let start=self.regs[index];let count=self.memory.read32(count_address).ok()?;
         if start>i32::MAX as u32||count>i32::MAX as u32||start>=count{return None;}
@@ -507,6 +551,21 @@ impl Machine {
         let address=base.checked_add(start.checked_mul(4)?)?;
         let max=(count-start).min(256);
         let bytes=self.memory.read(address,(max*4)as usize).ok()?;
+        if INCLUDE_LIVE_SLOT {
+            let slot = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            if slot != u32::MAX {
+                let steps = self.steps.checked_add(4)?;
+                if steps > self.budget {
+                    return None;
+                }
+                self.regs[value] = slot;
+                self.regs[pointer] = base;
+                self.sub(slot, u32::MAX, 32);
+                self.steps = steps;
+                self.pc = 0x45cad2;
+                return Some(0x45cad8);
+            }
+        }
         let n=bytes.chunks_exact(4).take_while(|v|*v==[255,255,255,255]).count()as u32;
         if n<4{return None;}
         let steps=self.steps.checked_add(u64::from(n)*8)?;if steps>self.budget{return None;}
@@ -519,17 +578,26 @@ impl Machine {
     /// EAX is the source row limit, ESI the byte offset, EBX must be zero.
     /// All memory checks precede effects, including both original stack writes.
     pub fn scan_empty_records32(&mut self,base_address:u32,index_address:u32,offset_address:u32,last_pc:u32,head:u32,exit:u32)->Option<u32>{
+        let base = self.memory.read32(base_address).ok()?;
+        self.scan_empty_records_from_base(base, base_address, index_address, offset_address, last_pc, head, exit)
+    }
+
+    fn scan_empty_records_from_base(&mut self, base: u32, base_address: u32, index_address: u32,
+        offset_address: u32, last_pc: u32, head: u32, exit: u32) -> Option<u32> {
         if self.regs[3]!=0{return None;}
-        let limit=self.regs[0];let index=self.memory.read32(index_address).ok()?;
-        if limit>i32::MAX as u32||index>=limit{return None;}
-        let base=self.memory.read32(base_address).ok()?;let offset=self.regs[6];
-        if self.memory.read32(offset_address).ok()?!=offset{return None;}
+        let limit = self.regs[0];
+        if offset_address != index_address.checked_add(4)? { return None; }
+        let cursor = self.memory.read(index_address, 8).ok()?;
+        let index = u32::from_le_bytes(cursor[..4].try_into().unwrap());
+        let offset = self.regs[6];
+        if limit > i32::MAX as u32 || index >= limit ||
+            u32::from_le_bytes(cursor[4..].try_into().unwrap()) != offset { return None; }
         let max=(limit-index).min(256);let span=max.checked_mul(32)?;
         let start=base.checked_add(offset)?;let end=start.checked_add(span)?;
         let next_offset=offset.checked_add(span)?;
         let disjoint=|a:u32,n:u32,b:u32,k:u32|u64::from(a)+u64::from(n)<=u64::from(b)||u64::from(b)+u64::from(k)<=u64::from(a);
-        if offset_address!=index_address.checked_add(4)?||!disjoint(index_address,8,base_address,4)||!disjoint(index_address,8,start,span){return None;}
-        self.memory.validate_write(index_address,8).ok()?;
+        if !disjoint(index_address,8,base_address,4)||!disjoint(index_address,8,start,span){return None;}
+        // The only write is the checked cursor commit below.
         let bytes=self.memory.read(start,(end-start)as usize).ok()?;
         let n=bytes.chunks_exact(32).take_while(|r|i32::from_le_bytes(r[8..12].try_into().unwrap())<=0).count()as u32;
         if n<4{return None;}
@@ -546,23 +614,77 @@ impl Machine {
     /// only host dispatch and repeated checked reads are combined. Never skip an
     /// active callback. Bound each table and reject stack/input aliasing or faults.
     pub fn scan_idle_records32(&mut self,base_address:u32,limit_address:u32,index_address:u32,offset_address:u32,last_pc:u32,head:u32,exit:u32)->Option<u32>{
-        // Hot active records must fall back immediately. Avoid probing a whole
-        // inactive batch twice when its very first callback is already live.
-        let first_base=self.memory.read32(base_address).ok()?;
-        let first=first_base.checked_add(self.regs[6])?;
-        let count=self.memory.read32(first.checked_add(8)?).ok()? as i32;
-        if count>0{
-            if count>4096{return None;}
-            let pointer=self.memory.read32(first.checked_add(12)?).ok()?;
-            if self.memory.read32(pointer).ok()?!=u32::MAX{return None;}
+        self.scan_frame_records32::<false>(base_address, limit_address, index_address,
+            offset_address, last_pc, head, exit)
+    }
+
+    /// 0045CAB6 and the first live slot at 0045CAC9. The callback itself
+    /// still runs through the original blocks and sees the same guest state.
+    pub fn try_frame_record_head(&mut self) -> Option<u32> {
+        let stack = self.regs[4];
+        self.scan_frame_records32::<true>(
+            0x269a584, 0x269a580, stack.wrapping_add(20), stack.wrapping_add(24),
+            0x45cb9c, 0x45cab6, 0x45cba2,
+        )
+    }
+
+    fn scan_frame_records32<const INCLUDE_LIVE_HEAD: bool>(
+        &mut self, base_address: u32, limit_address: u32, index_address: u32,
+        offset_address: u32, last_pc: u32, head: u32, exit: u32,
+    ) -> Option<u32> {
+        let first_base = self.memory.read32(base_address).ok()?;
+        let first = first_base.checked_add(self.regs[6])?;
+        let count_address = first.checked_add(8)?;
+        // 0045CAB6: the signed count and slot pointer are adjacent. If the
+        // pair straddles mappings keep the original individual reads.
+        let header = self.memory.read(count_address, 8).ok();
+        let count = match header {
+            Some(h) => i32::from_le_bytes(h[..4].try_into().unwrap()),
+            None => self.memory.read32(count_address).ok()? as i32,
+        };
+        if count > 0 {
+            if !INCLUDE_LIVE_HEAD && count > 4096 {
+                return None;
+            }
+            let pointer = match header {
+                Some(h) => u32::from_le_bytes(h[4..].try_into().unwrap()),
+                None => self.memory.read32(first.checked_add(12)?).ok()?,
+            };
+            let slot = self.memory.read32(pointer).ok()?;
+            if slot != u32::MAX {
+                if !INCLUDE_LIVE_HEAD || count <= self.regs[3] as i32 {
+                    return None;
+                }
+                let steps = self.steps.checked_add(9)?;
+                if steps > self.budget {
+                    return None;
+                }
+                // The final CMP overwrites all arithmetic flags from XOR,
+                // ADD and the signed count comparison.
+                self.sub(slot, u32::MAX, 32);
+                self.regs[0] = slot;
+                self.regs[1] = first_base;
+                self.regs[2] = pointer;
+                self.regs[6] = first;
+                self.regs[7] = 0;
+                self.steps = steps;
+                self.pc = 0x45cad2;
+                return Some(0x45cad8);
+            }
+            if count > 4096 {
+                return None;
+            }
         }
-        if let Some(next)=self.scan_empty_records32(base_address,index_address,offset_address,last_pc,head,exit){return Some(next);}
+        // A positive first count can never start a run of empty rows.
+        if count <= 0 {
+            if let Some(next)=self.scan_empty_records_from_base(first_base,base_address,index_address,offset_address,last_pc,head,exit){return Some(next);}
+        }
         if self.regs[3]!=0{return None;}
         let limit=self.regs[0];let index=self.memory.read32(index_address).ok()?;
         if limit>i32::MAX as u32||index>=limit||self.memory.read32(limit_address).ok()?!=limit{return None;}
-        let base=self.memory.read32(base_address).ok()?;let offset=self.regs[6];
+        let offset=self.regs[6];
         if self.memory.read32(offset_address).ok()?!=offset||offset_address!=index_address.checked_add(4)?{return None;}
-        let max=(limit-index).min(256);let span=max.checked_mul(32)?;let start=base.checked_add(offset)?;
+        let max=(limit-index).min(256);let span=max.checked_mul(32)?;let start=first;
         start.checked_add(span)?;offset.checked_add(span)?;
         let disjoint=|a:u32,n:u32,b:u32,k:u32|u64::from(a)+u64::from(n)<=u64::from(b)||u64::from(b)+u64::from(k)<=u64::from(a);
         if !disjoint(index_address,8,base_address,4)||!disjoint(index_address,8,limit_address,4)||!disjoint(index_address,8,start,span){return None;}
@@ -576,7 +698,9 @@ impl Machine {
                 let pointer=u32::from_le_bytes(row[12..16].try_into().unwrap());let size=count.checked_mul(4)?;
                 if pointer.checked_add(size).is_none()||!disjoint(index_address,8,pointer,size){break;}
                 let Ok(slots)=self.memory.read(pointer,size as usize)else{break;};
-                if !slots.chunks_exact(4).all(|v|v==[255,255,255,255]){break;}
+                // Compare a whole contiguous sentinel run with one bounded slice.
+                const IDLE: [u8; 4096 * 4] = [0xff; 4096 * 4];
+                if slots != &IDLE[..size as usize] {break;}
                 (14+u64::from(count)*8,Some(pointer),count)
             }else{(13,None,0)};
             let candidate=ticks.checked_add(extra)?;
@@ -623,19 +747,69 @@ impl Machine {
         let safe=|a:u32,n:u32|disjoint(a,n,cursor,4)&&disjoint(a,n,stack,8);
         if !safe(0xd7bff8,4)||!safe(0xd7c00c,4){return None;}
         self.memory.validate_write(cursor,4).ok()?;
+        // Use one checked table read for consecutive tags when possible.
+        // If the full span crosses a mapping or aliases the pending writes,
+        // retain the per-entry checks so the usable prefix can still run.
+        let tag_base = base.checked_add(offset)?;
+        let tag_bytes = (14 - start) * 4;
+        let tags = safe(tag_base, tag_bytes)
+            .then(|| self.memory.read(tag_base, tag_bytes as usize).ok()).flatten();
+        // 00437162: resolve keyboard bytes once per scan, never across
+        // updates. A fragmented or aliased table keeps scalar validation.
+        // Key codes are consecutive just like tags. Resolve them only on the
+        // first keyboard tag. Keep a checked single-key path for split spans.
+        let mut key_span = None;
+        let mut key_states = None;
+        let mut key_table = None;
         let(mut count,mut ticks,mut last_value,mut last_key)=(0u32,0u64,0u32,None);
         for i in start..14{
-            let address=base.checked_add(offset)?.checked_add((i-start)*4)?;
-            if !safe(address,4){return None;}
-            match self.memory.read32(address).ok()?{
+            let tag_offset = (i - start) * 4;
+            let tag = if let Some(tags) = tags {
+                let offset = tag_offset as usize;
+                u32::from_le_bytes(tags[offset..offset + 4].try_into().unwrap())
+            } else {
+                let address = tag_base.checked_add(tag_offset)?;
+                if !safe(address, 4) { return None; }
+                self.memory.read32(address).ok()?
+            };
+            match tag {
                 0=>{last_value=0;ticks+=10;},
                 1=>{
-                    let object=self.memory.read32(0xd7c00c).ok()?.checked_add(32)?;
-                    let key_address=base.checked_add(self.regs[3].checked_add(i)?.checked_mul(4)?)?.checked_sub(56)?;
-                    if !safe(object,4)||!safe(key_address,4){return None;}
-                    let key=self.memory.read32(key_address).ok()?;if key>255{return None;}
-                    let keys=self.memory.read32(object).ok()?.checked_add(key)?;if !safe(keys,1){return None;}
-                    if self.memory.read8(keys).ok()?&128!=0{break;}
+                    if key_span.is_none() {
+                        let address = base.checked_add(self.regs[3].checked_add(start)?.checked_mul(4)?)?.checked_sub(56)?;
+                        key_span = Some((address, safe(address, tag_bytes)
+                            .then(|| self.memory.read(address, tag_bytes as usize).ok()).flatten()));
+                    }
+                    let (address, codes) = key_span?;
+                    let key = if let Some(codes) = codes {
+                        let pos = tag_offset as usize;
+                        u32::from_le_bytes(codes[pos..pos + 4].try_into().unwrap())
+                    } else {
+                        let address = address.checked_add(tag_offset)?;
+                        if !safe(address, 4) { return None; }
+                        self.memory.read32(address).ok()?
+                    };
+                    if key > 255 { return None; }
+                    let table = if let Some(table) = key_table {
+                        table
+                    } else {
+                        let object = self.memory.read32(0xd7c00c).ok()?.checked_add(32)?;
+                        if !safe(object, 4) { return None; }
+                        let table = self.memory.read32(object).ok()?;
+                        key_table = Some(table);
+                        if safe(table, 256) && table.checked_add(255).is_some() {
+                            key_states = self.memory.read(table, 256).ok();
+                        }
+                        table
+                    };
+                    let state = if let Some(states) = key_states {
+                        states[key as usize]
+                    } else {
+                        let address = table.checked_add(key)?;
+                        if !safe(address, 1) { return None; }
+                        self.memory.read8(address).ok()?
+                    };
+                    if state & 128 != 0 { break; }
                     last_key=Some(key);last_value=key;ticks+=25;
                 },_=>break,
             }count+=1;
@@ -664,9 +838,10 @@ impl Machine {
         if tables.iter().any(|a|!disjoint(*a,512,dst,n*2)){return false;}
         if self.memory.validate_write(dst,(n*2)as usize).is_err(){return false;}
         let Ok(input)=self.memory.read(src,(n*4)as usize)else{return false;};
-        let mut lut=[[0u16;256];4];for(c,address)in tables.iter().enumerate(){let Ok(data)=self.memory.read(*address,512)else{return false;};for(i,b)in data.chunks_exact(2).enumerate(){lut[c][i]=u16::from_le_bytes([b[0],b[1]]);}}
-        let mut output=Vec::with_capacity((n as usize-1)*2);for p in input.chunks_exact(4).take(n as usize-1){let v=lut[0][p[0]as usize]|lut[1][p[1]as usize]|lut[2][p[2]as usize]|lut[3][p[3]as usize];output.extend_from_slice(&v.to_le_bytes());}
-        if self.memory.write(dst,&output).is_err(){return false;}
+        let Ok(table)=self.memory.read(0x808d32,2048) else {return false;};
+        let output = &mut self.texture_row.get_or_insert_with(|| Box::new([0;8192]))[..(n as usize-1)*2];
+        channel_table::pack_row(output, input, table, None, true);
+        if self.memory.write(dst,output).is_err(){return false;}
         self.regs[0]+=4*(n-1);self.regs[1]+=2*(n-1);self.regs[6]=1;self.steps=steps;self.pc=0x412ab8;true
     }
     /// Reviewed412897 row: sourceRGBA32 to the source's own16-bit lookup tables.
@@ -685,38 +860,73 @@ impl Machine {
         if !disjoint(src,n*4,bottom,top-bottom)||!disjoint(dst,n*2,bottom,top-bottom)||!disjoint(src,n*4,dst,n*2){return false;}
         if self.memory.read(bottom,(top-bottom)as usize).is_err()||self.memory.validate_write(bottom,84).is_err()||self.memory.validate_write(dst,(n*2)as usize).is_err(){return false;}
         let Ok(table)=self.memory.read(sp+0xc6,2048)else{return false;};let Ok(input)=self.memory.read(src,(n*4)as usize)else{return false;};
-        let mut output=Vec::with_capacity((n as usize-1)*2);
-        for pixel in input.chunks_exact(4).take(n as usize-1){let mut packed=0u16;for c in 0..4{let i=c*512+pixel[c]as usize*2;packed|=u16::from_le_bytes([table[i],table[i+1]]);}output.extend_from_slice(&packed.to_le_bytes());}
-        if self.memory.write(dst,&output).is_err(){return false;}
+        let output = &mut self.texture_row.get_or_insert_with(|| Box::new([0;8192]))[..(n as usize-1)*2];
+        channel_table::pack_row(output, input, table, None, false);
+        if self.memory.write(dst,output).is_err(){return false;}
         self.regs[6]+=n-1;self.regs[7]+=2*(n-1);self.steps+=u64::from(n-1)*63;self.pc=0x412927;true
     }
-    // Checked source image blit, directBGRA32 or indexed palette; final pixel scalar.
+    // Checked source image blit. Keep the final scalar pixel for registers, flags and stack.
     pub fn try_blit_row16(&mut self)->bool{
         let sp=self.regs[4];let start=self.regs[6];let end=self.regs[3];
         let Some(n)=end.checked_sub(start)else{return false;};if !(4..=4096).contains(&n){return false;}
-        if self.steps.checked_add(u64::from(n)*67).is_none_or(|v|v>self.budget){return false;}
-        let Some(top)=sp.checked_add(0x8e8)else{return false;};let Some(bottom)=sp.checked_sub(52)else{return false;};
-        let read=|off:u32|sp.checked_add(off).and_then(|a|self.memory.read32(a).ok());
-        if !matches!(read(0x8e4),Some(0|1)){return false;}
-        let(Some(src),Some(width))=(read(0x8cc),Some(end))else{return false;};
-        let format=read(0x8e4).unwrap();let ticks=if format==0{63}else{67};
-        let Some(offset)=self.regs[5].checked_mul(width).and_then(|v|v.checked_add(start)).and_then(|v|v.checked_mul(if format==0{4}else{1}))else{return false;};
-        let Some(src)=src.checked_add(offset)else{return false;};let dst=self.regs[7];
-        let disjoint=|a:u32,n:u32,b:u32,m:u32|u64::from(a)+u64::from(n)<=u64::from(b)||u64::from(b)+u64::from(m)<=u64::from(a);
-        if !disjoint(src,n*if format==0{4}else{1},bottom,top-bottom)||!disjoint(dst,n*2,bottom,top-bottom)||!disjoint(src,n*if format==0{4}else{1},dst,n*2){return false;}
-        if self.memory.read(bottom,(top-bottom)as usize).is_err()||self.memory.validate_write(bottom,92).is_err()||self.memory.validate_write(dst,(n*2)as usize).is_err(){return false;}
-        let Ok(table)=self.memory.read(sp+0xc2,2048)else{return false;};let Ok(input)=self.memory.read(src,(n*if format==0{4}else{1})as usize)else{return false;};
-        let palette=if format==1{
-            let Some(p)=read(0x8e0)else{return false;};
-            if !disjoint(p,1024,bottom,top-bottom)||!disjoint(p,1024,dst,n*2){return false;}
-            let Ok(bytes)=self.memory.read(p,1024)else{return false;};Some(bytes)
-        }else{None};
-        let mut output=Vec::with_capacity((n as usize-1)*2);
-        for i in 0..n as usize-1{
-            let pixel=if let Some(p)=palette{let index=input[i]as usize;[p[index*4],p[index*4+1],p[index*4+2],if index==0{0}else{255}]}else{[input[i*4+2],input[i*4+1],input[i*4],input[i*4+3]]};
-            let mut packed=0u16;for c in 0..4{let k=c*512+pixel[c]as usize*2;packed|=u16::from_le_bytes([table[k],table[k+1]]);}output.extend_from_slice(&packed.to_le_bytes());
+        let Some(top)=sp.checked_add(0x8e8)else{return false;};
+        let Some(bottom)=sp.checked_sub(52)else{return false;};
+        // 00412531: the complete stack interval is a precondition of the
+        // fast path. Read its arguments and channel table from that same
+        // checked span. Do not keep references across a guest store.
+        let Ok(frame) = self.memory.read(bottom, (top - bottom) as usize) else { return false; };
+        let stack = &frame[52..];
+        let word = |offset: usize| u32::from_le_bytes(stack[offset..offset + 4].try_into().unwrap());
+        let format = word(0x8e4);
+        let ticks: u64 = match format {
+            0 => 63, 1 => 67, 2 => 63, 3 => 78, _ => return false,
+        };
+        if self.steps.checked_add(u64::from(n) * ticks.max(67)).is_none_or(|v|v>self.budget) {
+            return false;
         }
-        if self.memory.write(dst,&output).is_err(){return false;}
+        // Format 3 additionally pushes EBX, EBP and EDI. Preserve the
+        // scalar fallback on inaccessible stack, wrap or output aliasing.
+        let bottom = if format == 3 {
+            let Some(low) = sp.checked_sub(64) else { return false; };
+            low
+        } else { bottom };
+        let dst = self.regs[7];
+        let disjoint = |a:u32,n:u32,b:u32,m:u32| u64::from(a)+u64::from(n)<=u64::from(b)
+            || u64::from(b)+u64::from(m)<=u64::from(a);
+        if !disjoint(dst,n*2,bottom,top-bottom)
+            || self.memory.validate_write(bottom, (sp + 40 - bottom) as usize).is_err()
+            || self.memory.validate_write(dst,(n*2)as usize).is_err() { return false; }
+        let width = end;
+        let Some(offset) = self.regs[5].checked_mul(width).and_then(|v| v.checked_add(start)) else { return false; };
+        let src = word(0x8cc);
+        let span = |base:u32, size:u32| {
+            if !disjoint(base,size,bottom,top-bottom) || !disjoint(base,size,dst,n*2) {
+                return None;
+            }
+            self.memory.read(base,size as usize).ok()
+        };
+        let table = &stack[0xc2..0xc2 + 2048];
+        let output = &mut self.texture_row.get_or_insert_with(|| Box::new([0;8192]))[..(n as usize-1)*2];
+        if format == 0 {
+            let Some(address) = offset.checked_mul(4).and_then(|i| src.checked_add(i)) else { return false; };
+            let Some(input) = span(address, n*4) else { return false; };
+            channel_table::pack_row(output, input, table, None, true);
+        } else {
+            let Some(address) = src.checked_add(offset) else { return false; };
+            let Some(input) = span(address, n) else { return false; };
+            let Some(colors) = span(word(0x8e0), if format == 2 { 3 } else { 1024 }) else { return false; };
+            match format {
+                1 => channel_table::pack_row(output, input, table, Some(colors), true),
+                2 => channel_table::pack_alpha_row(output, colors, None, input, table),
+                _ => {
+                    let Some(alpha_base) = word(0x8dc).checked_mul(width)
+                        .and_then(|size| address.checked_add(size)) else { return false; };
+                    let Some(alpha) = span(alpha_base, n) else { return false; };
+                    channel_table::pack_alpha_row(output, colors, Some(input), alpha, table);
+                }
+            }
+        }
+        if self.memory.write(dst,output).is_err(){return false;}
         self.regs[6]+=n-1;self.regs[7]+=2*(n-1);self.steps+=u64::from(n-1)*ticks;self.pc=0x4125c0;true
     }
     /// Pure zero-tag scan emitted only for a reviewed input-binding loop.
@@ -758,14 +968,28 @@ impl Machine {
             if !disjoint(stack,8,address,size) || !disjoint(MASK,4,address,size) { return None; }
         }
         self.memory.validate_write(stack,8).ok()?;
+        // All 19 codes are adjacent. Snapshot neither the keys nor the
+        // bindings across polls. Fragmented tables keep individual reads.
+        let codes = self.memory.read(cursor, remaining * 4).ok();
+        let states = (disjoint(stack,8,keys,256) && disjoint(MASK,4,keys,256))
+            .then(|| self.memory.read(keys, 256).ok()).flatten();
         let mut last_key=0; let mut last_pressed=false; let mut pressed_mask=0u32;
         let mut steps=remaining as u64*15;
         for i in 0..remaining {
-            let key=self.memory.read32(cursor+i as u32*4).ok()?;
-            if key>255 { return None; }
-            let address=keys.checked_add(key)?;
-            if !disjoint(stack,8,address,1)||!disjoint(MASK,4,address,1) { return None; }
-            let pressed=self.memory.read8(address).ok()? & 0x80 != 0;
+            let key = match codes {
+                Some(data) => u32::from_le_bytes(data[4*i..4*i+4].try_into().unwrap()),
+                None => self.memory.read32(cursor+i as u32*4).ok()?,
+            };
+            if key > 255 { return None; }
+            let state = match states {
+                Some(data) => data[key as usize],
+                None => {
+                    let address = keys.checked_add(key)?;
+                    if !disjoint(stack,8,address,1) || !disjoint(MASK,4,address,1) { return None; }
+                    self.memory.read8(address).ok()?
+                }
+            };
+            let pressed = state & 0x80 != 0;
             if pressed { pressed_mask |= 1u32 << (self.regs[7]+i as u32); steps+=4; }
             last_key=key; last_pressed=pressed;
         }
@@ -784,17 +1008,286 @@ impl Machine {
         self.regs[6]=END;self.regs[7]=19;self.sub(END,END,32);
         self.steps=final_steps;self.pc=0x437245;Some(0x437247)
     }
+    /// 0045F936..0045F957. Marshal the counter just returned by the host.
+    /// Preserve the clock read, actual CALL, comparisons and scheduling.
+    pub fn try_counter_args(&mut self) -> bool {
+        const CLOCK: u32 = 0x269eaa0;
+        let Some(steps) = self.steps.checked_add(14) else { return false; };
+        if steps > self.budget { return false; }
+        let sp = self.regs[4];
+        let Some(stack) = sp.checked_sub(24) else { return false; };
+        let Some(arg) = sp.checked_add(8) else { return false; };
+        let Ok(timer) = self.memory.read32(arg) else { return false; };
+        let Some(fields) = timer.checked_add(8) else { return false; };
+        // Source fields are read between pushes and after writing CLOCK.
+        let overlaps = |base: u32, len: u32| {
+            u64::from(fields) < u64::from(base) + u64::from(len)
+                && u64::from(base) < u64::from(fields) + 16
+        };
+        if overlaps(stack, 24) || overlaps(CLOCK, 8) { return false; }
+        let Ok(data) = self.memory.read(fields, 16) else { return false; };
+        let word = |i: usize| u32::from_le_bytes(data[i..i+4].try_into().unwrap());
+        let words = [word(8), word(12), word(0), word(4), self.regs[0], self.regs[2]];
+        let Some((args, clock)) = self.memory.distinct_write_spans((stack, 24), (CLOCK, 8))
+            else { return false; };
+        for (dst, value) in args.chunks_exact_mut(4).zip(words) {
+            dst.copy_from_slice(&value.to_le_bytes());
+        }
+        clock.copy_from_slice(&args[16..]);
+        self.regs[0] = words[0];
+        self.regs[1] = words[2];
+        self.regs[2] = words[1];
+        self.regs[4] = stack;
+        self.regs[6] = timer;
+        self.steps = steps;
+        self.pc = 0x45f957;
+        true
+    }
+
+    /// 0045F9C0..0045F9CF. Save registers in source order and branch
+    /// on the original interval, including the zero-interval path.
+    pub fn try_counter_entry(&mut self) -> Option<u32> {
+        let steps = self.steps.checked_add(8)?;
+        if steps > self.budget { return None; }
+        let sp = self.regs[4];
+        let stack = sp.checked_sub(12)?;
+        let interval = self.memory.read(sp.checked_add(12)?, 8).ok()?;
+        let lo = u32::from_le_bytes(interval[..4].try_into().unwrap());
+        let hi = u32::from_le_bytes(interval[4..].try_into().unwrap());
+        let saves = self.memory.writable_bytes(stack, 12).ok()?;
+        for (dst, value) in saves.chunks_exact_mut(4).zip([self.regs[7], self.regs[6], self.regs[3]]) {
+            dst.copy_from_slice(&value.to_le_bytes());
+        }
+        self.regs[4] = stack;
+        self.regs[3] = lo;
+        self.regs[7] = hi;
+        self.regs[0] = self.logic(lo | hi, 32);
+        self.steps = steps;
+        self.pc = 0x45f9cf;
+        Some(if lo | hi != 0 { 0x45f9da } else { 0x45f9d1 })
+    }
+
+    /// 0045F9DA..0045F9F3 compares a counter with an interval-adjusted copy.
+    /// Preserve both CMP flag results and the original branch instruction count.
+    pub fn try_counter_interval_compare(&mut self) -> Option<u32> {
+        let address = self.regs[4].checked_add(16)?;
+        let words = self.memory.read(address, 8).ok()?;
+        let low = u32::from_le_bytes(words[..4].try_into().unwrap());
+        let high = u32::from_le_bytes(words[4..].try_into().unwrap());
+        let (sum_low, carry) = low.overflowing_add(self.regs[3]);
+        let sum_high = high.wrapping_add(self.regs[7]).wrapping_add(u32::from(carry));
+
+        let (ticks, last_pc, target) = match (high as i32).cmp(&(sum_high as i32)) {
+            std::cmp::Ordering::Less => (8, 0x45f9ec, 0x45fa1b),
+            std::cmp::Ordering::Greater => (9, 0x45f9ee, 0x45f9f4),
+            std::cmp::Ordering::Equal => {
+                (11, 0x45f9f2, if low <= sum_low { 0x45fa1b } else { 0x45f9f4 })
+            }
+        };
+        let steps = self.steps.checked_add(ticks)?;
+        if steps > self.budget {
+            return None;
+        }
+        if ticks == 11 {
+            self.sub(low, sum_low, 32);
+        } else {
+            self.sub(high, sum_high, 32);
+        }
+        self.regs[0] = sum_high;
+        self.regs[1] = sum_low;
+        self.regs[2] = high;
+        self.regs[6] = low;
+        self.steps = steps;
+        self.pc = last_pc;
+        Some(target)
+    }
+
+    /// 0044690B..00446926. One vertex per dispatch so checkpoints remain
+    /// interruptible. The two finite x87 adds share one environment and one
+    /// checked XY span. Multiplication by one is exact for eligible inputs.
+    #[inline]
+    pub fn try_vertex_offset(&mut self) -> Option<u32> {
+        let steps = self.steps.checked_add(9)?;
+        if steps > self.budget || !self.fpu.is_empty() { return None; }
+        let dst = self.regs[0];
+        const OFFSETS: u32 = 0x47a284;
+        // The second offset is read after the first store in the source.
+        if dst < OFFSETS + 8 && u64::from(dst) + 8 > u64::from(OFFSETS) { return None; }
+        let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+        let origin = self.memory.read(OFFSETS, 8).ok()?;
+        let (x,y) = (word(&origin[4..]), word(&origin[..4]));
+        let out = self.memory.writable_bytes(dst,8).ok()?;
+        const ONE:u32 = 0x3f800000;
+        let [a,b] = self.fpu.try_product_rows32(&[
+            [[word(&out[..4]),ONE],[x,ONE]],
+            [[word(&out[4..]),ONE],[y,ONE]],
+        ])?;
+        out[..4].copy_from_slice(&a.to_le_bytes());
+        out[4..].copy_from_slice(&b.to_le_bytes());
+        let (next,carry) = dst.overflowing_add(32);
+        self.regs[0] = next;
+        self.flags = (self.flags & !1) | u32::from(carry);
+        self.regs[1] = self.dec(self.regs[1],32);
+        self.pc = 0x446926;
+        self.steps = steps;
+        Some(if self.regs[1] == 0 {0x446928} else {0x44690b})
+    }
+
+    /// 0040F825..0040F8A5: both phases use the same matrix pointer,
+    /// origins, scale and coordinate pair. Disallow all output aliases before
+    /// retaining the rounded intermediate locally instead of storing it.
+    #[inline]
+    pub fn try_project_translated32(&mut self, y_origin: u32, scale: u32, reload: u32) -> bool {
+        let Some(steps) = self.steps.checked_add(40) else { return false; };
+        if steps > self.budget { return false; }
+        let dst = self.regs[1];
+        let Ok(matrix) = self.memory.read32(reload) else { return false; };
+        let Some(translation) = matrix.checked_add(48) else { return false; };
+        for (addr, len) in [(y_origin, 8u64), (scale, 4), (reload, 4), (translation, 12)] {
+            if u64::from(dst) < u64::from(addr) + len && u64::from(addr) < u64::from(dst) + 8 {
+                return false;
+            }
+        }
+        let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+        let Ok(o) = self.memory.read(y_origin, 8) else { return false; };
+        let origins = [word(&o[4..]) as i32, word(&o[..4]) as i32];
+        let Ok(scale) = self.memory.read32(scale) else { return false; };
+        let Ok(t) = self.memory.read(translation, 12) else { return false; };
+        let shift = [word(&t[..4]), word(&t[4..8])];
+        let divisor = word(&t[8..]);
+        let Ok(out) = self.memory.writable_bytes(dst, 8) else { return false; };
+        let coords = [word(&out[..4]), word(&out[4..])];
+        let Some([x, y]) = self.fpu.try_project_translated32(origins, coords, scale as i32, shift, divisor)
+            else { return false; };
+        out[..4].copy_from_slice(&x.to_le_bytes());
+        out[4..].copy_from_slice(&y.to_le_bytes());
+        let (next, carry) = dst.overflowing_add(32);
+        self.regs[0] = matrix;
+        self.regs[1] = next;
+        self.regs[2] = self.regs[2].wrapping_add(32);
+        self.flags = (self.flags & !1) | u32::from(carry);
+        self.regs[6] = self.dec(self.regs[6], 32);
+        self.steps = steps;
+        self.pc = 0x40f8a5;
+        true
+    }
+
+    /// Reviewed 0040F825..0040F863. Preflight both axes before committing
+    /// either one. The scalar path handles aliasing and partial budgets.
+    #[inline]
+    pub fn try_project_xy32(&mut self, y_origin: u32, scale: u32, reload: u32) -> Result<bool> {
+        self.try_project_vertex_xy32::<false>(self.regs[1], y_origin, scale, reload)
+    }
+
+    /// Reviewed 0040F74D..0040F788 projects the source vertex in EDX and
+    /// pops its depth before the original loop branch.
+    #[inline]
+    pub fn try_project_source_xy32(&mut self, y_origin: u32, scale: u32) -> Result<bool> {
+        self.try_project_vertex_xy32::<true>(self.regs[2], y_origin, scale, 0)
+    }
+
+    #[inline]
+    fn try_project_vertex_xy32<const SOURCE_VERTEX: bool>(
+        &mut self, dst: u32, y_origin: u32, scale: u32, reload: u32,
+    ) -> Result<bool> {
+        let overlaps = |p: u32, n: u64| {
+            u64::from(dst) < u64::from(p) + n && u64::from(p) < u64::from(dst) + 8
+        };
+        if self.steps.checked_add(20).is_none_or(|s| s > self.budget)
+            || overlaps(y_origin, 8) || overlaps(scale, 4)
+            || (!SOURCE_VERTEX && overlaps(reload, 4))
+        {
+            return Ok(false);
+        }
+        let Ok(origins) = self.memory.read(y_origin, 8) else { return Ok(false) };
+        let oy = i32::from_le_bytes(origins[..4].try_into().unwrap());
+        let ox = i32::from_le_bytes(origins[4..].try_into().unwrap());
+        let Ok(scale) = self.memory.read32(scale) else { return Ok(false) };
+        let matrix = if SOURCE_VERTEX {
+            self.regs[0]
+        } else {
+            let Ok(matrix) = self.memory.read32(reload) else { return Ok(false) };
+            matrix
+        };
+        let Ok(out) = self.memory.writable_bytes(dst, 8) else { return Ok(false) };
+        let x = u32::from_le_bytes(out[..4].try_into().unwrap());
+        let y = u32::from_le_bytes(out[4..].try_into().unwrap());
+        let Some([x, y]) = self.fpu.try_project_xy32::<SOURCE_VERTEX>([ox, oy], [x, y], scale as i32) else {
+            return Ok(false);
+        };
+        out[..4].copy_from_slice(&x.to_le_bytes());
+        out[4..].copy_from_slice(&y.to_le_bytes());
+        let (next_dst, carry) = dst.overflowing_add(32);
+        if SOURCE_VERTEX {
+            self.regs[1] = self.regs[1].wrapping_add(32);
+            self.regs[2] = next_dst;
+            self.pc = 0x40f787;
+        } else {
+            self.regs[0] = matrix;
+            self.regs[2] = self.regs[2].wrapping_add(32);
+            self.regs[1] = next_dst;
+            self.pc = 0x40f862;
+        }
+        // DEC overwrites every arithmetic flag from the final ADD except CF.
+        self.flags = (self.flags & !1) | u32::from(carry);
+        self.regs[6] = self.dec(self.regs[6], 32);
+        self.steps += 20;
+        Ok(true)
+    }
+
     /// Reviewed perspective prefixes; all preconditions precede effects so
     /// unsupported operands, memory and short budgets retain scalar behavior.
     pub fn try_project_axis32(&mut self,pcs:&[u32],origin:u32,coordinate:u32,scale:u32,reload:Option<u32>,horizontal:bool)->Result<bool>{
-        if pcs.len()!=if horizontal{11}else{9}||self.steps.checked_add(pcs.len()as u64).is_none_or(|s|s>self.budget)||self.memory.validate_write(coordinate,4).is_err(){return Ok(false);}
-        let Ok(origin)=self.memory.read32(origin)else{return Ok(false);};let Ok(value)=self.memory.read32(coordinate)else{return Ok(false);};let Ok(scale)=self.memory.read32(scale)else{return Ok(false);};
-        if let Some(address)=reload{if self.memory.read32(address).is_err(){return Ok(false);}}
-        let Some(result)=self.fpu.try_project_axis32(origin as i32,value,scale as i32)else{return Ok(false);};
-        self.memory.write32(coordinate,result)?;
+        if pcs.len() != (if horizontal { 11 } else { 9 })
+            || self.steps.checked_add(pcs.len() as u64).is_none_or(|s| s > self.budget)
+        { return Ok(false); }
+        let Ok(origin) = self.memory.read32(origin) else { return Ok(false); };
+        let Ok(scale) = self.memory.read32(scale) else { return Ok(false); };
+        if reload.is_some_and(|a| self.memory.read32(a).is_err()) { return Ok(false); }
+        // 0040F825/45: one checked read-modify-write per coordinate. Reload
+        // after the store since the source pointer may overlap this word.
+        let Ok(dst) = self.memory.writable_bytes(coordinate, 4) else { return Ok(false); };
+        let value = u32::from_le_bytes(dst[..].try_into().unwrap());
+        let Some(result) = self.fpu.try_project_axis32(origin as i32, value, scale as i32)
+            else { return Ok(false); };
+        dst.copy_from_slice(&result.to_le_bytes());
         if horizontal{self.regs[2]=self.add(self.regs[2],32,32);self.regs[1]=self.add(self.regs[1],32,32);self.regs[6]=self.dec(self.regs[6],32);}else if let Some(address)=reload{self.regs[0]=self.memory.read32(address)?;}
         self.steps+=pcs.len()as u64;self.pc=*pcs.last().unwrap();Ok(true)
     }
+    /// Reviewed 0040F866..0040F8A6, after the original depth pop.
+    #[inline]
+    pub fn try_project_offsets32(&mut self, origin: u32, scale: u32, reload: u32) -> Result<bool> {
+        let destination = self.regs[1].wrapping_sub(32);
+        let Some(translation) = self.regs[0].checked_add(48) else { return Ok(false) };
+        let Some(steps) = self.steps.checked_add(19) else { return Ok(false) };
+        let overlaps_destination = |address: u32, length: u64| {
+            u64::from(destination) < u64::from(address) + length
+                && u64::from(address) < u64::from(destination) + 8
+        };
+        if steps > self.budget
+            || [(origin, 4), (scale, 4), (reload, 4), (translation, 12)]
+                .into_iter().any(|(address, length)| overlaps_destination(address, length))
+            || self.memory.read32(reload).ok() != Some(self.regs[0])
+        {
+            return Ok(false);
+        }
+        let Ok(origin) = self.memory.read32(origin) else { return Ok(false) };
+        let Ok(scale) = self.memory.read32(scale) else { return Ok(false) };
+        let Ok(matrix) = self.memory.read(translation, 12) else { return Ok(false) };
+        let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
+        let translations = [word(&matrix[..4]), word(&matrix[4..8])];
+        let divisor = word(&matrix[8..]);
+        let Ok(output) = self.memory.writable_bytes(destination, 8) else { return Ok(false) };
+        let coordinates = [word(&output[..4]), word(&output[4..])];
+        let Some([x, y]) = self.fpu.try_project_offsets32(origin as i32, translations, divisor, scale as i32, coordinates)
+        else { return Ok(false) };
+        output[..4].copy_from_slice(&x.to_le_bytes());
+        output[4..].copy_from_slice(&y.to_le_bytes());
+        self.steps = steps;
+        self.pc = 0x40f8a5;
+        Ok(true)
+    }
+
     /// Checked source translation/projection contribution. Reads precede the
     /// store, and an optional pointer reload follows it, preserving aliases.
     pub fn try_project_offset32(&mut self,pcs:&[u32],origin:u32,translation:u32,divisor:u32,scale:u32,coordinate:u32,reload:Option<u32>)->Result<bool>{
@@ -808,24 +1301,64 @@ impl Machine {
         self.steps+=pcs.len()as u64;self.pc=*pcs.last().unwrap();Ok(true)
     }
     /// Diagnostic counters for bounded probes; these do not control game flow.
+    // Separate initialization samples from the rolling ten-second profile.
+    pub fn profile_load_boundary(&mut self, begin: bool, scene: u32) {
+        let (hashes, bytes, reused, elapsed) = self.memory.profile_texture_hashes(begin);
+        let (copies, copied, copy_time) = self.memory.take_snapshot_stats();
+        self.profiler.load_boundary(begin, scene);
+        if !begin {
+            rbo_diagnostics::line(format_args!(
+                "RBO_PROFILE init_texture_snapshot scene_id={} copies={} bytes={} copy_ms={:.3}",
+                scene, copies, copied, copy_time.as_secs_f64() * 1000.0));
+            rbo_diagnostics::line(format_args!(
+                "RBO_PROFILE init_sha256 scene_id={} hashes={} bytes={} prefix_bytes_reused={} hash_ms={:.3}",
+                scene, hashes, bytes, reused, elapsed.as_secs_f64() * 1000.0));
+        }
+    }
     pub fn dot_statistics(&self)->[u64;2]{self.profiler.dot_counts()}
     /// Group: reviewed CRT numeric conversion. Preserve the existing checked
     /// FISTP64 arithmetic, both control words, all16stack bytes and final flags.
     /// Partial budgets/faults retain the complete source implementation.
+    #[inline]
     pub fn try_truncate_i64_frame(&mut self,pcs:&[u32;16])->Result<bool>{
-        if self.steps.checked_add(16).is_none_or(|n|n>self.budget)||self.fpu.wait().is_err(){return Ok(false);}
-        let Some(frame)=self.regs[4].checked_sub(16)else{return Ok(false);};
-        if self.memory.validate_write(frame,16).is_err(){return Ok(false);}
-        let mut candidate=self.fpu.clone();let control=candidate.control;let truncate=control|0x0c00;
-        candidate.control=truncate;let Ok(value)=candidate.fistp64()else{return Ok(false);};candidate.control=control;
-        let mut bytes=[0u8;16];bytes[..8].copy_from_slice(&value.to_le_bytes());bytes[8..10].copy_from_slice(&truncate.to_le_bytes());bytes[10..12].copy_from_slice(&control.to_le_bytes());bytes[12..].copy_from_slice(&self.regs[5].to_le_bytes());
-        self.memory.write(frame,&bytes)?;
-        self.add(self.regs[4]-4,0xfffffff4,32);self.logic(u32::from(control>>8)|12,8);
-        self.fpu=candidate;self.regs[0]=value as u32;self.regs[2]=(value>>32)as u32;self.steps+=16;self.pc=pcs[15];Ok(true)
+        Ok(self.truncate_frame::<false>(pcs[15]).is_some())
+    }
+
+    /// 0047010C: read the return address in the same checked stack span
+    /// as the four temporary words. A split frame uses the old RET path.
+    #[inline]
+    pub fn try_truncate_return(&mut self) -> Option<u32> {
+        self.truncate_frame::<true>(0x470132)
+    }
+
+    #[inline]
+    fn truncate_frame<const RETURN: bool>(&mut self, last: u32) -> Option<u32> {
+        if self.steps.checked_add(16).is_none_or(|n| n > self.budget) { return None; }
+        let Some(frame) = self.regs[4].checked_sub(16) else { return None; };
+        let Ok(bytes) = self.memory.writable_bytes(frame, if RETURN { 20 } else { 16 }) else { return None; };
+        let control = self.fpu.control;
+        let Some(value) = self.fpu.try_truncate_pop() else { return None; };
+        bytes[..8].copy_from_slice(&value.to_le_bytes());
+        // Write both control words and saved EBP in one contiguous store.
+        let saved = u64::from(control | 0x0c00) | (u64::from(control) << 16)
+            | (u64::from(self.regs[5]) << 32);
+        bytes[8..16].copy_from_slice(&saved.to_le_bytes());
+        let next = if RETURN {
+            u32::from_le_bytes(bytes[16..20].try_into().unwrap())
+        } else { 0 };
+        // The following TEST replaces every ADD flag except AF in the guest
+        // model. The ADD's low nibble adds 4 and carries at 12 or above.
+        let auxiliary_carry = ((self.regs[4] - 4) & 15) >= 12;
+        self.flags = (self.flags & !16) | (u32::from(auxiliary_carry) << 4);
+        self.logic(u32::from(control >> 8) | 12, 8);
+        self.regs[0]=value as u32;self.regs[2]=(value>>32)as u32;self.steps+=16;self.pc=last;
+        if RETURN { self.regs[4] = self.regs[4].wrapping_add(4); }
+        Some(next)
     }
     /// Group: source vertex transform/depth clipping. Cache only disjoint
     /// inputs; retain original ordered X/Y sums and extended depth comparison.
     /// Every rejected guard leaves virtual state unchanged for scalar fallback.
+    #[inline(always)]
     pub fn try_vertex_depth32(&mut self,pcs:&[u32;35],plan:&[[[u8;2];3];3],matrix_pointer:u32,threshold:u32)->Result<bool>{
         if !self.fpu.is_empty()||self.steps.checked_add(35).is_none_or(|n|n>self.budget){return Ok(false);}
         let(source,destination)=(self.regs[2],self.regs[1]);
@@ -860,12 +1393,36 @@ impl Machine {
         }
         self.regs[0]=(matrix&0xffff0000)|u32::from(self.fpu.status);
         self.logic((self.regs[0]>>8)&64,8);self.steps+=35;self.pc=pcs[34];
-        for _ in 0..2{self.profiler.dot(true);}Ok(true)
+        self.profiler.dot_hits(2);Ok(true)
     }
+    // 00410590 / 00410430: both read two padded 3x3 matrices. Keep the
+    // complete 44-byte access checks but never decode guest padding. Flatten
+    // the fixed plan so constant plans can fold and dynamic plans use one
+    // reduction instead of a branch per operand.
+    #[inline(always)]
+    fn affine_inputs(&self, left: u32, right: u32, plan: &[[[u8; 2]; 3]; 9]) -> Option<[u32; 32]> {
+        let valid = plan.as_flattened().as_flattened().iter().fold(true, |ok, &i| {
+            ok & (i < 32) & ((i & 15) < 11) & ((i & 3) != 3)
+        });
+        if !valid { return None; }
+        let mut input = [0u32; 32];
+        for (base, offset) in [(left, 0), (right, 16)] {
+            let data = self.memory.read(base, 44).ok()?;
+            for row in [0, 4, 8] {
+                for col in 0..3 {
+                    let i = row + col;
+                    input[offset + i] = u32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().unwrap());
+                }
+            }
+        }
+        Some(input)
+    }
+
     /// Group: affine matrix expressions. The reviewed source writes a3x3
     /// portion of matrices with four-word row strides. Preserve padding and
     /// source product order; only batch disjoint, fully accessible spans.
-    pub fn try_affine3x3_products32(&mut self,pcs:&[u32;85],plan:&[[[u8;2];3];9])->Result<bool>{
+    #[inline(always)]
+    pub fn try_affine3x3_products32(&mut self,pcs:&[u32;85],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<bool>{
         if !self.fpu.is_empty()||self.steps.checked_add(85).is_none_or(|n|n>self.budget){return Ok(false);}
         let Some(arguments)=self.regs[4].checked_add(4)else{return Ok(false);};
         let Ok(arguments)=self.memory.read(arguments,12)else{return Ok(false);};
@@ -873,24 +1430,13 @@ impl Machine {
         let destination=word(&arguments[..4]);let left=word(&arguments[4..8]);let right=word(&arguments[8..12]);
         let disjoint=|a:u32,b:u32|u64::from(a)+44<=u64::from(b)||u64::from(b)+44<=u64::from(a);
         if !disjoint(destination,left)||!disjoint(destination,right){return Ok(false);}
-        let mut inputs = [0u32; 32];
-        for(base,index)in[(left,0),(right,16)]{
-            let Ok(bytes)=self.memory.read(base,44)else{return Ok(false);};
-            for(i,bytes)in bytes.chunks_exact(4).enumerate(){inputs[index+i]=word(bytes);}
-        }
-        let mut rows=[[[0u32;2];3];9];
-        for(i,expression)in plan.iter().enumerate(){
-            for(j,pair)in expression.iter().enumerate(){for(k,&index)in pair.iter().enumerate(){
-                if index>=32||index%16>=11||index%4==3{return Ok(false);}
-                rows[i][j][k]=inputs[usize::from(index)];
-            }}
-        }
+        let Some(inputs) = self.affine_inputs(left, right, plan.indices()) else { return Ok(false); };
         let Ok(output) = self.memory.writable_bytes(destination, 44) else {
             return Ok(false);
         };
         // A failed calculation leaves the FPU intact. On success the checked
         // mutable span makes the remaining stores infallible.
-        let Some(values) = self.fpu.try_product_rows32(&rows) else {
+        let Some(values) = self.fpu.try_matrix_product_rows32::<9,3>(&inputs,plan) else {
             return Ok(false);
         };
         for (i, value) in values.into_iter().enumerate() {
@@ -898,12 +1444,13 @@ impl Machine {
             output[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
         self.regs[0]=left;self.regs[1]=right;self.regs[2]=destination;
-        self.steps+=85;self.pc=pcs[84];for _ in 0..9{self.profiler.dot(true);}Ok(true)
+        self.steps+=85;self.pc=pcs[84];self.profiler.dot_hits(9);Ok(true)
     }
-    /// Group: source410430..41052C scratch matrix. Destination copy remains in
-    /// the source, including every alias/fault and its final FLD/FSTP status.
+    /// Group: source410430..41052C scratch matrix. Destination copy is
+    /// checked independently, including aliases and final FLD/FSTP status.
     /// Only the disjoint, bounded84-instruction computation is batched.
-    pub fn try_scratch_affine3x3(&mut self,pcs:&[u32;84],plan:&[[[u8;2];3];9])->Result<bool>{
+    #[inline(always)]
+    pub fn try_scratch_affine3x3(&mut self,pcs:&[u32;84],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<bool>{
         const SCRATCH:u32=0x808ccc;
         if !self.fpu.is_empty()||self.steps.checked_add(84).is_none_or(|n|n>self.budget){return Ok(false);}
         let Some(arguments)=self.regs[4].checked_add(4)else{return Ok(false);};
@@ -913,20 +1460,11 @@ impl Machine {
         let word=|b:&[u8]|u32::from_le_bytes(b.try_into().unwrap());
         let destination=word(&args[..4]);let left=word(&args[4..8]);let right=word(&args[8..]);
         if !disjoint(SCRATCH,44,left,44)||!disjoint(SCRATCH,44,right,44){return Ok(false);}
-        let mut input=[0u32;32];
-        for(base,index)in[(left,0),(right,16)]{
-            let Ok(bytes)=self.memory.read(base,44)else{return Ok(false);};
-            for(i,b)in bytes.chunks_exact(4).enumerate(){input[index+i]=word(b);}
-        }
-        let mut rows=[[[0u32;2];3];9];
-        for(i,expression)in plan.iter().enumerate(){for(j,pair)in expression.iter().enumerate(){for(k,&index)in pair.iter().enumerate(){
-            if index>=32||index%16>=11||index%4==3{return Ok(false);}
-            rows[i][j][k]=input[usize::from(index)];
-        }}}
+        let Some(input) = self.affine_inputs(left, right, plan.indices()) else { return Ok(false); };
         let Ok(output) = self.memory.writable_bytes(SCRATCH, 44) else {
             return Ok(false);
         };
-        let Some(values) = self.fpu.try_product_rows32(&rows) else {
+        let Some(values) = self.fpu.try_matrix_product_rows32::<9,3>(&input, plan) else {
             return Ok(false);
         };
         for (i, value) in values.into_iter().enumerate() {
@@ -934,40 +1472,62 @@ impl Machine {
             output[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
         self.regs[0]=destination;self.regs[1]=right;
-        self.steps+=84;self.pc=pcs[83];for _ in 0..9{self.profiler.dot(true);}Ok(true)
+        self.steps+=84;self.pc=pcs[83];self.profiler.dot_hits(9);Ok(true)
     }
+    /// 00410532..00410582: after the scratch product, copy the three
+    /// visible rows. Padded words must retain their destination values.
+    pub fn try_affine_copy_return(&mut self) -> bool {
+        const SRC: u32 = 0x808ccc;
+        let dst = self.regs[0];
+        let Some(steps) = self.steps.checked_add(19) else { return false; };
+        if steps > self.budget || dst.abs_diff(SRC) < 44 || !self.fpu.is_empty()
+            || self.fpu.wait().is_err() { return false; }
+        let Ok(source) = self.memory.read(SRC, 44) else { return false; };
+        let first = u32::from_le_bytes(source[..4].try_into().unwrap());
+        // The leading FLD/FSTP is exact except for special operands.
+        if first & 0x7fffffff != 0 && matches!((first >> 23) & 255, 0 | 255) { return false; }
+        let mut rows = [0u8; 44];
+        rows.copy_from_slice(source);
+        let Ok(output) = self.memory.writable_bytes(dst, 44) else { return false; };
+        for start in [0, 16, 32] {
+            output[start..start+12].copy_from_slice(&rows[start..start+12]);
+        }
+        self.fpu.status &= !0x200;
+        self.regs[1] = u32::from_le_bytes(rows[36..40].try_into().unwrap());
+        self.regs[2] = u32::from_le_bytes(rows[40..44].try_into().unwrap());
+        self.pc = 0x410582;
+        self.steps = steps;
+        true
+    }
+
     /// Group: checked matrix expressions. Read each disjoint input matrix once,
     /// then evaluate the reviewed source operand order at guest x87 precision.
     /// Aliases, partial budgets, exceptional operands or inaccessible spans
     /// leave virtual state untouched and retain the original scalar lowering.
-    pub fn try_matrix4x4_products32(&mut self,pcs:&[u32;196],plan:&[[[u8;2];4];16])->Result<bool>{
+    #[inline(always)]
+    pub fn try_matrix4x4_products32(&mut self,pcs:&[u32;196],plan:&impl crate::x87::MatrixPlan<16,4>)->Result<bool>{
         if !self.fpu.is_empty() || self.steps.checked_add(196).is_none_or(|n|n>self.budget){return Ok(false);}
         let Some(arguments)=self.regs[4].checked_add(4)else{return Ok(false);};
         let Ok(arguments)=self.memory.read(arguments,12)else{return Ok(false);};
         let word=|bytes:&[u8]|u32::from_le_bytes(bytes.try_into().unwrap());
         let destination=word(&arguments[..4]);let left=word(&arguments[4..8]);let right=word(&arguments[8..12]);
         let disjoint=|a:u32,b:u32|u64::from(a)+64<=u64::from(b)||u64::from(b)+64<=u64::from(a);
-        if !disjoint(destination,left)||!disjoint(destination,right)||self.memory.validate_write(destination,64).is_err(){return Ok(false);}
-        let(mut inputs,mut output)=([0u32;32],[0u8;64]);
+        if !disjoint(destination,left)||!disjoint(destination,right){return Ok(false);}
+        let mut inputs = [0u32; 32];
         for(base,index)in[(left,0),(right,16)]{
             let Ok(bytes)=self.memory.read(base,64)else{return Ok(false);};
             for(i,bytes)in bytes.chunks_exact(4).enumerate(){inputs[index+i]=word(bytes);}
         }
-        let mut candidate=self.fpu.clone();
-        let mut rows=[[[0u32;2];4];16];
-        for(i,expression)in plan.iter().enumerate(){
-            for(j,pair)in expression.iter().enumerate(){for(k,&index)in pair.iter().enumerate(){
-                let Some(&value)=inputs.get(usize::from(index))else{return Ok(false);};rows[i][j][k]=value;
-            }}
+        // 004101D0: the row kernel commits status only on success. Keep the
+        // checked write span through the calculation, with no second lookup.
+        let Ok(output) = self.memory.writable_bytes(destination, 64) else { return Ok(false); };
+        let Some(values) = self.fpu.try_matrix_product_rows32::<16,4>(&inputs,plan) else { return Ok(false); };
+        for (dst, value) in output.chunks_exact_mut(4).zip(values) {
+            dst.copy_from_slice(&value.to_le_bytes());
         }
-        let Some(values)=candidate.try_product_rows32(&rows)else{return Ok(false);};
-        for(i,value)in values.into_iter().enumerate(){output[i*4..i*4+4].copy_from_slice(&value.to_le_bytes());}
-        // No callback or guest memory mutation occurs between checking spans
-        // and this write. Commit only after every expression was supported.
-        self.memory.write(destination,&output)?;self.fpu=candidate;
         self.regs[0]=left;self.regs[1]=right;self.regs[2]=destination;
         self.steps+=196;self.pc=pcs[195];
-        for _ in 0..16{self.profiler.dot(true);}
+        self.profiler.dot_hits(16);
         Ok(true)
     }
     /// Checked fast path emitted for a complete, uninterrupted floating-point
@@ -1255,8 +1815,8 @@ impl Machine {
         let recent:Vec<_>=self.allocations.iter().rev().take(6).copied().collect();
         let last_file=self.last_source_file.as_ref();
         let last_file_size=self.last_source_file_size;
-        format!("request={size} reserved={reserved} used={} capacity={HEAP_SIZE} live_requested={live} released_requested={released} reusable={reusable} reuses={} allocations={} released_allocations={} caller={:08x} recent={recent:?} last_file={last_file:?} last_file_size={last_file_size:?}",
-            self.heap_next-HEAP_BASE,self.heap_reuses,self.allocations.len(),self.released_allocations.len(),self.memory.read32(self.regs[4]).unwrap_or(0))
+        format!("request={size} reserved={reserved} mapped={} guest_address_bits=32 live_requested={live} released_requested={released} reusable={reusable} reuses={} allocations={} released_allocations={} caller={:08x} recent={recent:?} last_file={last_file:?} last_file_size={last_file_size:?}",
+            self.memory.mapped_bytes(),self.heap_reuses,self.allocations.len(),self.released_allocations.len(),self.memory.read32(self.regs[4]).unwrap_or(0))
     }
     fn allocate(&mut self, size: u32) -> Result<u32> {
         let reserved = size.max(1).checked_add(15).ok_or("Heap request overflow")? & !15;
@@ -1271,23 +1831,30 @@ impl Machine {
             if self.heap_reuses==1 {eprintln!("Guest heap reused released storage: {}",self.heap_diagnostic(size,reserved));}
             return Ok(address);
         }
-        let end = self
-            .heap_next
-            .checked_add(reserved)
-            .ok_or("Heap request wraps")?;
-        if end > HEAP_BASE + HEAP_SIZE {
-            return Err(format!("Bounded heap exhausted; allocation failure path not yet implemented; {}",self.heap_diagnostic(size,reserved)));
+        if reserved > self.heap_end - self.heap_next {
+            self.grow_heap(reserved)?;
         }
-        // One diagnostic per monotonic run, not a per-allocation log. Do not
-        // claim that a capacity increase proves absence of a guest leak.
-        if self.heap_next < HEAP_BASE+0x2000000 && end >= HEAP_BASE+0x2000000 {
-            eprintln!("Guest heap reached previous32MiB budget: {}",self.heap_diagnostic(size,reserved));
-        }
+        let end = self.heap_next + reserved;
         let result = self.heap_next;
         self.heap_next = end;
         self.allocations.push((result, size));
         self.active_allocations.insert(result,size);
         Ok(result)
+    }
+    fn grow_heap(&mut self, reserved: u32) -> Result<()> {
+        // A gap keeps free blocks from coalescing across separately mapped arenas.
+        let base = (u64::from(self.heap_end) + 0x10000)
+            .max(u64::from(HEAP_OVERFLOW_BASE));
+        // heap_end is a guest one-past pointer and must fit in u32.
+        let capacity = u64::from(u32::MAX).saturating_sub(base);
+        if u64::from(reserved) > capacity {
+            return Err(format!("Guest heap exhausted: {}", self.heap_diagnostic(reserved, reserved)));
+        }
+        let chunk = u64::from(reserved.max(HEAP_CHUNK_SIZE)).min(capacity) as u32;
+        self.memory.map(base as u32, chunk, Permission::ReadWrite, "heap overflow", &[])?;
+        self.heap_next = base as u32;
+        self.heap_end = self.heap_next + chunk;
+        Ok(())
     }
     fn release(&mut self, pointer: u32) -> Result<()> {
         if pointer == 0 {
@@ -1342,14 +1909,31 @@ impl Machine {
         actions: u64,
     ) -> Result<Suspension> {
         // Restore host x87 before every service, yield, checkpoint, error or panic.
-        rbo_numeric_x87::compiled_slice(||self.advance_cpu_slice(dispatch,stop,checkpoint,actions))
+        let result = rbo_numeric_x87::compiled_slice(|| self.advance_cpu_slice(dispatch, stop, checkpoint, actions));
+        self.slice_left = 0;
+        result
     }
-    fn advance_cpu_slice(&mut self,dispatch:fn(&mut Machine)->Result<Flow>,stop:u32,checkpoint:u32,mut actions:u64)->Result<Suspension>{
+    /// Only for generated, intra-function jumps to ordinary compiled blocks.
+    /// Preserve the outer dispatcher's action count and both stop boundaries.
+    #[inline(always)]
+    pub fn link_block(&mut self, next: u32) -> bool {
+        if self.slice_left == 0 || next == self.slice_stop || next == self.slice_checkpoint {
+            return false;
+        }
+        self.slice_left -= 1;
+        self.pc = next;
+        true
+    }
+
+    fn advance_cpu_slice(&mut self,dispatch:fn(&mut Machine)->Result<Flow>,stop:u32,checkpoint:u32,actions:u64)->Result<Suspension>{
+        self.slice_left = actions;
+        self.slice_stop = stop;
+        self.slice_checkpoint = checkpoint;
         while self.pc != stop && self.pc != checkpoint {
-            if actions == 0 {
+            if self.slice_left == 0 {
                 return Ok(Suspension::Yielded);
             }
-            actions -= 1;
+            self.slice_left -= 1;
             if self.pc == OPERATOR_FREE {
                 self.tick(self.pc)?;
                 let pointer = self.memory.read32(self.regs[4] + 4)?;
@@ -1479,6 +2063,15 @@ impl Machine {
         if let Some(error) = reply.last_error {
             self.memory.write32(self.fs_base + 0x34, error)?;
         }
+        // Cache the exact clock denominator once, before timer initialization
+        // truncates it to whole counter ticks per update.
+        if self.qpc_frequency == 0 && reply.value != 0 {
+            if let crate::Request::PerformanceFrequency { destination } = &pending.request {
+                if let Some(w) = reply.writes.iter().find(|w| w.address == *destination && w.bytes.len() == 8) {
+                    self.qpc_frequency = u64::from_le_bytes(w.bytes.as_slice().try_into().unwrap());
+                }
+            }
+        }
         self.record_service(ServiceTrace {
             pc: pending.pc,
             request: pending.request,
@@ -1546,6 +2139,15 @@ impl Machine {
     }
     /// Long interactive sessions retain only64 recent service metadata entries.
     /// Bounded differential/probe sessions keep their original complete traces.
+    // The next timer poll suspends for a host clock service before another
+    // scene update can start. Capture the call time, not the suspension time.
+    pub fn record_logic_update(&mut self) {
+        self.logic_updates = self.logic_updates.saturating_add(1);
+        if self.live_diagnostics { self.logic_timestamp = Some(std::time::Instant::now()); }
+    }
+    pub fn take_logic_timestamp(&mut self) -> Option<std::time::Instant> {
+        self.logic_timestamp.take()
+    }
     pub fn enable_live_diagnostics(&mut self){self.live_diagnostics=true;self.services=Vec::new();}
     pub fn recent_services(&self)->&std::collections::VecDeque<RecentService>{&self.recent_services}
     pub fn service_count(&self)->usize{self.services_seen}
@@ -1574,6 +2176,32 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linked_blocks_respect_slices_checkpoints_and_instruction_faults() {
+        fn dispatch(m: &mut Machine) -> Result<Flow> {
+            m.regs[0] += 1;
+            loop {
+                m.tick(m.pc)?;
+                let next = m.pc + 1;
+                if next == 105 || !m.link_block(next) { return Ok(Flow::Jump(next)); }
+            }
+        }
+        let mut m = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+        m.pc = 100;
+        m.regs[0] = 0;
+        m.budget = 4;
+        assert!(matches!(m.advance_slice_to_checkpoint(dispatch, 105, 104, 2).unwrap(), Suspension::Yielded));
+        assert_eq!((m.pc, m.steps, m.regs[0]), (102, 2, 1));
+        for (stop, check) in [(105, 103), (104, 105)] {
+            assert!(matches!(m.advance_slice_to_checkpoint(dispatch, stop, check, 9).unwrap(), Suspension::Stopped));
+            assert_eq!(m.pc, stop.min(check));
+        }
+        m.pc = 100;
+        m.budget = 5;
+        assert!(m.advance_slice_to_checkpoint(dispatch, 105, 105, 9).is_err());
+        assert_eq!((m.pc, m.steps), (101, 6));
+    }
+
     #[test]
     fn byte_compare_stops_at_mismatch_and_preserves_precise_fault_and_zero_count() {
         let mut memory=Memory::default();
@@ -1754,7 +2382,7 @@ mod tests {
         assert_eq!(m.report().released_allocations, vec![first]);
     }
     #[test]
-    fn scene_heap_crosses_startup_budget_but_preserves_finite_limit_and_quarantine() {
+    fn scene_heap_grows_on_demand_and_preserves_quarantine() {
         let mut m=Machine::from_image(Memory::default(),vec![],b"",false).unwrap();
         m.memory.map(HEAP_BASE+HEAP_SIZE,16,Permission::ReadOnly,"own heap boundary canary",&[0x5a;16]).unwrap();
         let first=m.allocate(40*1024*1024).unwrap();
@@ -1767,14 +2395,17 @@ mod tests {
         m.memory.write8(HEAP_BASE+HEAP_SIZE-1,0x7e).unwrap();
         assert_eq!(m.memory.read32(first).unwrap(),0x12345678);
         assert_eq!(m.memory.read32(second-4).unwrap(),0x87654321);
-        let before=(m.heap_next,m.allocations.clone(),m.regs,m.flags);
-        let error=m.allocate(16).unwrap_err();
-        for field in ["request=16","reserved=16","used=67108864","capacity=67108864","live_requested=67108864","released_requested=0","allocations=2","released_allocations=0"] {
-            assert!(error.contains(field),"Missing {field}: {error}");
-        }
-        assert_eq!((m.heap_next,m.allocations.clone(),m.regs,m.flags),before);
+        let overflow = m.allocate(16).unwrap();
+        assert_eq!(overflow, HEAP_OVERFLOW_BASE);
+        m.memory.write32(overflow, 0xfeedbeef).unwrap();
+        let before = (m.heap_next, m.heap_end, m.memory.mapped_bytes());
+        assert!(m.allocate(0x80000000).unwrap_err().contains("Guest heap exhausted"));
         assert!(m.allocate(u32::MAX).is_err());
-        assert_eq!(m.allocations.len(),2);
+        assert_eq!((m.heap_next, m.heap_end, m.memory.mapped_bytes()), before);
+        m.release(overflow).unwrap();
+        assert!(m.memory.read8(overflow).is_err());
+        assert_eq!(m.allocate(16).unwrap(), overflow);
+        assert_eq!(m.memory.read32(overflow).unwrap(), 0xfeedbeef);
         m.release(first).unwrap();assert!(m.memory.read8(first).is_err());
         assert_eq!(m.allocate(40*1024*1024).unwrap(),first);
         assert_eq!(m.memory.read32(first).unwrap(),0x12345678);
@@ -2049,6 +2680,28 @@ mod tests {
    if scenario==4{m.memory.reactivate_range(0x1010,4).unwrap();}
   }
  }
+ #[test]
+ fn matrix_words_are_committed_in_plan_order_with_unaligned_output() {
+     let mut mem = Memory::default();
+     mem.map(0x1000, 256, Permission::ReadWrite, "transforms", &[0x55; 256]).unwrap();
+     let mut m = Machine::from_image(mem, vec![], b"", false).unwrap();
+     m.regs[4] = INITIAL_SP;
+     m.budget = 196;
+     for (i, v) in [0x1081, 0x1000, 0x1040].into_iter().enumerate() {
+         m.memory.write32(INITIAL_SP + 4 + i as u32 * 4, v).unwrap();
+     }
+     for i in 0..16 {
+         m.memory.write32(0x1000 + i * 4, (i as f32 + 1.0).to_bits()).unwrap();
+         m.memory.write32(0x1040 + i * 4, if i % 5 == 0 { 1f32.to_bits() } else { 0 }).unwrap();
+     }
+     let plan = std::array::from_fn(|i| std::array::from_fn(|j| {
+         [(i / 4 * 4 + j) as u8, (16 + j * 4 + i % 4) as u8]
+     }));
+     assert!(m.try_matrix4x4_products32(&[0x4103e3; 196], &plan).unwrap());
+     assert_eq!(m.memory.read(0x1081, 64).unwrap(), m.memory.read(0x1000, 64).unwrap());
+     assert_eq!((m.memory.read8(0x1080).unwrap(), m.memory.read8(0x10c1).unwrap()), (0x55, 0x55));
+     assert_eq!((m.steps, m.pc, m.dot_statistics()), (196, 0x4103e3, [16, 16]));
+ }
  #[test]fn matrix_batch_rejects_unsafe_or_partial_cases_without_virtual_effects(){
   let mut memory=Memory::default();memory.map(0x1000,256,Permission::ReadWrite,"matrices",&[]).unwrap();memory.map(0x2000,64,Permission::ReadOnly,"read only",&[]).unwrap();
   let mut m=Machine::from_image(memory,vec![],b"",false).unwrap();let pcs=std::array::from_fn(|i|0x410000+i as u32);let plan=[[[0,16],[1,17],[2,18],[3,19]];16];
@@ -2154,6 +2807,31 @@ mod tests {
    let before=snapshot(&m);let stack=m.memory.read(index,8).unwrap().to_vec();assert!(m.scan_idle_records32(0x1000,0x1004,index,index+4,0x45cb9c,0x45cab6,0x45cba2).is_none(),"scenario{scenario}");assert_eq!(snapshot(&m),before);assert_eq!(m.memory.read(index,8).unwrap(),stack);
   }
  }
+ #[test]
+ #[ignore = "isolated idle record CPU benchmark"]
+ fn bench_idle_records() {
+     let mut m = make();
+     let index = INITIAL_SP - 64;
+     for count in [1, 32] {
+         for i in 0..8 {
+             m.memory.write32(0x2008+i*32,count).unwrap();
+             m.memory.write32(0x200c+i*32,0x4000+i*count*4).unwrap();
+         }
+         let mut times = Vec::new();
+         for _ in 0..11 {
+             let start=std::time::Instant::now();
+             for _ in 0..50000 {
+                 m.regs[6]=0;
+                 m.memory.write(index,&[0;8]).unwrap();
+                 assert_eq!(std::hint::black_box(&mut m).scan_idle_records32(
+                     0x1000,0x1004,index,index+4,0x45cb9c,0x45cab6,0x45cba2),Some(0x45cba2));
+             }
+             times.push(start.elapsed().as_nanos()/50000);
+         }
+         times.sort_unstable();
+         println!("8 idle records x {count} slots, median ns={}",times[5]);
+     }
+ }
  #[test]fn idle_records_budget_stop_keeps_last_accepted_pointer_and_tick_count(){
   let mut m=make();let index=INITIAL_SP-64;m.budget=88;
   let next=m.scan_idle_records32(0x1000,0x1004,index,index+4,0x45cb9c,0x45cab6,0x45cba2);assert_eq!(next,Some(0x45cab6));assert_eq!(m.steps,88);assert_eq!(m.pc,0x45cb9c);assert_eq!(m.regs,[8,4,0x400c,0,INITIAL_SP-84,5,128,1]);assert_eq!(m.memory.read32(index).unwrap(),4);assert_eq!(m.memory.read32(index+4).unwrap(),128);
@@ -2193,11 +2871,183 @@ mod tests {
 
 #[cfg(test)]mod projection_guard_tests{
  use super::*;
+ #[test]
+ fn projection_reloads_the_updated_coordinate_when_aliased() {
+     let mut mem = Memory::default();
+     mem.map(0x1000, 16, Permission::ReadWrite, "projection", &[]).unwrap();
+     let mut m = Machine::from_image(mem, vec![], b"", false).unwrap();
+     m.memory.write32(0x1000, 10).unwrap();
+     m.memory.write32(0x1004, 4).unwrap();
+     m.memory.write32(0x1008, 12f32.to_bits()).unwrap();
+     m.fpu.fld32(2f32.to_bits()).unwrap();
+     m.budget = 9;
+     assert!(m.try_project_axis32(&[0x40f845; 9], 0x1000, 0x1008, 0x1004, Some(0x1008), false).unwrap());
+     assert_eq!(m.regs[0], 14f32.to_bits());
+     assert_eq!(m.memory.read32(0x1008).unwrap(), m.regs[0]);
+     assert_eq!((m.steps, m.fpu.len()), (9, 1));
+ }
  #[test]fn perspective_prefix_rejects_short_budgets_and_invalid_memory_without_effects(){
   for scenario in 0..5{let mut mem=Memory::default();mem.map(0x1000,32,Permission::ReadWrite,"projection globals",&[]).unwrap();mem.map(0x2000,32,if scenario==1{Permission::ReadOnly}else{Permission::ReadWrite},"coordinate",&0x3f800000u32.to_le_bytes()).unwrap();let mut m=Machine::from_image(mem,vec![],b"",false).unwrap();m.memory.write32(0x1000,320).unwrap();m.memory.write32(0x1004,256).unwrap();m.fpu.fld32(if scenario==4{0}else{0x3f800000}).unwrap();m.regs[1]=0x2000;m.regs[2]=0xfffffff0;m.regs[6]=3;m.flags=0x2d7;m.budget=if scenario==0{10}else{100};if scenario==2{m.memory.release_range(0x1004,4).unwrap();}
    let before=(m.regs,m.pc,m.flags,m.steps,m.fpu.status,m.fpu.top_bits().unwrap());let pcs:Vec<_>=(0..11).map(|n|0x400000+n).collect();let hit=m.try_project_axis32(&pcs,0x1000,if scenario==3{0xfffffff0}else{0x2000},0x1004,None,true).unwrap();assert!(!hit);assert_eq!((m.regs,m.pc,m.flags,m.steps,m.fpu.status,m.fpu.top_bits().unwrap()),before);
   }
  }
+}
+
+#[cfg(test)]
+mod vertex_offset_tests {
+    use super::*;
+    fn fixture() -> Machine {
+        let mut memory = Memory::default();
+        memory.map(0x1800, 32, Permission::ReadWrite, "vertex", &[]).unwrap();
+        memory.map(0x47a284,8,Permission::ReadWrite,"offsets",&[]).unwrap();
+        let mut m=Machine::from_image(memory,vec![],b"",false).unwrap();
+        m.memory.write32(0x47a284,448f32.to_bits()).unwrap();
+        m.memory.write32(0x47a288,320f32.to_bits()).unwrap();
+        m
+    }
+
+    #[test]
+    #[ignore = "isolated CPU microbenchmark, not gameplay FPS"]
+    fn bench_vertex_offset() {
+        use std::hint::black_box;
+        let mut m=fixture();
+        m.budget=u64::MAX;
+        let count=200_000;
+        for fast in [false,true,true,false,true,false] {
+            let start=std::time::Instant::now();
+            rbo_numeric_x87::compiled_slice(|| {
+                for n in 0..count {
+                    let m=black_box(&mut m);
+                    m.regs[0]=0x1800;
+                    m.regs[1]=4;
+                    m.memory.write32(0x1800,((n%512) as f32-255.25).to_bits()).unwrap();
+                    m.memory.write32(0x1804,((n%256) as f32-100.75).to_bits()).unwrap();
+                    if fast {
+                        black_box(m.try_vertex_offset().unwrap());
+                    } else {
+                        // Previous lowering: scalar X, generated two-term Y.
+                        m.tick(0x44690b).unwrap();
+                        m.fpu.fld32(m.memory.read32(m.regs[0]).unwrap()).unwrap();
+                        m.tick(0x44690d).unwrap();
+                        m.fpu.add32(m.memory.read32(0x47a288).unwrap()).unwrap();
+                        m.tick(0x446913).unwrap();
+                        m.regs[0]=m.add(m.regs[0],32,32);
+                        m.tick(0x446916).unwrap();
+                        m.regs[1]=m.dec(m.regs[1],32);
+                        m.tick(0x446917).unwrap();
+                        m.fstp32(m.regs[0]-32).unwrap();
+                        let y=m.regs[0]-28;
+                        assert!(m.try_dot32(&[0x44691a,0x44691d,0x446923],&[[Some(y),None],[Some(0x47a284),None]],y).unwrap());
+                        m.tick(0x446926).unwrap();
+                        black_box(m.flags & 64);
+                    }
+                }
+            });
+            eprintln!("paired={fast} ns/vertex={:.2}",start.elapsed().as_nanos() as f64/count as f64);
+        }
+    }
+
+    #[test]
+    fn paired_offsets_match_scalar_x87_and_cpu_effects() {
+        let mut m=fixture();
+        for pc in [0,0x200,0x300] {
+            for rc in [0,0x400,0x800,0xc00] {
+                for (count,x,y) in [(1,-320f32,-448f32),(2,0.000013,-0.001),(0,0.0,-0.0),(4,-8192.25,1.11111)] {
+                    m.fpu=Default::default();
+                    m.fpu.control=0x7f|pc|rc;
+                    m.fpu.status=0x4700;
+                    m.flags=0xad7;
+                    m.steps=0;
+                    m.budget=9;
+                    m.regs[0]=0x1800;
+                    m.regs[1]=count;
+                    m.memory.write32(0x1800,x.to_bits()).unwrap();
+                    m.memory.write32(0x1804,y.to_bits()).unwrap();
+                    let mut reference=m.fpu.clone();
+                    let expected=[(x,320f32),(y,448f32)].map(|(value,offset)| {
+                        reference.fld32(value.to_bits()).unwrap();
+                        reference.add32(offset.to_bits()).unwrap();
+                        reference.fstp32().unwrap()
+                    });
+                    m.add(0x1800,32,32);m.dec(count,32);
+                    let expected_flags=m.flags;
+                    m.flags=0xad7;
+                    assert_eq!(m.try_vertex_offset(),Some(if count==1 {0x446928} else {0x44690b}));
+                    assert_eq!([m.memory.read32(0x1800).unwrap(),m.memory.read32(0x1804).unwrap()],expected);
+                    assert_eq!((m.fpu.status,m.fpu.len()),(reference.status,0));
+                    assert_eq!((m.flags,m.steps,m.pc,m.regs[0],m.regs[1]),(expected_flags,9,0x446926,0x1820,count.wrapping_sub(1)));
+                }
+            }
+        }
+        m.steps=0;
+        for (dst,budget) in [(0x47a284,9),(0x1800,8),(0x1800,9)] {
+            m.regs[0]=dst;
+            m.budget=budget;
+            m.memory.write32(0x1804,f32::NAN.to_bits()).unwrap();
+            let before=(m.regs,m.flags,m.fpu.status,m.memory.read32(dst).unwrap());
+            assert_eq!(m.try_vertex_offset(),None);
+            assert_eq!((m.regs,m.flags,m.fpu.status,m.memory.read32(dst).unwrap()),before);
+        }
+    }
+}
+
+#[cfg(test)]
+mod counter_entry_tests {
+    use super::*;
+    use crate::{Memory, Permission};
+
+    fn fixture(lo: u32, hi: u32) -> Machine {
+        let mut memory = Memory::default();
+        memory.map(0x1000, 4096, Permission::ReadWrite, "stack", &[]).unwrap();
+        memory.map(0x269e000, 4096, Permission::ReadWrite, "clock", &[]).unwrap();
+        let mut m = Machine::from_image(memory, vec![], b"", false).unwrap();
+        m.regs = [0xabcdef01, 1, 0x98765432, 3, 0x1800, 5, 6, 7];
+        m.flags = 0xed7;
+        m.budget = 22;
+        m.memory.write32(0x1808, 0x1100).unwrap();
+        for (addr, value) in [(0x1108, lo), (0x110c, hi), (0x1110, 9), (0x1114, 10)] {
+            m.memory.write32(addr, value).unwrap();
+        }
+        m
+    }
+
+    #[test]
+    fn preserve_timer_args_pushes_clock_flags_and_branch() {
+        for (lo, hi) in [(0, 0), (1, 0), (0, 1), (u32::MAX, 0x80000000)] {
+            let mut m = fixture(lo, hi);
+            assert!(m.try_counter_args());
+            assert_eq!(m.regs, [9, lo, 10, 3, 0x17e8, 5, 0x1100, 7]);
+            assert_eq!((m.pc, m.steps, m.flags), (0x45f957, 14, 0xed7));
+            assert_eq!(m.memory.read(0x269eaa0, 8).unwrap(), m.memory.read(0x17f8, 8).unwrap());
+            m.push32(0x45f95c).unwrap();
+            let target = m.try_counter_entry().unwrap();
+            assert_eq!(target, if (lo | hi) == 0 { 0x45f9d1 } else { 0x45f9da });
+            assert_eq!(m.regs, [lo | hi, lo, 10, lo, 0x17d8, 5, 0x1100, hi]);
+            assert_eq!((m.pc, m.steps), (0x45f9cf, 22));
+            assert_eq!(m.flags & 64 != 0, (lo | hi) == 0);
+            for (i, word) in [7, 0x1100, 3, 0x45f95c, 9, 10, lo, hi, 0xabcdef01, 0x98765432]
+                .into_iter().enumerate() {
+                assert_eq!(m.memory.read32(0x17d8 + 4 * i as u32).unwrap(), word);
+            }
+        }
+    }
+
+    #[test]
+    fn reject_alias_wrap_and_short_budget_before_writing() {
+        for timer in [0x17e0, 0x269ea98, u32::MAX, 0x1100] {
+            let mut m = fixture(1, 2);
+            m.memory.write32(0x1808, timer).unwrap();
+            if timer == 0x1100 { m.budget = 13; }
+            let before = (m.regs, m.pc, m.flags, m.steps);
+            let bytes = m.memory.read(0x17e8, 24).unwrap().to_vec();
+            assert!(!m.try_counter_args());
+            m.budget = 7;
+            assert_eq!(m.try_counter_entry(), None);
+            assert_eq!(before, (m.regs, m.pc, m.flags, m.steps));
+            assert_eq!(m.memory.read(0x17e8, 24).unwrap(), bytes.as_slice());
+            assert_eq!(m.memory.read32(0x269eaa0).unwrap(), 0);
+        }
+    }
 }
 
 #[cfg(test)]mod binding_batch_tests{
@@ -2221,6 +3071,40 @@ mod tests {
    old.tick(0x4371a4).unwrap();old.logic(old.regs[0],32);old.tick(0x4371a6).unwrap();old.regs[0]=old.memory.read32(0xd7bff8).unwrap();old.tick(0x4371ab).unwrap();
    assert_eq!((m.regs,m.flags,m.steps,m.pc),(old.regs,old.flags,old.steps,old.pc));assert_eq!(m.memory.read(0x17f8,8).unwrap(),old.memory.read(0x17f8,8).unwrap());assert_eq!(next,if pressed&128==0{0x4371c7}else{0x4371ad});
   }}
+ }
+ #[test]
+ fn inactive_binding_scan_preserves_prefix_when_full_span_is_unavailable() {
+     for split in [false, true] {
+         let mut m = make(4, 0);
+         m.memory.write32(0x1810, 0).unwrap();
+         for (offset, value) in [(0, 1), (4, 1), (8, 2), (128, 5)] {
+             m.memory.write32(0x2000 + offset, value).unwrap();
+         }
+         if split {
+             m.memory.release_range(0x2028, 4).unwrap();
+         }
+         assert_eq!(m.try_inactive_bindings(), Some(0x437162));
+         assert_eq!((m.steps, m.pc, m.regs[1], m.regs[2], m.regs[6]),
+             (50, 0x4371d6, 5, 8, 5));
+         assert_eq!(m.memory.read32(0x1810).unwrap(), 8);
+         assert_eq!(m.memory.read32(0x17fc).unwrap(), 5);
+     }
+ }
+ #[test]
+ fn inactive_bindings_stop_before_pressed_key_with_full_or_split_table() {
+     for split in [None, Some(0x4080), Some(0x2088)] {
+         let mut m = make(4, 0);
+         m.memory.write32(0x1810, 0).unwrap();
+         for (offset, value) in [(0, 1), (4, 1), (8, 1), (128, 5), (132, 255)] {
+             m.memory.write32(0x2000 + offset, value).unwrap();
+         }
+         if let Some(address) = split { m.memory.release_range(address, 4).unwrap(); }
+         m.memory.write8(0x40ff, 128).unwrap();
+         assert_eq!(m.try_inactive_bindings(), Some(0x437162));
+         assert_eq!((m.steps, m.regs[6], m.regs[1]), (50, 5, 5));
+         assert_eq!(m.memory.read32(0x1810).unwrap(), 8);
+         assert_eq!(m.memory.read32(0x17fc).unwrap(), 5);
+     }
  }
  #[test]fn key_batch_rejects_budget_and_alias_without_effects(){
   for alias in[false,true]{let mut m=make(4,128);if alias{m.regs[4]=0x4008;}else{m.budget=12;}

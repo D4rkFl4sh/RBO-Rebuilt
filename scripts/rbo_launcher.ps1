@@ -137,10 +137,24 @@ $prefs=$null
 if(Test-Path -LiteralPath $settingsFile){try{$prefs=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8|ConvertFrom-Json}catch{}}
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=New-Object Windows.Forms.Form
-$form.Text='RBO-Native';$form.ClientSize=New-Object Drawing.Size(440,720)
+function Get-LauncherBuildVersion {
+    & (Join-Path $PSScriptRoot 'project_version.ps1') -SelectedBuild
+}
+function Refresh-LauncherVersion {
+    $version = Get-LauncherBuildVersion
+    $form.Text = "RBO-Native v$version"
+    $buildLabel.Text = "RBO-Native v$version"
+}
+$form.ClientSize=New-Object Drawing.Size(440,720)
 $form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.StartPosition='CenterScreen'
 function LabelAt($text,$x,$y){$a=New-Object Windows.Forms.Label;$a.Text=$text;$a.Location=New-Object Drawing.Point($x,$y);$a.AutoSize=$true;$form.Controls.Add($a)}
-LabelAt 'RBO-Native - juego base' 20 18
+$buildLabel = New-Object Windows.Forms.Label
+$buildLabel.SetBounds(20,18,265,24)
+$form.Controls.Add($buildLabel)
+Refresh-LauncherVersion
+$form.Add_Activated({
+    try { Refresh-LauncherVersion } catch { $buildLabel.Text='Version no disponible' }
+})
 LabelAt 'Resolucion' 20 56
 $resolution=New-Object Windows.Forms.ComboBox
 $resolution.Location=New-Object Drawing.Point(230,52);$resolution.Width=180;$resolution.DropDownStyle='DropDownList'
@@ -214,7 +228,7 @@ $updateTool=Join-Path $store 'rbo-update.exe'
 $updateKey=Join-Path $store 'update-public.blob'
 if((Test-Path -LiteralPath $updatePolicy -PathType Leaf) -and (Test-Path -LiteralPath $updateTool -PathType Leaf) -and (Test-Path -LiteralPath $updateKey -PathType Leaf)){
  $update=New-Object Windows.Forms.Button
- $update.Text='Verificar update';$update.SetBounds(326,674,104,26);$form.Controls.Add($update)
+ $update.Text='Verificar update';$update.SetBounds(300,12,124,26);$form.Controls.Add($update)
  $update.Add_Click({
   try {
    $policy=Get-Content -LiteralPath $updatePolicy -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -227,15 +241,75 @@ if((Test-Path -LiteralPath $updatePolicy -PathType Leaf) -and (Test-Path -Litera
   }catch{[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Native')}
  })
 }
+$manage=New-Object Windows.Forms.Button
+$manage.SetBounds(326,674,104,26)
+$manage.Text='Builds'
+$manageScript=Join-Path $PSScriptRoot 'rbo_builder.ps1'
+$form.Controls.Add($manage)
+$manage.Add_Click({
+ try{
+  if($script:process){throw 'Espera a que termine el juego.'}
+  & $manageScript
+  Refresh-LauncherVersion
+ }catch{[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Native')}
+})
 $script:process=$null
 $start.Add_Click({try{
  if($script:process -and -not $script:process.HasExited){$status.Text='La prueba sigue abierta.';return}
+ $api = $apiNames[$graphicsApi.SelectedIndex]
+ $systemFolder = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    Join-Path $env:WINDIR 'Sysnative'
+ } else { Join-Path $env:WINDIR 'System32' }
+ $required = switch ($api) {
+    'vulkan' { 'vulkan-1.dll' }
+    'd3d9' { 'd3d9.dll' }
+    'd3d11' { 'd3d11.dll'; 'dxgi.dll' }
+ }
+ $missing = @($required | Where-Object {
+    -not (Test-Path -LiteralPath (Join-Path $systemFolder $_) -PathType Leaf)
+ })
+ if ($missing.Count) {
+    $status.Text = 'Faltan dependencias para la API seleccionada.'
+    $advice = if ($api -eq 'vulkan') {
+        'Instala o actualiza el controlador oficial de tu GPU compatible con Vulkan.'
+    } else {
+        'Usa Windows Update para actualizar los componentes de Direct3D del sistema.'
+    }
+    $warning = New-Object Windows.Forms.Form
+    try {
+        $warning.Text = 'Dependencias graficas'
+        $warning.ClientSize = New-Object Drawing.Size(435,145)
+        $warning.FormBorderStyle = 'FixedDialog'
+        $warning.MaximizeBox = $false
+        $warning.MinimizeBox = $false
+        $warning.StartPosition = 'CenterParent'
+        $message = New-Object Windows.Forms.Label
+        $message.SetBounds(14,14,405,78)
+        $message.Text = "Faltan $($missing -join ', ')." + [Environment]::NewLine + $advice
+        $download = New-Object Windows.Forms.Button
+        $download.Text = ('Descargar aqu' + [char]0x00ed)
+        $download.SetBounds(14,101,150,30)
+        $download.Add_Click({
+            try {
+                Start-Process 'https://support.microsoft.com/en-au/windows/hardware/drivers/automatically-get-recommended-and-updated-hardware-drivers'
+            } catch { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Native') }
+        })
+        $close = New-Object Windows.Forms.Button
+        $close.Text = 'Cerrar'
+        $close.SetBounds(310,101,109,30)
+        $close.DialogResult = [Windows.Forms.DialogResult]::Cancel
+        $warning.CancelButton = $close
+        $warning.Controls.AddRange(@($message,$download,$close))
+        [void]$warning.ShowDialog($form)
+    } finally { $warning.Dispose() }
+    return
+ }
  SavePreferences
  $runner=Join-Path $PSScriptRoot 'run_current_test.ps1'
  $script:process=Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$runner+'"'),'-SettingsFile',('"'+$settingsFile+'"')) -WindowStyle Hidden -PassThru
- $start.Enabled=$false;$save.Enabled=$false;$status.Text='Prueba abierta. Espera al juego; al terminar podras ver los resultados.'
+ $start.Enabled=$false;$save.Enabled=$false;$manage.Enabled=$false;$status.Text='Prueba abierta. Espera al juego; al terminar podras ver los resultados.'
 }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Native')|Out-Null}})
 $timer=New-Object Windows.Forms.Timer;$timer.Interval=500
-$timer.Add_Tick({if($script:process -and $script:process.HasExited){$code=$script:process.ExitCode;$script:process.Dispose();$script:process=$null;$start.Enabled=$true;$save.Enabled=$true;$status.Text=if($code -eq 0){'Prueba terminada. Revisa Resultados.'}else{'La prueba encontro un fallo. Revisa Resultados.'}}})
+$timer.Add_Tick({if($script:process -and $script:process.HasExited){$code=$script:process.ExitCode;$script:process.Dispose();$script:process=$null;$start.Enabled=$true;$save.Enabled=$true;$manage.Enabled=$true;$status.Text=if($code -eq 0){'Juego cerrado normalmente.'}else{"Cierre inesperado o error de ejecucion (codigo $code). Revisa Resultados." }}})
 $timer.Start()
 try{[void]$form.ShowDialog()}finally{$timer.Stop();$timer.Dispose();$form.Dispose()}

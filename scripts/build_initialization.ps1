@@ -7,10 +7,15 @@
     [switch]$OptimizeProbe,
     [ValidateSet(1,2,3)][int]$OptimizationLevel=1,
     [ValidateSet('default','base_stage01_packed','base_stage01_and_stage_select_packed','base_stage01_stage02_and_stage_select_packed','base_stage_scripts_and_stage_select_packed')][string]$SourceDataPolicy='default',
+    [string]$ProductVersion,
     [switch]$BuildOnly
 )
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
+$versionScript = Join-Path $PSScriptRoot 'project_version.ps1'
+$version = if ($PSBoundParameters.ContainsKey('ProductVersion')) {
+    & $versionScript -VersionToValidate $ProductVersion
+} else { & $versionScript }
 $toolsRoot='C:\Decompiler\Projects\tools\rbo-native\rust'
 $env:CARGO_HOME=Join-Path $toolsRoot 'cargo'
 $env:RUSTUP_HOME=Join-Path $toolsRoot 'rustup'
@@ -57,6 +62,7 @@ try {
     $files=@(Get-ChildItem -LiteralPath (Join-Path $destination 'src') -Recurse -File -Filter '*.rs' | Sort-Object FullName | ForEach-Object {
         @{path=[IO.Path]::GetRelativePath($destination,$_.FullName).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     })
+    $build | Add-Member -NotePropertyName product_version -NotePropertyValue $version -Force
     $build | Add-Member -NotePropertyName generated_sources -NotePropertyValue $files -Force
     $projectInputs=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'crates') -Recurse -File | Where-Object { $_.Extension -in @('.rs','.txt','.toml','.wgsl','.hlsl') })
     $projectInputs+=@(Get-Item -LiteralPath (Join-Path $projectRoot 'Cargo.toml'),(Join-Path $projectRoot 'Cargo.lock'),(Join-Path $projectRoot 'rust-toolchain.toml'),$PSCommandPath)
