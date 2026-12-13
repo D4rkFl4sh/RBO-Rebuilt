@@ -63,21 +63,6 @@ try {
         @{path=[IO.Path]::GetRelativePath($destination,$_.FullName).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     })
     $build | Add-Member -NotePropertyName product_version -NotePropertyValue $version -Force
-    $sourceCommit = $null
-    $sourceDirty = $null
-    if(Get-Command git -ErrorAction SilentlyContinue){
-        $sourceCommit = & git -C $projectRoot rev-parse HEAD 2>$null
-        if($LASTEXITCODE){$sourceCommit=$null}
-        else{$sourceDirty=[bool](& git -C $projectRoot status --porcelain --untracked-files=normal)}
-    }
-    $build | Add-Member -NotePropertyName build_identity -NotePropertyValue @{
-        id=[IO.Path]::GetFileName($destination);created_utc=[DateTime]::UtcNow.ToString('o')
-        source_commit=$sourceCommit;source_dirty=$sourceDirty;builder_schema=1
-        platform='windows-x86_64';data_compatibility='base game source hash and data policy'
-    } -Force
-    if($BuildOnly -and $Profile -eq 'title-frame' -and [IO.Path]::GetFileName($destination) -like 'personal-*'){
-        $build | Add-Member -NotePropertyName activation_ready -NotePropertyValue $false -Force
-    }
     $build | Add-Member -NotePropertyName generated_sources -NotePropertyValue $files -Force
     $projectInputs=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'crates') -Recurse -File | Where-Object { $_.Extension -in @('.rs','.txt','.toml','.wgsl','.hlsl') })
     $projectInputs+=@(Get-Item -LiteralPath (Join-Path $projectRoot 'Cargo.toml'),(Join-Path $projectRoot 'Cargo.lock'),(Join-Path $projectRoot 'rust-toolchain.toml'),$PSCommandPath)

@@ -4,8 +4,6 @@ use serde::Serialize;
 
 #[path = "rotation.rs"]
 mod rotation;
-#[path = "title_settings.rs"]
-mod title_settings;
 #[path = "fixed_step.rs"]
 mod fixed_step;
 #[path = "channel_table.rs"]
@@ -203,7 +201,6 @@ pub struct Machine {
     rotations: rotation::RotationCache,
     pub services: Vec<ServiceTrace>,
     live_diagnostics:bool,
-    title_settings: title_settings::State,
     services_seen:usize,
     recent_services:std::collections::VecDeque<RecentService>,
     last_source_file:Option<String>,
@@ -296,7 +293,6 @@ impl Machine {
             texture_row: None,
             rotations: Default::default(),
             services: vec![],
-            title_settings: Default::default(),
             live_diagnostics:false,services_seen:0,recent_services:Default::default(),last_source_file:None,last_source_file_size:None,
             allocations: vec![],
             released_allocations: std::collections::BTreeSet::new(),
@@ -1352,11 +1348,9 @@ impl Machine {
         } else { 0 };
         // The following TEST replaces every ADD flag except AF in the guest
         // model. The ADD's low nibble adds 4 and carries at 12 or above.
-        // TEST always has bits 2 and 3 set, so ZF is clear. For the
-        // usual 037f control word the result is 0f (even parity).
-        let test = (control >> 8) as u8 | 12;
-        let common = if test == 15 { 4 } else { self.common(u32::from(test), 8) };
-        self.flags = (self.flags & !0x8d5) | common | (u32::from(self.regs[4] & 15 < 4) << 4);
+        let auxiliary_carry = ((self.regs[4] - 4) & 15) >= 12;
+        self.flags = (self.flags & !16) | (u32::from(auxiliary_carry) << 4);
+        self.logic(u32::from(control >> 8) | 12, 8);
         self.regs[0]=value as u32;self.regs[2]=(value>>32)as u32;self.steps+=16;self.pc=last;
         if RETURN { self.regs[4] = self.regs[4].wrapping_add(4); }
         Some(next)
@@ -1365,7 +1359,7 @@ impl Machine {
     /// inputs; retain original ordered X/Y sums and extended depth comparison.
     /// Every rejected guard leaves virtual state unchanged for scalar fallback.
     #[inline(always)]
-    pub fn try_vertex_depth32(&mut self,pcs:&[u32;35],plan:&impl crate::x87::MatrixPlan<3,3>,matrix_pointer:u32,threshold:u32)->Result<bool>{
+    pub fn try_vertex_depth32(&mut self,pcs:&[u32;35],plan:&[[[u8;2];3];3],matrix_pointer:u32,threshold:u32)->Result<bool>{
         if !self.fpu.is_empty()||self.steps.checked_add(35).is_none_or(|n|n>self.budget){return Ok(false);}
         let(source,destination)=(self.regs[2],self.regs[1]);
         let Ok(matrix)=self.memory.read32(matrix_pointer)else{return Ok(false);};
@@ -1381,7 +1375,7 @@ impl Machine {
             return Ok(false);
         };
         let mut rows = [[[0u32; 2]; 3]; 3];
-        for (row, expression) in rows.iter_mut().zip(plan.indices()) {
+        for (row, expression) in rows.iter_mut().zip(plan) {
             for (values, pair) in row.iter_mut().zip(expression) {
                 for (value, &index) in values.iter_mut().zip(pair) {
                     if !(index < 3 || (16..31).contains(&index)) {
@@ -1413,10 +1407,6 @@ impl Machine {
         if !valid { return None; }
         let mut input = [0u32; 32];
         for (base, offset) in [(left, 0), (right, 16)] {
-            if offset == 16 && left == right {
-                input.copy_within(..16, 16);
-                break;
-            }
             let data = self.memory.read(base, 44).ok()?;
             for row in [0, 4, 8] {
                 for col in 0..3 {
@@ -1433,51 +1423,28 @@ impl Machine {
     /// source product order; only batch disjoint, fully accessible spans.
     #[inline(always)]
     pub fn try_affine3x3_products32(&mut self,pcs:&[u32;85],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<bool>{
-        Ok(self.affine3x3_batch::<false>(pcs,plan)?.is_some())
-    }
-
-    #[inline(always)]
-    pub fn try_affine3x3_return(&mut self,pcs:&[u32;85],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<Option<u32>>{
-        self.affine3x3_batch::<true>(pcs,plan)
-    }
-
-    #[inline(always)]
-    fn affine3x3_batch<const RET: bool>(&mut self,pcs:&[u32;85],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<Option<u32>>{
-        if !self.fpu.is_empty()||self.steps.checked_add(85).is_none_or(|n|n>self.budget){return Ok(None);}
-        // Fold the RET read into the argument lookup only on disjoint frames.
-        let sp = self.regs[4];
-        let Some(base) = sp.checked_add(if RET { 0 } else { 4 }) else { return Ok(None); };
-        let Ok(frame) = self.memory.read(base, if RET { 16 } else { 12 }) else { return Ok(None); };
-        let word = |v: &[u8]| u32::from_le_bytes(v.try_into().unwrap());
-        let arguments = &frame[frame.len()-12..];
-        let destination = word(&arguments[..4]);
-        let left = word(&arguments[4..8]);
-        let right = word(&arguments[8..]);
-        let next = if RET {
-            if u64::from(destination) < u64::from(sp)+4 && u64::from(sp) < u64::from(destination)+44 {
-                return Ok(None);
-            }
-            word(&frame[..4])
-        } else { 0 };
+        if !self.fpu.is_empty()||self.steps.checked_add(85).is_none_or(|n|n>self.budget){return Ok(false);}
+        let Some(arguments)=self.regs[4].checked_add(4)else{return Ok(false);};
+        let Ok(arguments)=self.memory.read(arguments,12)else{return Ok(false);};
+        let word=|bytes:&[u8]|u32::from_le_bytes(bytes.try_into().unwrap());
+        let destination=word(&arguments[..4]);let left=word(&arguments[4..8]);let right=word(&arguments[8..12]);
         let disjoint=|a:u32,b:u32|u64::from(a)+44<=u64::from(b)||u64::from(b)+44<=u64::from(a);
-        if !disjoint(destination,left)||!disjoint(destination,right){return Ok(None);}
-        let Some(inputs) = self.affine_inputs(left, right, plan.indices()) else { return Ok(None); };
+        if !disjoint(destination,left)||!disjoint(destination,right){return Ok(false);}
+        let Some(inputs) = self.affine_inputs(left, right, plan.indices()) else { return Ok(false); };
         let Ok(output) = self.memory.writable_bytes(destination, 44) else {
-            return Ok(None);
+            return Ok(false);
         };
         // A failed calculation leaves the FPU intact. On success the checked
         // mutable span makes the remaining stores infallible.
         let Some(values) = self.fpu.try_matrix_product_rows32::<9,3>(&inputs,plan) else {
-            return Ok(None);
+            return Ok(false);
         };
         for (i, value) in values.into_iter().enumerate() {
             let offset = (i / 3 * 4 + i % 3) * 4;
             output[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
         self.regs[0]=left;self.regs[1]=right;self.regs[2]=destination;
-        self.steps+=85;self.pc=pcs[84];self.profiler.dot_hits(9);
-        if RET { self.regs[4] = sp.wrapping_add(4); }
-        Ok(Some(next))
+        self.steps+=85;self.pc=pcs[84];self.profiler.dot_hits(9);Ok(true)
     }
     /// Group: source410430..41052C scratch matrix. Destination copy is
     /// checked independently, including aliases and final FLD/FSTP status.
@@ -1539,59 +1506,29 @@ impl Machine {
     /// leave virtual state untouched and retain the original scalar lowering.
     #[inline(always)]
     pub fn try_matrix4x4_products32(&mut self,pcs:&[u32;196],plan:&impl crate::x87::MatrixPlan<16,4>)->Result<bool>{
-        Ok(self.matrix4x4_batch::<false>(pcs,plan)?.is_some())
-    }
-
-    #[inline(always)]
-    pub fn try_matrix4x4_return(&mut self,pcs:&[u32;196],plan:&impl crate::x87::MatrixPlan<16,4>)->Result<Option<u32>>{
-        self.matrix4x4_batch::<true>(pcs,plan)
-    }
-
-    #[inline(always)]
-    fn matrix4x4_batch<const RET: bool>(&mut self,pcs:&[u32;196],plan:&impl crate::x87::MatrixPlan<16,4>)->Result<Option<u32>>{
-        if !self.fpu.is_empty() || self.steps.checked_add(196).is_none_or(|n|n>self.budget){return Ok(None);}
-        // Fold the RET read into the argument lookup only on disjoint frames.
-        let sp = self.regs[4];
-        let Some(base) = sp.checked_add(if RET { 0 } else { 4 }) else { return Ok(None); };
-        let Ok(frame) = self.memory.read(base, if RET { 16 } else { 12 }) else { return Ok(None); };
-        let word = |v: &[u8]| u32::from_le_bytes(v.try_into().unwrap());
-        let arguments = &frame[frame.len()-12..];
-        let destination = word(&arguments[..4]);
-        let left = word(&arguments[4..8]);
-        let right = word(&arguments[8..]);
-        let next = if RET {
-            if u64::from(destination) < u64::from(sp)+4 && u64::from(sp) < u64::from(destination)+64 {
-                return Ok(None);
-            }
-            word(&frame[..4])
-        } else { 0 };
+        if !self.fpu.is_empty() || self.steps.checked_add(196).is_none_or(|n|n>self.budget){return Ok(false);}
+        let Some(arguments)=self.regs[4].checked_add(4)else{return Ok(false);};
+        let Ok(arguments)=self.memory.read(arguments,12)else{return Ok(false);};
+        let word=|bytes:&[u8]|u32::from_le_bytes(bytes.try_into().unwrap());
+        let destination=word(&arguments[..4]);let left=word(&arguments[4..8]);let right=word(&arguments[8..12]);
         let disjoint=|a:u32,b:u32|u64::from(a)+64<=u64::from(b)||u64::from(b)+64<=u64::from(a);
-        if !disjoint(destination,left)||!disjoint(destination,right){return Ok(None);}
+        if !disjoint(destination,left)||!disjoint(destination,right){return Ok(false);}
         let mut inputs = [0u32; 32];
-        let Ok(left_bytes) = self.memory.read(left, 64) else { return Ok(None); };
-        for (dst, bytes) in inputs[..16].iter_mut().zip(left_bytes.chunks_exact(4)) {
-            *dst = word(bytes);
-        }
-        if left == right {
-            inputs.copy_within(..16, 16);
-        } else {
-            let Ok(right_bytes) = self.memory.read(right, 64) else { return Ok(None); };
-            for (dst, bytes) in inputs[16..].iter_mut().zip(right_bytes.chunks_exact(4)) {
-                *dst = word(bytes);
-            }
+        for(base,index)in[(left,0),(right,16)]{
+            let Ok(bytes)=self.memory.read(base,64)else{return Ok(false);};
+            for(i,bytes)in bytes.chunks_exact(4).enumerate(){inputs[index+i]=word(bytes);}
         }
         // 004101D0: the row kernel commits status only on success. Keep the
         // checked write span through the calculation, with no second lookup.
-        let Ok(output) = self.memory.writable_bytes(destination, 64) else { return Ok(None); };
-        let Some(values) = self.fpu.try_matrix_product_rows32::<16,4>(&inputs,plan) else { return Ok(None); };
+        let Ok(output) = self.memory.writable_bytes(destination, 64) else { return Ok(false); };
+        let Some(values) = self.fpu.try_matrix_product_rows32::<16,4>(&inputs,plan) else { return Ok(false); };
         for (dst, value) in output.chunks_exact_mut(4).zip(values) {
             dst.copy_from_slice(&value.to_le_bytes());
         }
         self.regs[0]=left;self.regs[1]=right;self.regs[2]=destination;
         self.steps+=196;self.pc=pcs[195];
         self.profiler.dot_hits(16);
-        if RET { self.regs[4] = sp.wrapping_add(4); }
-        Ok(Some(next))
+        Ok(true)
     }
     /// Checked fast path emitted for a complete, uninterrupted floating-point
     /// expression. None operands denote exact1.0, used for a direct FADD term.

@@ -72,6 +72,7 @@ pub(super) struct GraphicsObjects {
     current_target: Option<(u32, u32)>,
     pub(super) presented_frame: Option<(u32, u32, Vec<u8>)>,
     pub(super) present_count: u64,
+    frame_rate: crate::frame_rate::FrameRate,
     vulkan: vulkan_session::State,
     readback: Option<d3d_targets::SurfaceReadback>,
     pub(super) readback_count: u32,
@@ -96,6 +97,8 @@ pub(super) unsafe fn release(pointer: usize) -> u32 {
     unsafe { function(pointer as *mut c_void) }
 }
 impl GraphicsObjects {
+    pub(super) fn reset_frame_rate(&mut self) { self.frame_rate.reset(); }
+    pub(super) fn pause_frame_rate(session:&Session) { d3d_targets::pause_frame_rate(session); }
     pub(super) fn identity_counts(&self) -> (usize,usize) {
         (self.textures.len(),self.surfaces.len())
     }

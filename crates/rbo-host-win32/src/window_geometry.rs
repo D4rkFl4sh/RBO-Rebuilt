@@ -24,15 +24,16 @@ fn bytes(rect: RECT) -> Vec<u8> {
         .flat_map(i32::to_le_bytes)
         .collect()
 }
-/// Start with the logical canvas size. First Present applies the selected size.
-pub(super) fn initial_window_geometry(style:u32,extended:u32)->Result<(u32,i32,i32)> {
-    let fixed=resizable_windowed_style(style);
+/// Fixed frame at creation; first Present applies the selected client size.
+pub(super) fn initial_fixed_geometry(style:u32,extended:u32)->Result<(u32,i32,i32)> {
+    let fixed=fixed_windowed_style(style);
     let mut rect=RECT{left:0,top:0,right:640,bottom:480};
     if unsafe{AdjustWindowRectEx(&mut rect,fixed,0,extended)}==0{return Err("Cannot calculate fixed frame".into());}
     Ok((fixed,rect.right-rect.left,rect.bottom-rect.top))
 }
-/// Keep the source caption and enable standard Windows sizing controls.
-fn resizable_windowed_style(style:u32)->u32{style | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX}
+/// A fixed client does not prohibit minimizing. Keep the source caption/system
+/// menu, add its native minimize button and reject only resize/maximize.
+fn fixed_windowed_style(style:u32)->u32{(style & !(WS_THICKFRAME|WS_MAXIMIZEBOX)) | WS_MINIMIZEBOX}
 fn constrain_position(position:&mut WINDOWPOS,hwnd:HWND,outer:[i32;2])->Result<()> {
     if position.hwnd!=hwnd || outer.iter().any(|&n|n<=0){return Err("Invalid owned fixed-size position packet".into());}
     if position.flags & SWP_NOSIZE==0 {position.cx=outer[0];position.cy=outer[1];}
@@ -42,7 +43,6 @@ fn constrain_position(position:&mut WINDOWPOS,hwnd:HWND,outer:[i32;2])->Result<(
 /// z-order and the source640x480 canvas intact.
 pub(super) fn lock_selected_client(session:&Session,hwnd:HWND,msg:u32,l:isize)->Result<bool> {
     if !matches!(msg,WM_GETMINMAXINFO|WM_WINDOWPOSCHANGING) || l==0{return Ok(false);}
-    if session.host.borrow().window_mode() == crate::display_mode::Mode::Windowed { return Ok(false); }
     let ready={let o=session.objects.borrow();o.fixed_client_ready && o.windows.first().copied()==Some(hwnd)};
     if !ready{return Ok(false);}
     // Windows owns the iconic placement, which is not a resize of the game's
@@ -86,7 +86,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 bottom: 0,
             };
             let result = unsafe { GetClientRect(hwnd, &mut rect) };
-            if session.manual_menu || session.host.borrow().display_size().is_some() {
+            if session.host.borrow().display_size().is_some() {
                 // Logical game canvas stays640x480; only native presentation scales.
                 rect = RECT {left:0,top:0,right:640,bottom:480};
             }
@@ -152,7 +152,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
         }
         Request::SetWindowStyle { window, style } => {
             let hwnd = own(session, window)?;
-            let style=if session.host.borrow().window_mode()!=crate::display_mode::Mode::Windowed&&(session.objects.borrow().fixed_client_ready){(style&!WS_OVERLAPPEDWINDOW)|WS_POPUP}else if session.manual_menu{resizable_windowed_style(style)}else{style};
+            let style=if session.host.borrow().window_mode()!=crate::display_mode::Mode::Windowed&&(session.objects.borrow().fixed_client_ready){(style&!WS_OVERLAPPEDWINDOW)|WS_POPUP}else if session.manual_menu{fixed_windowed_style(style)}else{style};
             // Scalar GWL_STYLE only. Native LONG is 32-bit on both architectures.
             let old = unsafe { SetWindowLongA(hwnd, GWL_STYLE, style as i32) };
             Ok(Reply::value(old as u32))
@@ -203,10 +203,10 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
 #[cfg(test)]
 mod fixed_tests {
     use super::*;
-    #[test]fn windowed_style_enables_resize_minimize_and_maximize(){
-        let style=resizable_windowed_style(WS_OVERLAPPEDWINDOW);
-        assert_ne!(style&WS_MINIMIZEBOX,0);assert_ne!(style&WS_SYSMENU,0);assert_eq!(style & (WS_THICKFRAME | WS_MAXIMIZEBOX), WS_THICKFRAME | WS_MAXIMIZEBOX);
-        assert_eq!(resizable_windowed_style(style),style);
+    #[test]fn minimize_is_preserved_while_resize_and_maximize_are_disabled(){
+        let style=fixed_windowed_style(WS_OVERLAPPEDWINDOW);
+        assert_ne!(style&WS_MINIMIZEBOX,0);assert_ne!(style&WS_SYSMENU,0);assert_eq!(style&(WS_THICKFRAME|WS_MAXIMIZEBOX),0);
+        assert_eq!(fixed_windowed_style(style),style);
     }
     #[test]
     fn fixed_client_rejects_size_changes_without_blocking_position_or_native_handles() {

@@ -1,4 +1,4 @@
-﻿# Developer build UI. Construction is a separate process; never starts the game.
+# Developer build UI. Construction is a separate process; never starts the game.
 param([switch]$ValidateOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -52,39 +52,6 @@ $run=New-Object Windows.Forms.Button;$run.Text='Ejecutar';$run.SetBounds(18,257,
 $open=New-Object Windows.Forms.Button;$open.Text='Abrir Portable';$open.SetBounds(150,257,140,31);$form.Controls.Add($open)
 $mode.Add_SelectedIndexChanged($describe);& $describe
 $open.Add_Click({$p=if($mode.SelectedIndex -eq 4){Join-Path $root 'out/updater-patches'}else{Join-Path $root 'Portable'};if(Test-Path -LiteralPath $p){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}})
-$history=New-Object Windows.Forms.Button;$history.Text='Build History / Rollback';$history.SetBounds(302,257,185,31);$form.Controls.Add($history)
-$history.Add_Click({try {
- if($script:worker){return}
- $python='C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe'
- $rows=& $python -B (Join-Path $PSScriptRoot 'prepare_build_retention.py') --list
- if($LASTEXITCODE){throw 'No se pudo validar el historial local.'}
- $rows=@($rows | ConvertFrom-Json)
- if(-not $rows.Count){throw 'No hay builds recuperables en el almacenamiento activo.'}
- $dialog=New-Object Windows.Forms.Form
- $dialog.Text='Build History / Rollback';$dialog.ClientSize=New-Object Drawing.Size(660,240)
- $dialog.StartPosition='CenterParent'
- $list=New-Object Windows.Forms.ListBox;$list.SetBounds(14,14,632,168);$dialog.Controls.Add($list)
- for($i=0;$i -lt $rows.Count;$i++){
-  $active=if($rows[$i].active){'  [Active]'}else{''}
-  [void]$list.Items.Add(("v{0}  ·  {1}  ·  {2}{3}" -f $rows[$i].version,$rows[$i].created,$rows[$i].id,$active))
- }
- $list.SelectedIndex=0
- $activate=New-Object Windows.Forms.Button;$activate.Text='Activate';$activate.SetBounds(14,192,115,29)
- $activate.DialogResult=[Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($activate)
- try {
-  if($dialog.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK -or $list.SelectedIndex -lt 0){return}
-  $row=$rows[$list.SelectedIndex]
-  if($row.active){return}
-  if(-not(Test-Path -LiteralPath $game.Text -PathType Leaf)){throw 'Selecciona el rbo.exe original del juego base.'}
-  $jobRoot=Join-Path $root 'out/builder-jobs';[IO.Directory]::CreateDirectory($jobRoot)|Out-Null
-  $activationLease=[IO.File]::Open((Join-Path $jobRoot '.builder.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-  try{& (Join-Path $PSScriptRoot 'set_current_build.ps1') -BuildDirectory $row.build -GameExecutable $game.Text -TestGoal start_scene -Rollback | Out-Null}
-  finally{$activationLease.Dispose()}
-  Refresh-BuilderVersions
-  $versionInput.Text=$row.version
-  $status.Text='Build de desarrollo activada. El Portable y UserData siguen independientes.'
- }finally{$dialog.Dispose()}
-}catch{[Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'Build History / Rollback')|Out-Null}})
 $progress=New-Object Windows.Forms.ProgressBar;$progress.SetBounds(18,300,654,16);$form.Controls.Add($progress)
 $status=New-Object Windows.Forms.Label;$status.SetBounds(18,325,654,40);$status.Text='Listo. Recompilar puede tardar varios minutos.';$form.Controls.Add($status)
 $log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.SetBounds(18,370,654,220);$form.Controls.Add($log)

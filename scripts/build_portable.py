@@ -34,16 +34,11 @@ def character_exports(profile,config):
 
 def portable_ui(root):
     ui=(root/'scripts/rbo_launcher.ps1').read_text(encoding='utf-8-sig')
-    controls = json.dumps(read(root/'scripts/default_player1_controls.json'), separators=(',', ':'))
-    lookup = "$defaults=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'default_player1_controls.json') -Raw -Encoding UTF8 | ConvertFrom-Json"
-    if ui.count(lookup) != 1:
-        raise ValueError('Launcher controls contract changed')
-    ui = ui.replace(lookup, "$defaults='" + controls + "' | ConvertFrom-Json")
     needle="$store=Join-Path $root 'out/launcher'"
     if ui.count(needle)!=1:raise ValueError('Launcher storage contract changed')
     ui=ui.replace(needle,"$store=Join-Path $root 'UserData'")
     start=ui.index('$results.Add_Click({');end=ui.index('$manage=New-Object',start)
-    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Los logs estan desactivados.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(!(Test-Path -LiteralPath $folder) -and (Test-Path -LiteralPath ($folder+'.zip') -PathType Leaf)){$folder+='.zip'};if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No hay registros en esta ubicacion.'}}else{$status.Text='Todavia no hay una prueba terminada.'}})
+    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Los logs estan desactivados.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No hay registros en esta ubicacion.'}}else{$status.Text='Todavia no hay una prueba terminada.'}})
 '''+ui[end:]
     ui=ui.replace("$manage.Text='Builds'","$manage.Text='Actualizar'").replace("'rbo_builder.ps1'","'tester_dialog.ps1'")
     if "tester_dialog.ps1" not in ui or "rbo_builder.ps1" in ui:raise ValueError("Portable launcher role mismatch")
@@ -53,60 +48,42 @@ def portable_ui(root):
     ui = ui.replace(version_lookup, """    . (Join-Path $PSScriptRoot 'tester_update.ps1')
     $package = Get-Content -LiteralPath (Join-Path $root 'portable-package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     (Get-RboActiveCore $root $package).version""")
-    # The signed launcher must also work with older runners that write folders.
-    session_script = (root / 'scripts/session_process.ps1').read_text(encoding='utf-8-sig')
-    marker = '# Keep staging files until the complete archive has been closed and published.'
-    if session_script.count(marker) != 1:
-        raise ValueError('Session archive helper changed')
-    archive_function = session_script[session_script.index(marker):]
+    # Existing installations receive the signed UI, not a replacement runner.
+    # Only normalize a legacy directory created during this launch.
     before = " $runner=Join-Path $PSScriptRoot 'run_current_test.ps1'"
     after = '$code=$script:process.ExitCode;'
     if ui.count(before) != 1 or ui.count(after) != 1:
         raise ValueError('Launcher session hooks changed')
-    ui = ui.replace(before, """ $resultPointer=Join-Path $store 'last-result.path'
- $script:previousResult=''
- try {
-  if(Test-Path -LiteralPath $resultPointer -PathType Leaf){$script:previousResult=[IO.File]::ReadAllText($resultPointer).Trim()}
- } catch {$script:previousResult=$null}
-""" + before)
-    ui = ui.replace(after, after + "if($logs.Checked -and $null -ne $script:previousResult){Complete-RboPortableResult $store $script:previousResult};")
-    return ui.replace('$timer=New-Object Windows.Forms.Timer;',
-                      archive_function + PORTABLE_LOG_RESULT + '\n$timer=New-Object Windows.Forms.Timer;')
+    ui = ui.replace(before, " $script:logStart=[DateTime]::UtcNow.AddSeconds(-2)\n" + before)
+    ui = ui.replace(after, after + "if($logs.Checked){Complete-RboLogName $store $script:logStart};")
+    return ui.replace('$timer=New-Object Windows.Forms.Timer;', LEGACY_LOG_NAME + '\n$timer=New-Object Windows.Forms.Timer;')
 
 
-PORTABLE_LOG_RESULT = r"""
-function Complete-RboPortableResult([string]$store, [string]$previousResult) {
+LEGACY_LOG_NAME = r"""
+function Complete-RboLogName([string]$store, [datetime]$since) {
     try {
         $pointer = Join-Path $store 'last-result.path'
         $relative = [IO.File]::ReadAllText($pointer).Trim()
-        if ($relative -ceq $previousResult) { return }
-        if ($relative -cnotmatch '^UserData/Logs/(run-(?:v[0-9A-Za-z._-]+-)?([0-9]{8}-[0-9]{6}-[a-f0-9]{8}))$') { return }
-        $leaf = $Matches[1]
-        $suffix = $Matches[2]
+        if ($relative -cnotmatch '^UserData/Logs/run-([0-9]{8}-[0-9]{6}-[a-f0-9]{8})$') { return }
+        $suffix = $Matches[1]
         $logsDir = Join-Path $store 'Logs'
-        $run = Join-Path $logsDir $leaf
-        $manifest = Join-Path $run 'run-manifest.json'
-        $completion = Join-Path $run 'completion.json'
-        foreach ($item in @($store, $logsDir, $run, $manifest, $completion)) {
+        $old = Join-Path $logsDir ('run-' + $suffix)
+        $manifest = Join-Path $old 'run-manifest.json'
+        if ([IO.File]::GetLastWriteTimeUtc($manifest) -lt $since) { return }
+        foreach ($item in @($store, $logsDir, $old, $manifest)) {
             if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) { return }
         }
-        if ($leaf -ceq ('run-' + $suffix)) {
-            $version = [string]([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).core_version
-            if ($version -notmatch '^[0-9][a-zA-Z0-9._-]{0,63}$') { return }
-            $leaf = "run-v$version-$suffix"
-            $renamed = Join-Path $logsDir $leaf
-            [IO.Directory]::Move($run, $renamed)
-            try {
-                [IO.File]::WriteAllText($pointer, "UserData/Logs/$leaf", [Text.UTF8Encoding]::new($false))
-            } catch {
-                [IO.Directory]::Move($renamed, $run)
-                throw
-            }
-            $run = $renamed
-        }
-        $result = Complete-RboSessionArchive -RunDirectory $run -ArchivePath (Join-Path $store 'logs.zip')
-        if ($result -ne $run) {
-            [IO.File]::WriteAllText($pointer, 'UserData/logs.zip', [Text.UTF8Encoding]::new($false))
+        $version = [string]([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).core_version
+        if ($version -notmatch '^[0-9][a-zA-Z0-9._-]{0,63}$') { return }
+        $leaf = "run-v$version-$suffix"
+        $new = Join-Path $logsDir $leaf
+        if ([IO.Directory]::Exists($new)) { return }
+        [IO.Directory]::Move($old, $new)
+        try {
+            [IO.File]::WriteAllText($pointer, "UserData/Logs/$leaf", [Text.UTF8Encoding]::new($false))
+        } catch {
+            [IO.Directory]::Move($new, $old)
+            throw
         }
     } catch {
         # Log maintenance must never change the game exit status.
@@ -178,13 +155,6 @@ def portable_git_root(explicit_root=None):
             return candidate.resolve(strict=True)
     raise ValueError('Configure RBO_PORTABLE_GIT_ROOT with an extracted MinGit distribution or a Git for Windows runtime.')
 
-def warn_stage7_coverage(manifest):
-    blocks = manifest.get('compiled_blocks', [])
-    if 0x4342A0 not in blocks:
-        print('AVISO: la build seleccionada no incluye 004342A0 y puede cerrarse en Stage 7. '
-              'Usa Recompile dev build antes de distribuir el Portable.', flush=True)
-
-
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--build',type=Path,required=True)
@@ -215,7 +185,6 @@ def main():
     if digest(original/'rbo.exe')!=manifest['source_sha256']:raise ValueError('Original copy does not match the selected base executable')
     if manifest.get('portable_artifact_version')!=1:raise ValueError('Recompile current code before creating a portable package')
     if manifest['profile']!='title-frame'or manifest['source_data_policy']!='base_stage_scripts_and_stage_select_packed':raise ValueError('Unsupported source policy/profile')
-    warn_stage7_coverage(manifest)
     exe=build/'target/debug/rbo-bounded-init.exe'
     if digest(exe)!=manifest['compilation_storage']['executable_sha256']:raise ValueError('Runtime identity mismatch')
     movie=read(root/'out/f4-startup/opening-clock-asset-20261125-001/asset-manifest.json')
@@ -294,7 +263,7 @@ Write-Output ('Paquete verificado: '+$manifest.files.Count+' archivos. Los guard
 ''','verification_script',bom=True)
     for name in ['LICENSE','THIRD_PARTY_NOTICES.md']:
         if(root/name).is_file():copy(root/name,name,'notices')
-    write('LEEME.txt','''RBO-Native portable â€” build experimental del juego base
+    write('LEEME.txt','''RBO-Native portable — build experimental del juego base
 
 Abre RBO-Native.exe. No necesitas Python, Rust ni las herramientas de desarrollo.
 Requiere Windows 11 de 64 bits y un controlador compatible con la API elegida.
@@ -303,7 +272,7 @@ Copia esta carpeta completa al pendrive o a otra ubicacion. No basta con copiar
 el EXE. Las rutas se calculan al iniciar y se adaptan a la letra de la unidad.
 
 UserData contiene tus preferencias y partidas; conserva esta carpeta al actualizar.
-Puedes activar o desactivar los logs en el launcher. Las sesiones con logs se guardan en carpetas separadas dentro de UserData/logs.zip y las copias de partidas en UserData/SaveBackups.
+Puedes activar o desactivar los logs en el launcher. Los registros estan en UserData/Logs y las copias de partidas en UserData/SaveBackups.
 Para actualizar desde GitHub usa el Git incluido en el paquete y el Cliente OpenSSH de Windows.
 Pulsa Actualizar para buscar e instalar actualizaciones. Si falta acceso, contacta al administrador.
 No redistribuyas el paquete ni su clave.
@@ -327,17 +296,7 @@ La validacion visual y de funcionamiento en el segundo equipo queda pendiente.
         if not target.exists():shutil.copyfile(source,target)
         if target.stat().st_nlink!=1:raise ValueError('User data copy failed')
         mutable.append(dict(path=target.relative_to(dest).as_posix(),sha256=digest(target),bytes=target.stat().st_size))
-    preferences = dest/'UserData/settings.json'
-    if not preferences.exists():
-        preferences.parent.mkdir(parents=True, exist_ok=True)
-        defaults = dict(resolution='1024x768', native_widescreen=False, window_mode='windowed',
-                        controls=read(root/'scripts/default_player1_controls.json'),
-                        keep_aspect_ratio=True, volume_percent=100, graphics_api='vulkan',
-                        pause_on_focus_loss=False, enable_logs=True)
-        with preferences.open('x', encoding='utf-8') as file:
-            json.dump(defaults, file, indent=2)
-            file.write('\n')
-    usercopy(preferences, 'settings.json')
+    usercopy(root/'out/launcher/settings.json','settings.json')
     completed=sorted((root/'out/manual-tests').glob('*/completion.json'),key=lambda p:p.stat().st_mtime,reverse=True)
     for name in ['SystemConfig.cnf','TARanking.sav']:
         source=build/'local-config'/name

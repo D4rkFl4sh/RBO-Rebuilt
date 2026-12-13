@@ -60,7 +60,7 @@ def preserve(profile,name,data):
         if backup.read_bytes()!=data:raise ValueError('Version hash mismatch')
     else:write_new_or_replace(backup,data)
 
-def prepare(config,profile,history,pattern=NAME,*,copy_pool=None):
+def prepare(config,profile,history,pattern=NAME):
     config=directory(config);profile=directory(profile);history=directory(history)
     imported=[]
     # Bootstrap only missing slots from the latest completed on-disk commit.
@@ -86,19 +86,12 @@ def prepare(config,profile,history,pattern=NAME,*,copy_pool=None):
             data=source.read_bytes();preserve(profile,name,data);write_new_or_replace(target,data)
             imported.append(dict(slot=name,source=str(source),sha256=digest(data)))
     copied=[]
-    pending={}
     for source in profile.iterdir():
         if not pattern.fullmatch(source.name):continue
         if source.name.lower()in deleted:continue
         regular(source);data=source.read_bytes();target=config/source.name.lower()
-        if target in pending or target.exists():raise ValueError('Fresh session already contains a character save')
-        if copy_pool is None:
-            write_new_or_replace(target,data)
-        else:
-            pending[target]=copy_pool.submit(write_new_or_replace,target,data)
-        copied.append(dict(slot=target.name,sha256=digest(data)))
-    for task in pending.values():
-        task.result()
+        if target.exists():raise ValueError('Fresh session already contains a character save')
+        write_new_or_replace(target,data);copied.append(dict(slot=target.name,sha256=digest(data)))
     for marker in deleted.values():write_new_or_replace(config/marker.name,b'1')
     return dict(imported=imported,copied=copied)
 

@@ -1,17 +1,12 @@
-param([switch]$Apply)
+param()
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if (Get-Process -Name cargo,rustc,rbo-bounded-init -ErrorAction SilentlyContinue){throw 'Close the game and builders before rotating builds.'}
-if(-not $Apply){
- & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' -B (Join-Path $PSScriptRoot 'prepare_build_retention.py') --dry-run
- if($LASTEXITCODE){throw 'Retention dry run failed.'}
- return
-}
 $lease=[IO.File]::Open((Join-Path $root 'out/.build-retention.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 try {
- $planPath=& 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'prepare_build_retention.py') --keep 5
+ $planPath=& 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'prepare_build_retention.py') --keep 10
  if($LASTEXITCODE -ne 0){throw 'Archive preparation failed; no artifacts removed.'}
- if(-not $planPath){Write-Output 'Build retention: five or fewer available builds; no rotation needed.';return}
+ if(-not $planPath){Write-Output 'Build retention: ten or fewer available builds; no rotation needed.';return}
  $plan=Get-Content -LiteralPath $planPath -Raw|ConvertFrom-Json
  if($plan.root -ne $root -or -not $plan.verified){throw 'Unexpected archive plan.'}
  $archive=Join-Path $root $plan.archive

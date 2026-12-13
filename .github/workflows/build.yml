@@ -37,6 +37,3 @@ jobs:
 
       - name: Run read-only inventory tests
         run: python -m unittest discover -s tests/unit -p "test_*.py"
-
-      - name: Verify generated development status
-        run: python scripts/generate_development_status.py --check

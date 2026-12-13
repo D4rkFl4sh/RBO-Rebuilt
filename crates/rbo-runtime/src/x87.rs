@@ -122,7 +122,7 @@ impl X87State {
     pub(crate) fn try_matrix_product_rows32<const N: usize, const T: usize>(
         &mut self, input: &[u32; 32], plan: &impl MatrixPlan<N, T>,
     ) -> Option<[u32; N]> {
-        if !self.is_empty() || self.control & 0x3f != 0x3f { return None; }
+        if !self.is_empty() || self.wait().is_err() { return None; }
         let (output,status) = rbo_numeric_x87::matrix_product_rows32(
             self.control, self.status & 0x20 != 0, input, plan)?;
         self.status = (self.status & !0x200) | status;
@@ -598,7 +598,7 @@ impl X87State {
                 let shift = 16383 + 63 - exponent;
                 let magnitude = significand >> shift;
                 let value = if bits >> 79 != 0 { magnitude.wrapping_neg() } else { magnitude };
-                (value, significand.trailing_zeros() < shift as u32)
+                (value, magnitude << shift != significand)
             }
         } else {
             // Keep the existing conversion for special encodings and limits.

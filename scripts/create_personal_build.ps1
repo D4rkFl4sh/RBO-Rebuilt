@@ -15,10 +15,6 @@ if($ValidateOnly){@{project=$root;destination=(Join-Path $root 'Portable');selec
 Push-Location $root
 try{
  if($Recompile){
-  $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
-  $currentSize=(Get-Item -LiteralPath (Join-Path $build 'target/debug/rbo-bounded-init.exe')).Length
-  $required=[Math]::Max(2GB, $currentSize * 3)
-  if($drive.AvailableFreeSpace -lt $required){throw "Espacio inferior al estimado ($required bytes). La build actual se conserva."}
   $previous=$build
   $relative='out/f4-startup/personal-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
   Write-Host 'Compilando el codigo actual. Esto puede tardar varios minutos.'
@@ -28,15 +24,7 @@ try{
   foreach($name in @('SystemConfig.cnf','TARanking.sav')){[IO.File]::Copy((Join-Path $previous ('local-config/'+$name)),(Join-Path $config $name),$true)}
   $check=& (Join-Path $build 'target/debug/rbo-bounded-init.exe') --check-artifact
   if($LASTEXITCODE -ne 0 -or -not($check|ConvertFrom-Json).artifact_verified){throw 'La comprobacion del ejecutable construido fallo.'}
-  $artifactManifest=Join-Path $build 'build-manifest.json'
-  $artifact=Get-Content -LiteralPath $artifactManifest -Raw -Encoding utf8|ConvertFrom-Json
-  $artifact|Add-Member -NotePropertyName activation_ready -NotePropertyValue $true -Force
-  $manifestDraft=Join-Path $build ('verified-'+[Guid]::NewGuid().ToString('N')+'.tmp')
-  try{
-   [IO.File]::WriteAllText($manifestDraft,($artifact|ConvertTo-Json -Depth 40),[Text.UTF8Encoding]::new($false))
-   [IO.File]::Replace($manifestDraft,$artifactManifest,[NullString]::Value)
-  }finally{if([IO.File]::Exists($manifestDraft)){[IO.File]::Delete($manifestDraft)}}
-  & (Join-Path $PSScriptRoot 'set_current_build.ps1') -BuildDirectory $relative -TestGoal start_scene -GameExecutable $GameExecutable -Retain
+  & (Join-Path $PSScriptRoot 'set_current_build.ps1') -BuildDirectory $relative -TestGoal start_scene
  }
  if($SkipPortable){Write-Host ('Build creada y seleccionada: '+$build);return}
  Write-Host 'Preparando Portable y verificando los archivos. UserData se conserva al actualizar.'
