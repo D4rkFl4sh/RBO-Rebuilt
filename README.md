@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/gameplay-stage4.png"><img src="docs/media/gameplay-stage4.png" width="100%" alt="Ready prompt before an orc encounter in the forest"></a>
+  <a href="docs/media/cover.png"><img src="docs/media/cover.png" width="100%" alt="Ragnarok Battle Offline cover artwork"></a>
 </p>
 
 **RBO-Native** brings *Ragnarok Battle Offline* to modern Windows PCs through static recompilation. It translates the original game code ahead of time and rebuilds the services the game needs in **Rust**, the project's primary and long-term language. The goal is to preserve the feel of combat, timing and controls while improving compatibility, performance and presentation.
@@ -42,11 +42,12 @@ There is **no public download**. Invited testers receive a Portable package priv
 ## Screenshots
 
 <p align="center">
-  <a href="docs/media/gameplay-stage2.png"><img src="docs/media/gameplay-stage2.png" width="32%" alt="A player character in a forest clearing"></a>
-  <a href="docs/media/tavern-menu.png"><img src="docs/media/tavern-menu.png" width="32%" alt="Play and character options in the tavern"></a>
-  <a href="docs/media/tavern-stats.png"><img src="docs/media/tavern-stats.png" width="32%" alt="Thief character distributing status points"></a>
+  <a href="docs/media/gameplay-stage2.png"><img src="docs/media/gameplay-stage2.png" width="48%" alt="A player character in a forest clearing"></a>
+  <a href="docs/media/gameplay-stage4.png"><img src="docs/media/gameplay-stage4.png" width="48%" alt="Ready prompt before an orc encounter in the forest"></a><br>
+  <a href="docs/media/tavern-menu.png"><img src="docs/media/tavern-menu.png" width="48%" alt="Play and character options in the tavern"></a>
+  <a href="docs/media/tavern-stats.png"><img src="docs/media/tavern-stats.png" width="48%" alt="Thief character distributing status points"></a>
 </p>
-<p align="center"><sub>Forest gameplay · Tavern menu · Character stats<br>Open any screenshot to view it at full resolution.</sub></p>
+<p align="center"><sub>Forest gameplay · Orc encounter · Tavern menu · Character stats<br>Open any screenshot to view it at full resolution.</sub></p>
 
 ## Features
 
