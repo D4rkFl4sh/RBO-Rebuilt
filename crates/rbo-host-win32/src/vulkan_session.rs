@@ -223,7 +223,7 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             if !valid || guid.as_slice() != &expected[196..212] {
                 return Err("Vulkan device source GUID/parent mismatch".into());
             }
-            let presentation={let host=s.host.borrow();rbo_render_vulkan::presentation::Presentation::new(host.native_widescreen(),host.display_size().unwrap_or([640,480]))?};
+            let presentation={let host=s.host.borrow();rbo_render_vulkan::presentation::Presentation::new(host.native_widescreen(),host.display_size().unwrap_or([640,480]))?.with_aspect_ratio(host.keep_aspect_ratio())};
             renderer.borrow_mut().presentation(presentation)?;
             if let Some((w,h,rgba))=s.host.borrow().bezel()?{renderer.borrow_mut().bezel(w,h,&rgba)?;}
             renderer.borrow_mut().target(*surface, w, h)?;
@@ -638,19 +638,26 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                     )
                 }?;
             }
-            if s.host.borrow().window_mode()!=crate::display_mode::Mode::Windowed{let o=s.objects.borrow();if let Some(display)=&o.display{requested=[(display.rect.right-display.rect.left)as u32,(display.rect.bottom-display.rect.top)as u32];}}
             if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) } != 0 {
                 {let mut renderer=renderer.borrow_mut();renderer.flush()?;renderer.finish_frame();}
                 let mut o=s.objects.borrow_mut();
-                o.graphics.frame_rate.reset();
                 o.metrics.set_minimized(true,std::time::Instant::now());
+                return Ok(Some(Reply::value(0)));
+            }
+            let mut client = windows_sys::Win32::Foundation::RECT::default();
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client) } == 0 {
+                return Err("Cannot read the presentation client size".into());
+            }
+            if client.right <= 0 || client.bottom <= 0 {
+                let mut renderer = renderer.borrow_mut();
+                renderer.flush()?;
+                renderer.finish_frame();
                 return Ok(Some(Reply::value(0)));
             }
             let presented = renderer
                 .borrow_mut()
-                .present(*source, requested[0], requested[1])?;
+                .present(*source, client.right as u32, client.bottom as u32)?;
             if presented {
-                let show = s.host.borrow().show_fps();
                 let mut o = s.objects.borrow_mut();
                 o.graphics.present_count += 1;
                 let now=std::time::Instant::now();
@@ -669,29 +676,6 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 o.metrics.presented(now);
                 o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
                 {let machine=s.machine.borrow();o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now);}
-                let reading = if show {
-                    o.graphics.frame_rate.presented(now)
-                } else {
-                    None
-                };
-                drop(o);
-                if let Some(reading) = reading {
-                    let title = match reading {
-                        crate::frame_rate::Reading::WarmingUp => {
-                            format!("RBO-Native | {} | FPS: ...",renderer.borrow().api_label())
-                        }
-                        crate::frame_rate::Reading::Rate(v) => {
-                            format!("RBO-Native | {} | FPS: {v:.1}",renderer.borrow().api_label())
-                        }
-                    };
-                    let text: Vec<_> = title.encode_utf16().chain(Some(0)).collect();
-                    unsafe {
-                        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                            hwnd,
-                            text.as_ptr(),
-                        );
-                    }
-                }
             }
             Reply::value(0)
         }

@@ -283,6 +283,15 @@ impl Metrics {
                 .saturating_duration_since(load.started)
                 .saturating_sub(load.excluded);
             let init = initialized.saturating_duration_since(load.init_started);
+            if load.from.is_none() {
+                if let Some(start) = self.started {
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_METRIC startup session_to_present_ms={:.3} session_to_load_ms={:.3}",
+                        ms(now.saturating_duration_since(start)),
+                        ms(load.started.saturating_duration_since(start))
+                    ));
+                }
+            }
             self.scene = Some(load.to);
             self.last = None;self.logic_last=None;self.tick_last=None;
             if load.contaminated {

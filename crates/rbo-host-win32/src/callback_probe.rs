@@ -485,10 +485,47 @@ struct DriveDepth<'a>(&'a Session);
 impl Drop for DriveDepth<'_> {
     fn drop(&mut self) {self.0.objects.borrow_mut().drive_depth-=1;}
 }
+#[derive(Default)]
+struct AudioServiceProfile {
+    timings: BTreeMap<(&'static str, u32), (u64, std::time::Duration, std::time::Duration)>,
+}
+
+impl Drop for AudioServiceProfile {
+    fn drop(&mut self) {
+        for (&(phase, pc), &(calls, total, peak)) in &self.timings {
+            rbo_diagnostics::line(format_args!(
+                "RBO_PROFILE audio_service phase={phase} pc={pc:08x} calls={calls} total_ms={:.3} peak_ms={:.3}",
+                total.as_secs_f64() * 1000.0, peak.as_secs_f64() * 1000.0
+            ));
+        }
+    }
+}
+
+fn is_audio_service(request: &Request) -> bool {
+    matches!(request,
+        Request::CreatePrimarySoundBuffer { .. } | Request::CreateSecondarySoundBuffer { .. }
+        | Request::SetSoundPosition { .. } | Request::SetSoundVolume { .. }
+        | Request::PlaySoundBuffer { .. } | Request::PlaySoundBufferOnce { .. }
+        | Request::LockSoundBuffer { .. } | Request::UnlockSoundBuffer { .. }
+        | Request::QuerySoundNotify { .. } | Request::SoundNotifyRelease { .. }
+        | Request::SetSoundNotifications { .. } | Request::StopSoundBuffer { .. }
+        | Request::SoundBufferStatus { .. } | Request::SoundBufferRelease { .. }
+        | Request::DirectSoundCreate8 { .. } | Request::DirectSoundRelease { .. }
+        | Request::DuplicateSoundBuffer { .. } | Request::SetSoundCooperativeLevel { .. }
+    )
+}
+
 fn drive(session: &Session, stop: u32) -> Result<()> {
     let observed={let mut o=session.objects.borrow_mut();let observed=session.manual_menu&&o.drive_depth==0&&o.metrics.enabled();o.drive_depth+=1;observed};
     let _depth=DriveDepth(session);
     let mut checkpoint=if observed {session.objects.borrow().metrics.next_boundary()} else {stop};
+    // Measure only the outer driver before the first scene. Service time
+    // includes nested callbacks and is separate from guest slices and yields.
+    let mut boot = (observed && checkpoint == crate::session_metrics::INIT)
+        .then(std::time::Instant::now);
+    let mut audio_services = AudioServiceProfile::default();
+    let mut boot_services = std::time::Duration::ZERO;
+    let mut boot_max = (std::time::Duration::ZERO, 0u32);
     let mut load_scene = None;
     let mut execution = std::time::Duration::ZERO;
     let mut yielding = std::time::Duration::ZERO;
@@ -507,7 +544,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
             // Catch while the guard remains outside the unwind boundary. A
             // callback panic must not poison the VM lock before end_callback
             // restores its saved CPU/FPU context.
-            let slice_start = load_scene.map(|_| std::time::Instant::now());
+            let slice_start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
             let advanced =
                 catch_unwind(AssertUnwindSafe(|| if observed {machine.advance_slice_to_checkpoint(session.dispatch,stop,checkpoint,256)} else {advance_drive_slice(&mut machine,session.dispatch,stop)}))
                     .unwrap_or_else(|_| Err("Panic in AOT drive; shared VM lock retained".into()));
@@ -535,7 +572,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
         };
         match suspended {
             Suspension::Yielded => {
-                let start = load_scene.map(|_| std::time::Instant::now());
+                let start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
                 std::thread::yield_now();
                 if let Some(start) = start {
                     yielding += start.elapsed();
@@ -552,6 +589,13 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 o.metrics.boundary(m.pc,if m.pc==crate::session_metrics::INIT {m.regs[0]} else {scene},next,std::time::Instant::now());
                 checkpoint=o.metrics.next_boundary();
                 if m.pc == crate::session_metrics::INIT {
+                    if let Some(begin) = boot.take() {
+                        rbo_diagnostics::line(format_args!(
+                            "RBO_PROFILE pre_scene wall_ms={:.3} guest_ms={:.3} steps={} yields={} yield_ms={:.3} services_ms={:.3} slowest_service_pc={:08x} slowest_service_ms={:.3}",
+                            begin.elapsed().as_secs_f64()*1000.0, execution.as_secs_f64()*1000.0,
+                            m.steps, yields, yielding.as_secs_f64()*1000.0, boot_services.as_secs_f64()*1000.0,
+                            boot_max.1, boot_max.0.as_secs_f64()*1000.0));
+                    }
                     let id = m.regs[0];
                     load_scene = Some(id);
                     execution = std::time::Duration::ZERO;
@@ -572,6 +616,13 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 continue;
             },
             Suspension::Service(pending) => {
+                let boot_call = boot.map(|_| (std::time::Instant::now(), session.machine.borrow().pc));
+                let audio_call = (observed && is_audio_service(&pending.request)).then(|| {
+                    let phase = if boot.is_some() { "startup" }
+                        else if load_scene.is_some() { "initialization" }
+                        else { "scene" };
+                    (phase, session.machine.borrow().pc, std::time::Instant::now())
+                });
                 let call_id = session.next_call.get();
                 session.next_call.set(
                     call_id
@@ -608,7 +659,6 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 let injected_audio = audio_fault::reply(&pending.request);
                 let reply = match &pending.request {
                     Request::StartOpening { window, .. } if session.application => {
-                        ddraw_session::GraphicsObjects::pause_frame_rate(session);
                         session.objects.borrow_mut().metrics.set_movie(true,std::time::Instant::now());
                         if *window != 0x10004 { return Err("Unknown movie window token".into()); }
                         let path = session.host.borrow().opening_path()?;
@@ -635,7 +685,6 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                         Reply::with_bytes(finished, 0x26528a0, finished.to_le_bytes().to_vec())
                     }
                     Request::StopOpening if session.application => {
-                        ddraw_session::GraphicsObjects::pause_frame_rate(session);
                         session.objects.borrow_mut().metrics.set_movie(false,std::time::Instant::now());
                         let mut movie = std::mem::take(&mut session.objects.borrow_mut().movie);
                         let result = movie.close();
@@ -898,14 +947,22 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                                 if native.hwnd.is_null() && native.message == WM_QUIT {
                                     (0, native.wParam as u32, native.lParam as u32)
                                 } else if own == Some(native.hwnd) {
-                                    let (w, l) = marshal_creation_message(
-                                        native.hwnd,
-                                        native.message,
-                                        native.wParam,
-                                        native.lParam,
-                                        0,
-                                    )?;
-                                    (0x10004, w, l)
+                                    if session.manual_menu && host_system_notification(native.message) {
+                                        // The guest pump forwards this MSG unchanged. Dispatch
+                                        // uses the captured native MSG, including its LPARAM.
+                                        let w = u32::try_from(native.wParam)
+                                            .map_err(|_| "System notification WPARAM exceeds guest32")?;
+                                        (0x10004, w, 0)
+                                    } else {
+                                        let (w, l) = marshal_creation_message(
+                                            native.hwnd,
+                                            native.message,
+                                            native.wParam,
+                                            native.lParam,
+                                            0,
+                                        )?;
+                                        (0x10004, w, l)
+                                    }
                                 } else {
                                     // The observed pump only tests message ID and forwards
                                     // MSG unchanged. Other native windows (e.g. IME/DWM)
@@ -1188,7 +1245,12 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                                 .window_resources(window.module, 0, 0, 0)?[0];
                         let class =
                             CString::new(window.class.clone()).map_err(|_| "Class contains NUL")?;
-                        let title = CString::new("RBO-Native").unwrap();
+                        let api = match std::env::var("RBO_RENDER_API").as_deref() {
+                            Ok("d3d9") => "Direct3D 9",
+                            Ok("d3d11") => "Direct3D 11",
+                            _ => "Vulkan",
+                        };
+                        let title = CString::new(format!("RBO-Native | {api}")).unwrap();
                         if !session
                             .objects
                             .borrow()
@@ -1199,7 +1261,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                             return Err("CreateWindow class not registered by this runtime".into());
                         }
                         let (style,width,height)=if session.manual_menu {
-                            window_geometry::initial_fixed_geometry(window.style,window.extended_style)?
+                            window_geometry::initial_window_geometry(window.style,window.extended_style)?
                         } else {(window.style,window.width,window.height)};
                         // SAFETY: owned C strings and checked module, no guest pointer.
                         // All guest/host RefCell borrows are dropped before callbacks.
@@ -1251,6 +1313,18 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     .try_borrow_mut()
                     .map_err(|_| "Guest borrowed during service completion")?
                     .complete_service(pending, reply)?;
+                if let Some((phase, pc, started)) = audio_call {
+                    let elapsed = started.elapsed();
+                    let (calls, total, peak) = audio_services.timings.entry((phase, pc)).or_default();
+                    *calls += 1;
+                    *total += elapsed;
+                    *peak = (*peak).max(elapsed);
+                }
+                if let Some((started, pc)) = boot_call {
+                    let elapsed = started.elapsed();
+                    boot_services += elapsed;
+                    if elapsed > boot_max.0 { boot_max = (elapsed, pc); }
+                }
                 if let Some((category, started)) = timing {
                     let elapsed = started.elapsed();
                     let mut o = session.objects.borrow_mut();
@@ -1273,7 +1347,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
 fn wait_for_focus(session:&Session)->Result<()>{
     if !session.host.borrow().pause_on_focus_loss(){return Ok(());}
     session.host.borrow_mut().set_source_paused(true)?;
-    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(true,std::time::Instant::now());o.graphics.reset_frame_rate();}
+    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(true,std::time::Instant::now());}
     let result=(||->Result<()>{
         while !session.focused.get()&&!session.manual_closed.get(){
             let mut message:MSG=unsafe{std::mem::zeroed()};
@@ -1287,7 +1361,7 @@ fn wait_for_focus(session:&Session)->Result<()>{
         Ok(())
     })();
     let resumed=session.host.borrow_mut().set_source_paused(false);
-    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(false,std::time::Instant::now());o.graphics.reset_frame_rate();}
+    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(false,std::time::Instant::now());}
     resumed?;result
 }
 
@@ -1301,6 +1375,10 @@ fn ignore_live_input(msg: u32, w: WPARAM) -> bool {
 
 fn native_show_command(msg: u32, w: WPARAM) -> bool {
     msg == WM_SYSCOMMAND && matches!(w & !15, v if v == SC_MINIMIZE as usize || v == SC_RESTORE as usize)
+}
+
+fn host_system_notification(message: u32) -> bool {
+    matches!(message, WM_POWERBROADCAST | WM_DPICHANGED)
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1319,6 +1397,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         // SAFETY: OS supplies the live native arguments. Probe setup/cleanup is host-only.
         return unsafe { DefWindowProcA(hwnd, msg, w, l) };
     };
+    if session.manual_menu && host_system_notification(msg) {
+        // Keep native notification payloads out of the guest callback. In
+        // particular, the DPI suggestion is a native RECT. The selected
+        // client geometry still belongs to the existing display-mode code.
+        return unsafe { DefWindowProcA(hwnd, msg, w, l) };
+    }
     if session.manual_menu && ignore_live_input(msg, w) {
         return 0;
     }
@@ -1334,23 +1418,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         session.manual_closed.set(true);
         return 0;
     }
-    // Manual title probe supports moving, not live backbuffer resizing yet.
-    // Ignore resize/maximize requests instead of changing the640x480 contract.
     if session.manual_menu && msg == WM_SYSCOMMAND
         && matches!(w & 0xfff0, v if v == SC_SIZE as usize || v == SC_MAXIMIZE as usize) {
-        return 0;
+        let windowed = session.host.borrow().window_mode() == crate::display_mode::Mode::Windowed;
+        return if windowed { unsafe { DefWindowProcA(hwnd, msg, w, l) } } else { 0 };
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
-        if session.manual_menu&&matches!(msg,WM_DISPLAYCHANGE|WM_STYLECHANGING|WM_STYLECHANGED|WM_POWERBROADCAST){return Ok(unsafe{DefWindowProcA(hwnd,msg,w,l)}as u32);}
+        if session.manual_menu&&matches!(msg,WM_DISPLAYCHANGE|WM_STYLECHANGING|WM_STYLECHANGED){return Ok(unsafe{DefWindowProcA(hwnd,msg,w,l)}as u32);}
         if session.manual_menu && msg==WM_SIZE {
             let mut o=session.objects.borrow_mut();
             if o.windows.first().copied()==Some(hwnd) {
                 o.metrics.set_minimized(w==SIZE_MINIMIZED as usize,std::time::Instant::now());
-                o.graphics.reset_frame_rate();
             }
+            drop(o);
+            return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
+        }
+        if session.manual_menu && matches!(msg, WM_SIZING | WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE) {
+            return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
         }
         if session.manual_menu && window_geometry::lock_selected_client(&session,hwnd,msg,l)? {
             return Ok(0);
+        }
+        // Native resize and hit testing use actual HWND dimensions. Keep
+        // those messages separate from the source's logical client geometry.
+        if session.manual_menu && matches!(msg, WM_GETMINMAXINFO | WM_WINDOWPOSCHANGED | WM_NCHITTEST) {
+            return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
         }
         if !scalar_message(msg) && !session.application {
             return Err(format!("Unmarshalled native message {msg:04x}"));
@@ -1725,7 +1817,7 @@ fn marshal_creation_message(
     if matches!(msg, 0x164 | 0x33f) && w == 0 && l != 0 {
         return Ok((0, 0x75000004 + depth * 0x1000));
     }
-    // WM_SETTEXT from the optional FPS caption. The source default branch
+    // WM_SETTEXT for host caption changes. The source default branch
     // forwards it unchanged; NativeFrame retains the real native string.
     // Guest handlers receive an unmapped identity, never a host text pointer.
     if msg == 0x0c && w == 0 && l != 0 {
@@ -1778,7 +1870,7 @@ fn marshal_creation_message(
     let nonclient_scalar = (msg == 0x84 && w == 0) || matches!(msg, 0xa0..=0xa9 | 0xab..=0xad);
     // Posted commands pass through PeekMessage before the window procedure.
     let move_size_command = msg == WM_SYSCOMMAND
-        && matches!(w & 0xfff0, v if v == SC_MOVE as usize || v == SC_SIZE as usize);
+        && matches!(w & 0xfff0, v if v == SC_MOVE as usize || v == SC_SIZE as usize || v == SC_MAXIMIZE as usize);
     if (0x100..=0x107).contains(&msg) || matches!(msg, WM_MOVE | WM_SIZE) || nonclient_scalar || move_size_command
         || native_show_command(msg, w) || (msg == WM_SYSCOMMAND && w & !15 == SC_CLOSE as usize)
         || matches!(msg, WM_RBUTTONDBLCLK | WM_CLOSE) {

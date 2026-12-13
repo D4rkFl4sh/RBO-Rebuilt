@@ -21,7 +21,7 @@ mod path_names;
 #[cfg(windows)]
 mod master_volume;
 #[cfg(windows)]
-mod frame_rate;
+mod boolean_setting;
 #[cfg(windows)]
 mod session_metrics;
 #[cfg(windows)]
@@ -84,7 +84,7 @@ mod platform {
         source_clock:crate::focus_pause::Clock,
         window_mode:crate::display_mode::Mode,
         master_volume: u8,
-        show_fps: bool,
+        keep_aspect_ratio: bool,
         diagnostic_pcm: Option<std::sync::Arc<std::sync::Mutex<ReadOnlyFiles>>>,
         thread_audio: Option<crate::callback_probe::ThreadAudioHost>,
         config: Option<std::sync::Arc<std::sync::Mutex<super::configuration::ConfigHost>>>,
@@ -111,7 +111,7 @@ mod platform {
             self.source_clock.set(paused,counter,ticks,media);Ok(())
         }
         pub(crate) fn window_mode(&self)->crate::display_mode::Mode{self.window_mode}
-        pub(crate) fn show_fps(&self) -> bool { self.show_fps }
+        pub(crate) fn keep_aspect_ratio(&self) -> bool { self.keep_aspect_ratio }
         pub(crate) fn bezel(&self)->Result<Option<(u32,u32,Vec<u8>)>>{
             let Some((path,expected))=&self.bezel_asset else{return Ok(None)};
             let len=std::fs::metadata(path).map_err(|e|e.to_string())?.len();if !(12..=64*1024*1024+12).contains(&len){return Err("Local bezel size outside limits".into());}
@@ -217,18 +217,22 @@ mod platform {
                 let packed=root.join(flag);
                 if packed.exists(){
                     if std::fs::metadata(&packed).map_err(|e|e.to_string())?.len()>8{return Err("Resource preference setting too large".into());}
-                    if crate::frame_rate::parse_enabled(&std::fs::read_to_string(packed).map_err(|e|e.to_string())?)? {
+                    if crate::boolean_setting::parse_enabled(&std::fs::read_to_string(packed).map_err(|e|e.to_string())?)? {
                         let mut files=self.files.as_ref().ok_or("Original source root missing")?.lock().map_err(|_|"Source file registry poisoned")?;
                         for resource in resources {files.prefer_packed_resource(resource)?;}
                     }
                 }
             }
             let volume=root.join("audio-volume-percent.txt");
-            let fps=root.join("show-fps.txt");
-            self.show_fps=if fps.exists() {
-                if std::fs::metadata(&fps).map_err(|e|e.to_string())?.len()>8 {return Err("FPS setting too large".into());}
-                crate::frame_rate::parse_enabled(&std::fs::read_to_string(fps).map_err(|e|e.to_string())?)?
-            } else {false};
+            let aspect = root.join("keep-aspect-ratio.txt");
+            self.keep_aspect_ratio = if aspect.exists() {
+                if std::fs::metadata(&aspect).map_err(|e| e.to_string())?.len() > 8 {
+                    return Err("Aspect ratio setting too large".into());
+                }
+                crate::boolean_setting::parse_enabled(&std::fs::read_to_string(aspect).map_err(|e| e.to_string())?)?
+            } else {
+                true
+            };
             self.master_volume=if volume.exists() {
                 if std::fs::metadata(&volume).map_err(|e|e.to_string())?.len()>8 {return Err("Launcher volume setting too large".into());}
                 crate::master_volume::parse_percent(&std::fs::read_to_string(volume).map_err(|e|e.to_string())?)?
@@ -243,8 +247,8 @@ mod platform {
             } else { None };
             let wide=root.join("native-widescreen.txt");let mode=root.join("window-mode.txt");
             let pause=root.join("pause-on-focus-loss.txt");
-            self.pause_on_focus_loss=if pause.exists(){if std::fs::metadata(&pause).map_err(|e|e.to_string())?.len()>8{return Err("Pause setting too large".into());}crate::frame_rate::parse_enabled(&std::fs::read_to_string(pause).map_err(|e|e.to_string())?)?}else{false};
-            self.native_widescreen=if wide.exists(){if std::fs::metadata(&wide).map_err(|e|e.to_string())?.len()>8{return Err("Wide setting too large".into());}crate::frame_rate::parse_enabled(&std::fs::read_to_string(wide).map_err(|e|e.to_string())?)?}else{false};
+            self.pause_on_focus_loss=if pause.exists(){if std::fs::metadata(&pause).map_err(|e|e.to_string())?.len()>8{return Err("Pause setting too large".into());}crate::boolean_setting::parse_enabled(&std::fs::read_to_string(pause).map_err(|e|e.to_string())?)?}else{false};
+            self.native_widescreen=if wide.exists(){if std::fs::metadata(&wide).map_err(|e|e.to_string())?.len()>8{return Err("Wide setting too large".into());}crate::boolean_setting::parse_enabled(&std::fs::read_to_string(wide).map_err(|e|e.to_string())?)?}else{false};
             self.window_mode=if mode.exists(){if std::fs::metadata(&mode).map_err(|e|e.to_string())?.len()>32{return Err("Window mode setting too large".into());}crate::display_mode::Mode::parse(&std::fs::read_to_string(mode).map_err(|e|e.to_string())?)?}else{Default::default()};
             rbo_render_vulkan::presentation::Presentation::new(self.native_widescreen,self.display_size.unwrap_or([640,480]))?;
             // Explicit experimental prepared asset; wrapper verifies source/asset SHA.
@@ -295,7 +299,7 @@ mod platform {
                 display_size: None,
                 native_widescreen:false,window_mode:Default::default(),pause_on_focus_loss:false,source_clock:Default::default(),
                 master_volume:100,
-                show_fps:false,
+                keep_aspect_ratio:true,
                 diagnostic_pcm: None,
                 thread_audio: None,
                 config: None,

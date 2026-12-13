@@ -1,6 +1,6 @@
-# Development phases
+# Historical development phases F0–F8
 
-The score uses weighted acceptance criteria. Gameplay reports do not automatically change accepted points. See [current validation tasks](../compatibility/COMPATIBILITY_MATRIX.md).
+This historical snapshot records 40 accepted points under the original F0–F8 system. See [Development Status](STATUS.md) for the active functional checkpoints.
 
 | Phase | Scope | Accepted points |
 | --- | --- | ---: |
@@ -14,6 +14,6 @@ The score uses weighted acceptance criteria. Gameplay reports do not automatical
 | F7 | Expansions | 0/12 |
 | F8 | Stable fidelity acceptance | 0/8 |
 
-[Checkpoint data](PROJECT_PROGRESS.json)
+[Historical and current checkpoint data](PROJECT_PROGRESS.json)
 
 [Full historical record in the private archive](https://github.com/D4rkFl4sh/RBO-Native/blob/820509c73d3522c7b4dfa772b8b2d831d3031a99/docs/development/PROJECT_PHASES.md)

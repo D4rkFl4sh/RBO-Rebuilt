@@ -62,38 +62,43 @@ There is **no public download**. Invited testers receive a Portable package priv
 
 ## Status
 
-<p align="center">
-  <img src="docs/media/overall.svg" width="420" alt="Overall · 40% (40/100 points)"><br>
-  <sub>40 of 100 weighted points · December 1, 2026</sub>
-</p>
+**Overall progress · 62.6%**
+
+<img src="docs/media/progress/overall.svg" alt="62.6%">
+
+Last evaluated on 2026-12-13.
+
+| Area | Share | Progress |
+| --- | ---: | --- |
+| Core & Base Game | 39% | <img src="docs/media/progress/core.svg" alt="78.5%"> |
+| Graphics, Display & Audio | 17% | <img src="docs/media/progress/graphics.svg" alt="71.1%"> |
+| Launcher & Distribution | 13% | <img src="docs/media/progress/distribution.svg" alt="66.8%"> |
+| Performance & Stability | 17% | <img src="docs/media/progress/performance.svg" alt="63.5%"> |
+| Expansions | 14% | <img src="docs/media/progress/expansions.svg" alt="3.2%"> |
+
+See [Development Status](docs/development/STATUS.md) for the criteria, evidence and scoring method.
 
 <details>
-<summary>How the 40 points were earned</summary>
+<summary>Detailed checkpoints</summary>
 
-<p align="center">
-  <img src="docs/media/foundation.svg" width="420" alt="Foundation and runtime · 100% (35/35 points)"><br>
-  <sub>F0–F3 · 35 of 35 points</sub><br><br>
-  <img src="docs/media/startup.svg" width="420" alt="Startup and title · 33% (5/15 points)"><br>
-  <sub>F4 · 5 of 15 points</sub>
-</p>
-
-The remaining phases (F5–F8) account for 50 points. None had been formally awarded at this checkpoint.
+| Checkpoint | Share | Progress |
+| --- | ---: | --- |
+| C01 · Foundation & Architecture | 5% | <img src="docs/media/progress/C01.svg" alt="96.0%"> |
+| C02 · Static Recompilation & Runtime | 12% | <img src="docs/media/progress/C02.svg" alt="85.0%"> |
+| C03 · Base Game Functionality | 12% | <img src="docs/media/progress/C03.svg" alt="94.0%"> |
+| C04 · Graphics APIs & Rendering | 8% | <img src="docs/media/progress/C04.svg" alt="68.0%"> |
+| C05 · Display & Modern Presentation | 5% | <img src="docs/media/progress/C05.svg" alt="80.0%"> |
+| C06 · Audio & Multimedia | 4% | <img src="docs/media/progress/C06.svg" alt="66.3%"> |
+| C07 · Input & Local Multiplayer | 5% | <img src="docs/media/progress/C07.svg" alt="42.3%"> |
+| C08 · Persistence, Rankings & Replays | 5% | <img src="docs/media/progress/C08.svg" alt="44.3%"> |
+| C09 · Launcher, Builder & Updates | 8% | <img src="docs/media/progress/C09.svg" alt="73.3%"> |
+| C10 · Distribution & Build Management | 5% | <img src="docs/media/progress/C10.svg" alt="56.5%"> |
+| C11 · Performance & Optimization | 10% | <img src="docs/media/progress/C11.svg" alt="63.5%"> |
+| C12 · Expansion Integration | 6% | <img src="docs/media/progress/C12.svg" alt="7.5%"> |
+| C13 · Expansion Functionality | 8% | <img src="docs/media/progress/C13.svg" alt="0.0%"> |
+| C14 · Stability & Fidelity | 7% | <img src="docs/media/progress/C14.svg" alt="63.5%"> |
 
 </details>
-
-The [checkpoint record](docs/development/PROJECT_PROGRESS.json) predates the completed playthrough. It measures accepted milestones. A newer overall percentage has yet to be established.
-
-**Development update · December 12, 2026**
-
-| Area | What we know |
-| --- | --- |
-| Recompilation | The translated runtime reaches the credits. Some execution paths still need testing. |
-| Base game | View Ranking, saved best times and replay recording and playback await validation. Expansion compatibility remains unverified. |
-| Performance | Crowded fights can cause visible slowdowns. Testing focuses on Stage 6, Area 4 and Stage 8 across different PCs. |
-| Graphics | Vulkan artifacts have been reported on integrated graphics. Some widescreen backgrounds and enemy effects still render incorrectly. |
-| Stability | A missing translation linked to a Stage 7, Area 9 crash has been added. A retest on the affected PC is pending. |
-
-**Found a bug?** [Open an issue](https://github.com/D4rkFl4sh/RBO-Native/issues/new/choose) with your build, hardware, graphics API, resolution, stage, area and steps to reproduce it. Testers without repository access can contact the maintainer privately. Remove personal details from diagnostic excerpts.
 
 ## Supported Platforms
 

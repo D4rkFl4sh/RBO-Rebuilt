@@ -8,6 +8,7 @@ pub(crate) struct Profiler {
     blocks: u64,
     samples: BTreeMap<u32, (u64, u128)>,
     dots: [u64; 2],
+    startup_reported: bool,
     loading: Option<BTreeMap<u32, (u64, u128)>>,
 }
 impl Default for Profiler {
@@ -19,6 +20,7 @@ impl Default for Profiler {
             blocks: 0,
             samples: BTreeMap::new(),
             dots: [0; 2],
+            startup_reported: false,
             loading: None,
         }
     }
@@ -26,6 +28,19 @@ impl Default for Profiler {
 impl Profiler {
     pub fn load_boundary(&mut self, begin: bool, scene: u32) {
         if begin {
+            if !self.startup_reported {
+                self.startup_reported = true;
+                // Snapshot the current sampling window without clearing the
+                // ten-second profile or mixing in the first scene's blocks.
+                let mut rows: Vec<_> = self.samples.iter().collect();
+                top_samples(&mut rows);
+                let top: Vec<_> = rows.into_iter()
+                    .map(|(pc, (n, ns))| format!("{pc:08x}:{n}:{ns}")).collect();
+                rbo_diagnostics::line(format_args!(
+                    "RBO_PROFILE pre_scene_blocks window_ms={:.3} blocks={} samples={} top_pc_count_sample_ns={:?}",
+                    self.since.elapsed().as_secs_f64() * 1000.0, self.blocks,
+                    self.samples.values().map(|v| v.0).sum::<u64>(), top));
+            }
             self.loading = Some(BTreeMap::new());
         } else if let Some(samples) = self.loading.take() {
             let mut rows: Vec<_> = samples.iter().collect();

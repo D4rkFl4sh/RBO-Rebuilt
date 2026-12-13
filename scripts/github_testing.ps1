@@ -1,4 +1,4 @@
-# GitHub Testing only. No source remote, checkout, credential helper or user SSH agent.
+﻿# GitHub Testing only. No source remote, checkout, credential helper or user SSH agent.
 function Get-RboTestingIdentity {
     $dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RBO-Native/Testing'
     [void][IO.Directory]::CreateDirectory($dir)
@@ -176,9 +176,21 @@ function Get-RboGitHubPatch($Directory,$BaseId,$Active,$Review) {
             $limit=if($name -eq 'manifest.sig'){64}else{65536}
             Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:$name" (Join-Path $Directory $name) $limit
         }
-        if(-not (& $Review)){return $null}
+        $hasLauncher=$false
         if($revision -ne $package.launcher_revision -and
             (Invoke-RboChannelGit $identity $repo "ls-tree --name-only $revision launcher-manifest.json")){
+            $manifestPath=Join-Path $Directory 'launcher-review.json'
+            try {
+                Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:launcher-manifest.json" $manifestPath 65536
+                $launcherInfo=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                # This is a candidate check. Install-RboSignedLauncher verifies
+                # the signature, sequence and file hash before replacing anything.
+                $hasLauncher=[long]$launcherInfo.sequence -gt [long]$package.launcher_sequence
+            } finally {[IO.File]::Delete($manifestPath)}
+        }
+        $mode=& $Review $hasLauncher
+        if(-not $mode){return $null}
+        if($hasLauncher){
             $launcher=Join-Path $Directory 'launcher'
             [void][IO.Directory]::CreateDirectory($launcher)
             try {
@@ -191,6 +203,7 @@ function Get-RboGitHubPatch($Directory,$BaseId,$Active,$Review) {
                 [IO.Directory]::Delete($launcher)
             }
         }
+        if($mode -eq 'launcher'){return 'launcher-only'}
         Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:core.patch" (Join-Path $Directory 'core.patch') 104857600
         return $revision
     }finally{

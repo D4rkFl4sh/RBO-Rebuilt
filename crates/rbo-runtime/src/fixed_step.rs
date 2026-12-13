@@ -3,7 +3,8 @@ use super::Machine;
 
 const HZ: u64 = 120;
 const MAX_STEPS: u64 = 8;
-const MAX_DEBT: u64 = MAX_STEPS + 1;
+const MENU_MAX_DEBT: u64 = MAX_STEPS + 1;
+const GAMEPLAY_BURST: u64 = 24;
 const INPUT: u32 = 0xd7ba90 + 2 * 56;
 const COUNTER: u32 = 0x269eaa0;
 
@@ -41,7 +42,9 @@ impl FixedStep {
         let had_debt = self.credit >= frequency;
         // Focus pauses are already excluded by the host. Never replay an
         // entire suspension, load or clock discontinuity as a burst of inputs.
-        if now < self.last || delta > frequency / 4 {
+        let gameplay = self.scene == 0;
+        let gap_limit = if gameplay { frequency } else { frequency / 4 };
+        if now < self.last || delta > gap_limit {
             let lost =
                 ((delta as u128 * HZ as u128 + self.credit as u128) / frequency as u128) as u64;
             self.discarded += lost;
@@ -58,10 +61,10 @@ impl FixedStep {
         }
         self.last = now;
         let elapsed = delta * HZ;
-        self.credit += elapsed;
-        if self.credit >= frequency * (MAX_DEBT + 1) {
-            self.discarded += self.pending() - MAX_DEBT;
-            self.credit = MAX_DEBT * frequency + self.credit % frequency;
+        self.credit = self.credit.saturating_add(elapsed);
+        if !gameplay && self.credit >= frequency * (MENU_MAX_DEBT + 1) {
+            self.discarded += self.pending() - MENU_MAX_DEBT;
+            self.credit = MENU_MAX_DEBT * frequency + self.credit % frequency;
         }
         self.update = self.credit >= frequency;
         if self.update {
@@ -76,9 +79,14 @@ impl FixedStep {
         }
         // No FPS gate. Present even between ticks, except while draining
         // backlog or when the source clock is frozen. Avoid render starvation.
-        let overloaded = self.burst >= 2 && elapsed >= frequency;
+        // Bound work between presentations, not the number of owed gameplay ticks.
+        let present_due = if gameplay {
+            self.burst >= GAMEPLAY_BURST
+        } else {
+            self.burst >= MAX_STEPS || (self.burst >= 2 && elapsed >= frequency)
+        };
         self.draw = (delta != 0 || self.update)
-            && (self.credit < frequency || self.burst >= MAX_STEPS || overloaded);
+            && (self.credit < frequency || present_due);
         if self.draw {
             self.burst = 0;
         }
@@ -154,7 +162,7 @@ impl Machine {
                 // Use the unrounded service reply with 0045F936's paused QPC.
                 let freq = self.qpc_frequency;
                 if self.fixed_step.frequency == 0 {
-                    if !(HZ..=u64::MAX / (HZ + MAX_DEBT)).contains(&freq)
+                    if !(HZ..=u64::MAX / (HZ + MENU_MAX_DEBT)).contains(&freq)
                         || self.memory.read32(INPUT)? != 1
                         || self.memory.read32(0xae36e0)? != HZ as u32
                     {
@@ -194,12 +202,12 @@ mod tests {
     #[test]
     fn exact_rates_with_fractional_period_and_stalled_presents() {
         let freq = 10_000_003;
-        for fps in [15, 20, 30, 40, 60, 120, 144, 240] {
+        for fps in [5, 10, 15, 20, 30, 40, 60, 120, 144, 240] {
             let mut s = FixedStep::default();
             let (mut updates, mut draws) = (0, 0);
             for frame in 0..=fps * 10 {
                 let now = frame * freq / fps;
-                for _ in 0..=MAX_DEBT {
+                for _ in 0..=GAMEPLAY_BURST {
                     s.poll(now, freq);
                     updates += u32::from(s.update);
                     draws += u32::from(s.draw);
@@ -224,7 +232,7 @@ mod tests {
     #[test]
     fn at_display_deadlines_present_once_after_catching_up() {
         let freq = 10_000_000u64;
-        for fps in [15, 20, 30, 60] {
+        for fps in [5, 10, 15, 20, 30, 60] {
             let mut s = FixedStep::default();
             s.poll(0, freq);
             for frame in 1..=fps * 10 {
@@ -241,8 +249,26 @@ mod tests {
     }
 
     #[test]
-    fn debt_counts_once_and_separates_suspensions() {
+    fn gameplay_carries_slow_frames_across_draws() {
         let mut s = FixedStep::default();
+        s.poll(0, 12000);
+        for i in 1..=40 {
+            s.poll(4000, 12000);
+            assert!(s.update);
+            assert_eq!(s.draw, i == 24 || i == 40);
+        }
+        assert_eq!((s.steps, s.pending(), s.discarded), (40, 0, 0));
+        for i in 1..=120 {
+            s.poll(4000 + i * 200, 12000);
+            assert_eq!(s.steps + s.pending(), 40 + i * 2);
+        }
+        assert_eq!((s.pending(), s.discarded), (120, 0));
+    }
+
+    #[test]
+    fn menu_debt_counts_once_and_separates_suspensions() {
+        let mut s = FixedStep::default();
+        s.scene = 2;
         s.poll(0, 12000);
         s.poll(400, 12000);
         assert_eq!(
@@ -263,8 +289,9 @@ mod tests {
     }
 
     #[test]
-    fn stable_clock_pause_discontinuity_and_overload() {
+    fn menu_stable_clock_pause_discontinuity_and_overload() {
         let mut s = FixedStep::default();
+        s.scene = 2;
         s.poll(0, 12000);
         s.poll(50, 12000);
         for _ in 0..100 {
@@ -284,7 +311,7 @@ mod tests {
             assert!(s.update);
             assert_eq!(s.draw, i % 2 == 0);
         }
-        for _ in 0..MAX_DEBT {
+        for _ in 0..MENU_MAX_DEBT {
             s.poll(1600, 12000);
         }
         assert!(!s.update && !s.draw);

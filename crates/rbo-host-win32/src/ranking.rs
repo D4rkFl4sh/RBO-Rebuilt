@@ -3,16 +3,38 @@
 use rbo_runtime::{services::Reply, Request, Result};
 use std::{
     collections::BTreeMap,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
 const LIMIT: usize = 160 * 1024 * 1024;
 const FIRST: u32 = 0xf4000001;
+// 00430E70 reads only the version and the 0xAE0-byte index on a valid save.
+// Hold the same file open without sharing writes. Materialize the complete
+// buffer only on the first edit so partial writes preserve all other records.
 struct OpenFile {
+    backing: Option<(std::fs::File, usize)>,
     dirty: bool,
     bytes: Vec<u8>,
     position: usize,
+}
+impl OpenFile {
+    fn len(&self) -> usize {
+        self.backing.as_ref().map_or(self.bytes.len(), |(_, len)| *len)
+    }
+
+    fn read_at(&mut self, offset: usize, length: usize) -> Result<Vec<u8>> {
+        if let Some((stream, _)) = &mut self.backing {
+            let mut data = vec![0; length];
+            stream.seek(SeekFrom::Start(offset as u64))
+                .and_then(|_| stream.read_exact(&mut data))
+                .map_err(|e| e.to_string())?;
+            Ok(data)
+        } else {
+            Ok(self.bytes[offset..offset + length].to_vec())
+        }
+    }
 }
 pub(crate) struct RankingFiles {
     root: PathBuf,
@@ -83,10 +105,17 @@ impl RankingFiles {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
                 Err(e) => return Err(e.to_string()),
             };
-            let bytes = if existed && !truncate {
-                std::fs::read(path).map_err(|e| e.to_string())?
+            let backing = if existed && !truncate {
+                let stream = std::fs::OpenOptions::new().read(true)
+                    .share_mode(1) // FILE_SHARE_READ
+                    .open(path).map_err(|e| e.to_string())?;
+                let size = stream.metadata().map_err(|e| e.to_string())?.len();
+                if size > LIMIT as u64 {
+                    return Err("Ranking file exceeds limit".into());
+                }
+                Some((stream, size as usize))
             } else {
-                vec![]
+                None
             };
             let handle = self.next;
             self.next = self
@@ -97,7 +126,8 @@ impl RankingFiles {
             self.open.insert(
                 handle,
                 OpenFile {
-                    bytes,
+                    backing,
+                    bytes: Vec::new(),
                     position: 0,
                     dirty: !existed || *truncate,
                 },
@@ -135,6 +165,10 @@ impl RankingFiles {
                     .filter(|n| *n <= LIMIT)
                     .ok_or("Ranking write cap exceeded")?;
                 if !bytes.is_empty() {
+                    if file.backing.is_some() {
+                        file.bytes = file.read_at(0, file.len())?;
+                        file.backing = None;
+                    }
                     if end > file.bytes.len() {
                         file.dirty = true;
                         file.bytes.resize(end, 0);
@@ -153,20 +187,20 @@ impl RankingFiles {
                 read_count,
                 ..
             } => {
-                let length = (*count as usize).min(file.bytes.len().saturating_sub(file.position));
+                let length = (*count as usize).min(file.len().saturating_sub(file.position));
                 let mut reply =
                     Reply::with_bytes(1, *read_count, (length as u32).to_le_bytes().to_vec());
                 if length != 0 {
                     reply.writes.push(rbo_runtime::services::Write {
                         address: *destination,
-                        bytes: file.bytes[file.position..file.position + length].to_vec(),
+                        bytes: file.read_at(file.position, length)?,
                     });
                 }
                 file.position += length;
                 reply
             }
             Request::FileSize { high, .. } => {
-                let mut reply = Reply::value(file.bytes.len() as u32);
+                let mut reply = Reply::value(file.len() as u32);
                 if *high != 0 {
                     reply.writes.push(rbo_runtime::services::Write {
                         address: *high,
@@ -184,7 +218,7 @@ impl RankingFiles {
                 let base = match method {
                     0 => 0,
                     1 => file.position as i64,
-                    2 => file.bytes.len() as i64,
+                    2 => file.len() as i64,
                     _ => return Ok(Some(Reply::failure(u32::MAX, 87))),
                 };
                 let Some(position) = base.checked_add(*distance) else {
@@ -239,6 +273,28 @@ mod tests {
     fn call(store: &mut RankingFiles, request: Request) -> Reply {
         store.invoke(&request).unwrap().unwrap()
     }
+    #[test]
+    fn ranking_index_is_lazy_and_first_edit_preserves_the_tail() {
+        let (source, local) = fixture();
+        let path = local.join("TARanking.sav");
+        let mut expected = vec![0x51; 8192];
+        std::fs::write(&path, &expected).unwrap();
+        let mut store = RankingFiles::new(&local, &source).unwrap();
+        let handle = call(&mut store, Request::OpenLocalRanking { truncate: false }).value;
+        for count in [4, 0xae0] {
+            let reply = call(&mut store, Request::ReadFile {
+                handle, destination: 0x200, count, read_count: 0x100,
+            });
+            assert_eq!(reply.writes[1].bytes, vec![0x51; count as usize]);
+        }
+        assert!(store.open[&handle].bytes.is_empty());
+        assert_eq!(store.open[&handle].position, 2788);
+        call(&mut store, Request::WriteFile { handle, bytes: vec![7], written: 0x100 });
+        expected[2788] = 7;
+        call(&mut store, Request::CloseHandle { handle });
+        assert_eq!(std::fs::read(path).unwrap(), expected);
+    }
+
     #[test]
     fn unchanged_ranking_skips_commit_and_failed_replace_keeps_previous_data() {
         let (source, local) = fixture();

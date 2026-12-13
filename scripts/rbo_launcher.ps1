@@ -87,9 +87,9 @@ function Get-VolumePercent($Value) {
  if(-not [int]::TryParse([string]$Value,[ref]$number) -or $number -lt 0 -or $number -gt 100){throw 'El volumen debe ser un entero entre 0 y 100.'}
  return $number
 }
-function Get-ShowFps($Value) {
+function Get-BooleanPreference($Value) {
  if($null -eq $Value){return $false}
- if($Value -isnot [bool]){throw 'Mostrar FPS debe ser verdadero o falso.'}
+ if($Value -isnot [bool]){throw 'La preferencia debe ser verdadero o falso.'}
  return $Value
 }
 function Get-PauseOnFocusLoss($Value) {
@@ -108,6 +108,12 @@ function Get-LogEnabled($Value) {
  return $Value
 }
 if($ValidateOnly){
+ # A damaged file prefix can parse successfully but hide the parameter block.
+ $runnerPath=Join-Path $PSScriptRoot 'run_current_test.ps1'
+ $runnerAst=[scriptblock]::Create([IO.File]::ReadAllText($runnerPath)).Ast
+ if(!$runnerAst.ParamBlock -or $runnerAst.ParamBlock.Parameters.Name.VariablePath.UserPath -notcontains 'SettingsFile'){
+  throw 'El script de inicio no reconoce SettingsFile. Revisa la codificacion del archivo.'
+ }
  foreach($case in @(@(0x25,0x4b,$true,203),@(0x64,0x4b,$false,75),@(0x26,0x48,$true,200),@(0x68,0x48,$false,72),@(0x27,0x4d,$true,205),@(0x28,0x50,$true,208),@(0x0d,0x1c,$true,156),@(0x0d,0x1c,$false,28),@(0x90,0x45,$true,69),@(0x13,0x45,$false,197),@(0x10,0x36,$false,54))){
   if([RboKeyCapture]::Decode($case[0],$case[1],$case[2]).Scan -ne $case[3]){throw 'Captura de scan incorrecta.'}
  }
@@ -119,22 +125,32 @@ if($ValidateOnly){
  foreach($value in @(0,1,50,100)){if((Get-VolumePercent $value) -ne $value){throw 'Volumen inesperado.'}}
  if((Get-VolumePercent $null) -ne 100){throw 'Volumen inicial inesperado.'}
  foreach($value in @(-1,101,'abc','1.5')){$rejected=$false;try{$null=Get-VolumePercent $value}catch{$rejected=$true};if(-not $rejected){throw 'Volumen invalido aceptado.'}}
- if((Get-ShowFps $null) -or (Get-ShowFps $false) -or -not (Get-ShowFps $true)){throw 'Configuracion FPS inesperada.'}
- foreach($value in @(0,1,'true','false')){$rejected=$false;try{$null=Get-ShowFps $value}catch{$rejected=$true};if(-not $rejected){throw 'Configuracion FPS invalida aceptada.'}}
+ if((Get-BooleanPreference $null) -or (Get-BooleanPreference $false) -or -not (Get-BooleanPreference $true)){throw 'Preferencia booleana inesperada.'}
+ foreach($value in @(0,1,'true','false')){$rejected=$false;try{$null=Get-BooleanPreference $value}catch{$rejected=$true};if(-not $rejected){throw 'Preferencia booleana invalida aceptada.'}}
  if((Get-PauseOnFocusLoss $null) -or (Get-PauseOnFocusLoss $false) -or -not (Get-PauseOnFocusLoss $true)){throw 'Configuracion de pausa inesperada.'}
  foreach($value in @(0,1,'true','false')){$rejected=$false;try{$null=Get-PauseOnFocusLoss $value}catch{$rejected=$true};if(-not $rejected){throw 'Configuracion de pausa invalida aceptada.'}}
  if((Get-GraphicsApi $null) -ne 'vulkan' -or (Get-GraphicsApi 'd3d9') -ne 'd3d9' -or (Get-GraphicsApi 'd3d11') -ne 'd3d11'){throw 'API inesperada.'}
  if(-not(Get-LogEnabled $null) -or (Get-LogEnabled $false) -or -not(Get-LogEnabled $true)){throw 'Logs inesperados.'}
  foreach($value in @('opengl','dx11',0)){$rejected=$false;try{$null=Get-GraphicsApi $value}catch{$rejected=$true};if(-not $rejected){throw 'API invalida aceptada.'}}
  foreach($value in @('true','false',0,1)){$rejected=$false;try{$null=Get-LogEnabled $value}catch{$rejected=$true};if(-not $rejected){throw 'Logs invalidos aceptados.'}}
- Write-Output 'Key mapping and volume validated; FPS setting validated without forms, player or game.';return
+ Write-Output 'Key mapping and volume validated; boolean preferences validated without forms, player or game.';return
 }
 $root=Split-Path -Parent $PSScriptRoot
 $store=Join-Path $root 'out/launcher'
 New-Item -ItemType Directory -Path $store -Force | Out-Null
 $settingsFile=Join-Path $store 'settings.json'
 $prefs=$null
-if(Test-Path -LiteralPath $settingsFile){try{$prefs=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8|ConvertFrom-Json}catch{}}
+$preferencesRecovered=$false
+if(Test-Path -LiteralPath $settingsFile){
+ try{
+  $prefs=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop
+  if($prefs -isnot [pscustomobject]){throw 'Configuracion invalida.'}
+ }catch{
+  Copy-Item -LiteralPath $settingsFile -Destination ($settingsFile+'.invalid-'+[Guid]::NewGuid().ToString('N')) -ErrorAction Stop
+  $prefs=$null
+  $preferencesRecovered=$true
+ }
+}
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=New-Object Windows.Forms.Form
 function Get-LauncherBuildVersion {
@@ -162,7 +178,7 @@ $resolution.Location=New-Object Drawing.Point(230,52);$resolution.Width=180;$res
 $resolution.SelectedItem=if($prefs -and $prefs.resolution){$prefs.resolution}else{'1024x768'}
 if($resolution.SelectedIndex -lt 0){$resolution.SelectedItem='1024x768'}
 $form.Controls.Add($resolution)
-$nativeWide=New-Object Windows.Forms.CheckBox;$nativeWide.Text='16:9 nativo (experimental)';$nativeWide.Location=New-Object Drawing.Point(20,86);$nativeWide.AutoSize=$true;$nativeWide.Checked=if($prefs -and $null -ne $prefs.native_widescreen){Get-ShowFps $prefs.native_widescreen}else{$true};$form.Controls.Add($nativeWide)
+$nativeWide=New-Object Windows.Forms.CheckBox;$nativeWide.Text='16:9 nativo (experimental)';$nativeWide.Location=New-Object Drawing.Point(20,86);$nativeWide.AutoSize=$true;$nativeWide.Checked=if($prefs -and $null -ne $prefs.native_widescreen){Get-BooleanPreference $prefs.native_widescreen}else{$true};$form.Controls.Add($nativeWide)
 LabelAt 'Modo de ventana' 20 122
 $windowMode=New-Object Windows.Forms.ComboBox;$windowMode.Location=New-Object Drawing.Point(230,118);$windowMode.Width=180;$windowMode.DropDownStyle='DropDownList';@('Windowed','Fullscreen','Borderless Windowed')|ForEach-Object{[void]$windowMode.Items.Add($_)}
 $modeNames=@('windowed','fullscreen','borderless');$windowMode.SelectedIndex=0;if($prefs -and $prefs.window_mode){$index=[Array]::IndexOf($modeNames,[string]$prefs.window_mode);if($index -ge 0){$windowMode.SelectedIndex=$index}};$form.Controls.Add($windowMode)
@@ -175,15 +191,17 @@ $nativeWide.Add_CheckedChanged($refreshResolutions);& $refreshResolutions
 LabelAt '16:9 amplia el encuadre; conserva los recursos originales.' 20 157
 LabelAt 'Controles del jugador1' 20 198
 $actions=@('up','down','left','right','weak','strong','guard','special')
-$captions=@('Arriba','Abajo','Izquierda','Derecha','Weak Attack','Strong Attack','Guard','Special')
-$defaults=@('W','S','A','D','NumPad4','NumPad5','NumPad6','NumPad1')
+$captions=@('Arriba','Abajo','Izquierda','Derecha','Weak Attack','Strong Attack','Guard','Focus')
+$defaults=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'default_player1_controls.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $boxes=@{}
 for($i=0;$i -lt 8;$i++){
  LabelAt $captions[$i] 20 (232+$i*29)
  $b=New-Object Windows.Forms.Button;$b.Location=New-Object Drawing.Point(230,(228+$i*29));$b.Size=New-Object Drawing.Size(180,27)
- $key=$defaults[$i];$scan=[int][RboKeyMap]::MapVirtualKeyW([uint32][Enum]::Parse([Windows.Forms.Keys],$key),4)
+ $binding=$defaults.($actions[$i]);$key=$binding.key;$scan=[int]$binding.scan
  if($prefs -and $prefs.controls -and $prefs.controls.($actions[$i])){
-  $prior=$prefs.controls.($actions[$i]);if($prior.key -and $prior.scan -ge 1 -and $prior.scan -le 255){$key=[string]$prior.key;$scan=[int]$prior.scan}
+  $prior=$prefs.controls.($actions[$i])
+  if($prior.key -is [string] -and ($prior.scan -is [int] -or $prior.scan -is [long]) -and $prior.scan -ge 1 -and $prior.scan -le 255){$key=$prior.key;$scan=[int]$prior.scan}
+  else{if(-not $preferencesRecovered){Copy-Item -LiteralPath $settingsFile -Destination ($settingsFile+'.invalid-'+[Guid]::NewGuid().ToString('N'));$preferencesRecovered=$true}}
  }
  $b.Text=$key;$b.Tag=[pscustomobject]@{key=$key;scan=$scan};$b.AccessibleName=$captions[$i]
  $b.Add_Click({param($sender,$eventArgs)
@@ -196,9 +214,21 @@ for($i=0;$i -lt 8;$i++){
  })
  $boxes[$actions[$i]]=$b;$form.Controls.Add($b)
 }
-LabelAt 'Volumen general (%)' 20 472
+$resetControls=New-Object Windows.Forms.Button;$resetControls.Text='Restore Defaults (P1)';$resetControls.SetBounds(230,203,180,24)
+$resetControls.Add_Click({
+ foreach($action in $actions){
+  $binding=$defaults.$action
+  $boxes[$action].Tag=[pscustomobject]@{key=$binding.key;scan=[int]$binding.scan}
+  $boxes[$action].Text=$binding.key
+ }
+ $status.Text='Controles de Player 1 restaurados. Pulsa Guardar o Iniciar.'
+})
+$form.Controls.Add($resetControls)
+LabelAt 'Volumen general (%)'  20 472
 $volume=New-Object Windows.Forms.NumericUpDown;$volume.Location=New-Object Drawing.Point(230,468);$volume.Width=180;$volume.Minimum=0;$volume.Maximum=100;$volume.Value=Get-VolumePercent $(if($prefs){$prefs.volume_percent}else{$null});$form.Controls.Add($volume)
-$showFps=New-Object Windows.Forms.CheckBox;$showFps.Text='Mostrar FPS en el titulo de la ventana';$showFps.Location=New-Object Drawing.Point(20,502);$showFps.AutoSize=$true;$showFps.Checked=Get-ShowFps $(if($prefs){$prefs.show_fps}else{$null});$form.Controls.Add($showFps)
+$keepAspect=New-Object Windows.Forms.CheckBox;$keepAspect.Text='Keep Aspect Ratio';$keepAspect.Location=New-Object Drawing.Point(20,502);$keepAspect.AutoSize=$true
+$keepAspect.Checked=if($prefs -and $null -ne $prefs.keep_aspect_ratio){Get-BooleanPreference $prefs.keep_aspect_ratio}else{$true}
+$form.Controls.Add($keepAspect)
 $pauseFocus=New-Object Windows.Forms.CheckBox;$pauseFocus.Text='Pausar al perder el foco (Pause on focus loss)';$pauseFocus.Location=New-Object Drawing.Point(20,528);$pauseFocus.AutoSize=$true;$pauseFocus.Checked=Get-PauseOnFocusLoss $(if($prefs){$prefs.pause_on_focus_loss}else{$null});$form.Controls.Add($pauseFocus)
 LabelAt 'API grafica' 20 564
 $graphicsApi=New-Object Windows.Forms.ComboBox;$graphicsApi.Location=New-Object Drawing.Point(230,560);$graphicsApi.Width=180;$graphicsApi.DropDownStyle='DropDownList';@('Vulkan','Direct3D 9 (experimental)','Direct3D 11')|ForEach-Object{[void]$graphicsApi.Items.Add($_)}
@@ -214,10 +244,23 @@ function SavePreferences {
   if($scan -lt 1 -or $scan -gt 255){throw ('Tecla no compatible: '+$key)}
   $controls[$action]=@{key=$key;scan=$scan}
  }
- $value=@{resolution=[string]$resolution.SelectedItem;controls=$controls;volume_percent=[int]$volume.Value;show_fps=[bool]$showFps.Checked;native_widescreen=[bool]$nativeWide.Checked;window_mode=$modeNames[$windowMode.SelectedIndex];pause_on_focus_loss=[bool]$pauseFocus.Checked;graphics_api=$apiNames[$graphicsApi.SelectedIndex];enable_logs=[bool]$logs.Checked}
- [IO.File]::WriteAllText($settingsFile,($value|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+ $value=@{resolution=[string]$resolution.SelectedItem;controls=$controls;volume_percent=[int]$volume.Value;keep_aspect_ratio=[bool]$keepAspect.Checked;native_widescreen=[bool]$nativeWide.Checked;window_mode=$modeNames[$windowMode.SelectedIndex];pause_on_focus_loss=[bool]$pauseFocus.Checked;graphics_api=$apiNames[$graphicsApi.SelectedIndex];enable_logs=[bool]$logs.Checked}
+ # Preserve independent fields that this version of the launcher does not edit.
+ if($prefs){
+  foreach($property in $prefs.PSObject.Properties){
+   if($property.Name -ne 'show_fps' -and -not $value.ContainsKey($property.Name)){
+    $value[$property.Name]=$property.Value
+   }
+  }
+ }
+ $temporary=$settingsFile+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
+ try{
+  [IO.File]::WriteAllText($temporary,($value|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
+  if([IO.File]::Exists($settingsFile)){[IO.File]::Replace($temporary,$settingsFile,[NullString]::Value)}
+  else{[IO.File]::Move($temporary,$settingsFile)}
+ }finally{if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
 }
-$status=New-Object Windows.Forms.Label;$status.Location=New-Object Drawing.Point(20,626);$status.Size=New-Object Drawing.Size(400,34);$status.Text='D3D9: modo anterior Windowed/4:3. Logs activados para pruebas.';$form.Controls.Add($status)
+$status=New-Object Windows.Forms.Label;$status.Location=New-Object Drawing.Point(20,626);$status.Size=New-Object Drawing.Size(400,34);$status.Text='D3D9: modo anterior Windowed/4:3. Logs activados para pruebas.';if($preferencesRecovered){$status.Text='Se guardo una copia de la configuracion invalida.'};$form.Controls.Add($status)
 $save=New-Object Windows.Forms.Button;$save.Text='Guardar';$save.Location=New-Object Drawing.Point(20,674);$form.Controls.Add($save)
 $save.Add_Click({try{SavePreferences;$status.Text='Preferencias guardadas.'}catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Native')|Out-Null}})
 $start=New-Object Windows.Forms.Button;$start.Text='Iniciar';$start.Location=New-Object Drawing.Point(118,674);$form.Controls.Add($start)

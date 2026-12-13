@@ -17,7 +17,6 @@ pub struct VisualState {
     anchors: HashMap<u32, Metadata>,
     pub camera: [f32; 2],
     cull_reserve: f32,
-    world_scale:Option<f32>,
     landscape_edges:bool,
 }
 #[derive(Clone,Copy,Default)]
@@ -45,13 +44,7 @@ impl VisualState {
                 // Presentation experiment only: base Stage2, zero-based Area7
                 // (Phreeoni). Snapshot with the view; queued nodes keep their scope.
                 self.landscape_edges=phreeoni_room(memory);
-                // User-approved crop of only the world in these narrow rooms.
-                // Snapshot at view setup; never change guest camera/zoom state.
-                self.world_scale=(||{
-                    if !matches!(memory.read32(0xd7d0c8).ok()?,0|1){return None;}
-                    let index=memory.read32(0xc1d688).ok()?;if index>=10{return None;}
-                    if memory.read32(0x4830c0+index*4).ok()?==0&&matches!(memory.read32(0xaf036c).ok()?,2|5){Some(4./3.)}else{None}
-                })();
+
             }
             0x464c70 | 0x4659b2 => self.panel = None,
             0x464e64 => self.panel = u8::try_from(regs[7]).ok().filter(|n| *n < 3),
@@ -86,9 +79,8 @@ impl VisualState {
                 // Hor+ does not translate scenery or entities relative to
                 // their source view. Only explicit interface anchors need tags.
                 let background_projection=None;
-                let world_scale=self.world_scale;
-                if tag.is_some() || background_projection.is_some() || world_scale.is_some() || self.landscape_edges {
-                    self.anchors.insert(vertices, Metadata{anchor:tag,background_projection,world_scale,landscape_edges:self.landscape_edges});
+                if tag.is_some() || background_projection.is_some() || self.landscape_edges {
+                    self.anchors.insert(vertices, Metadata{anchor:tag,background_projection,world_scale:None,landscape_edges:self.landscape_edges});
                 } else {
                     self.anchors.remove(&vertices);
                 }

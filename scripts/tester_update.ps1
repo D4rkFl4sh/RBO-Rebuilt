@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1. No GitHub credentials or source checkout on the client.
+﻿# Windows PowerShell 5.1. No GitHub credentials or source checkout on the client.
 function Get-RboUpdateOrigin([string]$Root) {
     $policy=Get-Content -LiteralPath (Join-Path $Root 'Updater/update-policy.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $url=[uri]$policy.endpoint
@@ -85,14 +85,24 @@ function Install-RboUpdate([string]$Root,[Security.SecureString]$Credential,[str
         if($github){
             . (Join-Path $PSScriptRoot 'github_testing.ps1')
             $review={
+                param([bool]$HasLauncher)
                 $metadata=& $tool inspect $tmp $base $key 0 $launcherVersion
                 if($LASTEXITCODE -ne 0){throw 'Invalid signature'}
                 $remoteInfo=$metadata | ConvertFrom-Json
-                if([long]$remoteInfo.sequence -lt [long]$active.sequence){throw 'Invalid sequence'}
-                Confirm-RboVersion $active.version $remoteInfo.version $Decision
+                $localVersion=[version]$active.version
+                $channelVersion=[version]$remoteInfo.version
+                if([long]$remoteInfo.sequence -ge [long]$active.sequence -and $channelVersion -gt $localVersion){
+                    if(Confirm-RboVersion $active.version $remoteInfo.version $Decision){return 'core'}
+                }elseif($HasLauncher){
+                    if(!$Decision){throw 'Missing confirmation'}
+                    $Decision.ask=$true
+                    while($null -eq $Decision.answer){Start-Sleep -Milliseconds 100}
+                    if($Decision.answer){return 'launcher'}
+                }
             }
             $revision=Get-RboGitHubPatch $tmp $id $active $review
             if(-not $revision){if($Decision.ask){return 'Actualizacion cancelada'};return 'No hay actualizaciones'}
+            if($revision -eq 'launcher-only'){return 'Launcher actualizado. Cierra y vuelve a abrir RBO-Native.'}
         }else{
             $handler=[Net.Http.HttpClientHandler]::new()
             $handler.AllowAutoRedirect=$false

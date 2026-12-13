@@ -3,7 +3,7 @@
 //! No native pointer enters guest memory. CPU readback/submission are separate.
 use super::{c_void, ptr, Reply, Request, Result, Session};
 
-unsafe fn present_native(native: usize) -> i32 {
+unsafe fn present_native(native: usize, destination: Option<&windows_sys::Win32::Foundation::RECT>) -> i32 {
     use windows_sys::Win32::Foundation::RECT;
     let table = unsafe { *(native as *const *const *const c_void) };
     type Present = unsafe extern "system" fn(
@@ -18,7 +18,7 @@ unsafe fn present_native(native: usize) -> i32 {
         f(
             native as _,
             ptr::null(),
-            ptr::null(),
+            destination.map_or(ptr::null(), |rect| rect),
             ptr::null_mut(),
             ptr::null(),
         )
@@ -35,7 +35,7 @@ pub(super) fn refresh_preview(session: &Session) -> Result<()> {
         }
         g.devices.get(&id).ok_or("Preview device missing")?.pointer
     };
-    let hr = unsafe { present_native(native) };
+    let hr = unsafe { present_native(native, None) };
     if hr < 0 {
         return Err(format!("Preview Present failed: {:08x}", hr as u32));
     }
@@ -83,7 +83,7 @@ pub(super) fn present(
     // running, but do not read back or Present a frame, or count it as displayed.
     // Source/target ownership and the source rectangle were still validated.
     if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) } != 0 {
-        let mut o=session.objects.borrow_mut();o.graphics.frame_rate.reset();
+        let mut o=session.objects.borrow_mut();
         o.metrics.set_minimized(true,std::time::Instant::now());
         return Ok(Reply::value(0));
     }
@@ -104,10 +104,7 @@ pub(super) fn present(
     {
         return Err("Cannot verify presentation window geometry".into());
     }
-    let expected = if first { [width,height] } else { requested.unwrap_or([width,height]) };
-    if client.right != expected[0] as i32
-        || client.bottom != expected[1] as i32
-        || destination
+    if destination
             != [
                 origin.x,
                 origin.y,
@@ -126,29 +123,41 @@ pub(super) fn present(
     if first {
         if let Some(size) = requested {
             // Validate source's logical destination before moving/resizing HWND.
-            // D3D9 windowed Present(NULL) stretches the640x480 backbuffer over
-            // the complete native client, without changing guest scene geometry.
+            // Use the selected size only when opening the window.
             super::super::resize_frozen_preview(hwnd,size)?;
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client) } == 0 {
+                return Err("Cannot read the resized D3D9 client".into());
+            }
         }
         session.objects.borrow_mut().fixed_client_ready=true;
     }
+    if client.right <= 0 || client.bottom <= 0 {
+        return Ok(Reply::value(0));
+    }
+    let keep_aspect = session.host.borrow().keep_aspect_ratio();
+    let fitted = if keep_aspect && i64::from(client.right) * 3 != i64::from(client.bottom) * 4 {
+        let (_, [x, y, w, h]) = rbo_render_vulkan::presentation::Presentation::default()
+            .output([640, 480], [client.right as u32, client.bottom as u32], Some(0));
+        Some(RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 })
+    } else {
+        None
+    };
     // Capture the rendered source before Present, even with the preserving COPY swap chain.
     let frame = capture(session)?;
-    let hr = unsafe { present_native(native) };
+    let hr = unsafe { present_native(native, fitted.as_ref()) };
     if hr >= 0 {
-        let show_fps=session.host.borrow().show_fps();
+        if let Some(rect) = fitted {
+            paint_aspect_bars(hwnd, client, rect);
+        }
         let mut o = session.objects.borrow_mut();
         o.graphics.presented_frame = frame;
         o.graphics.present_count += 1;
-        let now=std::time::Instant::now();o.metrics.set_minimized(unsafe{windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd)}!=0,now);o.metrics.presented(now);
-                o.metrics.observe_logic(session.machine.borrow().logic_updates,now);
-                {let machine=session.machine.borrow();o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now);}
-        let reading=if show_fps {o.graphics.frame_rate.presented(now)} else {None};
-        drop(o); // SetWindowText may reenter the owned window procedure.
-        if let Some(reading)=reading {
-            let label=match reading {crate::frame_rate::Reading::WarmingUp=>"RBO-Native | Direct3D 9 | FPS: ...".into(),crate::frame_rate::Reading::Rate(rate)=>format!("RBO-Native | Direct3D 9 | FPS: {rate:.1}")};
-            set_fps_caption(hwnd,&label);
-        }
+        let now = std::time::Instant::now();
+        o.metrics.set_minimized(false, now);
+        o.metrics.presented(now);
+        let machine = session.machine.borrow();
+        o.metrics.observe_logic(machine.logic_updates, now);
+        o.metrics.observe_gameplay(&machine.memory, machine.logic_updates, now);
     } else {
         // Preserve the first presentation failure before source cleanup can
         // encounter a second unsupported operation (e.g. TerminateThread).
@@ -157,15 +166,29 @@ pub(super) fn present(
     }
     Ok(Reply::value(hr as u32))
 }
-fn set_fps_caption(hwnd:windows_sys::Win32::Foundation::HWND,label:&str) {
-    let text:Vec<u16>=label.encode_utf16().chain(Some(0)).collect();
-    // Optional display failure must not terminate the game.
-    if unsafe{windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(hwnd,text.as_ptr())}==0 {eprintln!("FPS caption update failed");}
-}
-pub(super) fn pause_frame_rate(session:&Session) {
-    if !session.host.borrow().show_fps() {return;}
-    let hwnd={let mut o=session.objects.borrow_mut();o.graphics.frame_rate.reset();o.windows.first().copied()};
-    if let Some(hwnd)=hwnd {set_fps_caption(hwnd,"RBO-Native | Direct3D 9 | FPS: --");}
+fn paint_aspect_bars(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    client: windows_sys::Win32::Foundation::RECT,
+    picture: windows_sys::Win32::Foundation::RECT,
+) {
+    use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
+    // D3D9 COPY presents only the destination rectangle. Fill the uncovered
+    // client area so an earlier frame cannot remain visible after resizing.
+    let dc = unsafe { GetDC(hwnd) };
+    if dc.is_null() { return; }
+    let bars = [
+        RECT { bottom: picture.top, ..client },
+        RECT { top: picture.bottom, ..client },
+        RECT { right: picture.left, top: picture.top, bottom: picture.bottom, ..client },
+        RECT { left: picture.right, top: picture.top, bottom: picture.bottom, ..client },
+    ];
+    let brush = unsafe { GetStockObject(BLACK_BRUSH) };
+    for rect in bars {
+        if rect.left < rect.right && rect.top < rect.bottom {
+            unsafe { FillRect(dc, &rect, brush as _); }
+        }
+    }
+    unsafe { ReleaseDC(hwnd, dc); }
 }
 // Readback-only legacy Lock projection. Modified data is rejected rather than
 // silently discarding a source write; current calibration only reads pixels.

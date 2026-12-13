@@ -4,6 +4,7 @@ use crate::{Machine, Result};
 /// Stop the FOB dispatch loop after its current context has been destroyed.
 /// The source loop otherwise reads an already released module. Live contexts,
 /// registers, flags, return values and allocator protections remain untouched.
+#[inline(always)]
 pub fn stop_destroyed_fob_context(machine: &mut Machine) -> Result<bool> {
     if machine.pc != 0x428d2c {
         return Err("FOB lifetime adjustment outside its approved boundary".into());
@@ -14,17 +15,21 @@ pub fn stop_destroyed_fob_context(machine: &mut Machine) -> Result<bool> {
     }
     match machine.memory.read32(0xac6d68 + index * 0x898)? {
         1 => Ok(false),
-        0 => {
-            let count = machine
-                .fob_context_terminations
-                .checked_add(1)
-                .ok_or("FOB lifetime adjustment counter overflow")?;
-            machine.memory.write32(machine.regs[6], 1)?;
-            machine.fob_context_terminations = count;
-            Ok(true)
-        }
+        0 => finish_destroyed_fob_context(machine),
         _ => Err("FOB lifetime adjustment has an invalid context state".into()),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn finish_destroyed_fob_context(machine: &mut Machine) -> Result<bool> {
+    let count = machine
+        .fob_context_terminations
+        .checked_add(1)
+        .ok_or("FOB lifetime adjustment counter overflow")?;
+    machine.memory.write32(machine.regs[6], 1)?;
+    machine.fob_context_terminations = count;
+    Ok(true)
 }
 
 #[cfg(test)]

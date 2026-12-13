@@ -1,10 +1,12 @@
 """Summarize bounded native measurements; no gameplay inference or log mutation."""
 from __future__ import annotations
 import argparse
+import io
 import json
 import math
 from collections import defaultdict
 from pathlib import Path
+from zipfile import ZipFile
 
 
 def summarize(lines):
@@ -167,11 +169,24 @@ def summarize(lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=Path)
+    parser.add_argument("log", type=Path, help="native-errors.log or a session ZIP")
+    parser.add_argument("--session", help="Session directory inside the ZIP (defaults to the latest appended session)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    with args.log.open(encoding="utf-8-sig", errors="replace") as source:
-        result = summarize(source)
+    if args.log.suffix.lower() == ".zip":
+        with ZipFile(args.log) as archive:
+            entries = [entry for entry in archive.infolist()
+                       if not entry.is_dir() and entry.filename.rsplit("/", 1)[-1] == "native-errors.log"]
+            if args.session:
+                entries = [entry for entry in entries
+                           if entry.filename == f"{args.session}/native-errors.log"]
+            if not entries or (args.session and len(entries) != 1):
+                parser.error("Could not identify a native-errors.log for the requested session.")
+            with io.TextIOWrapper(archive.open(entries[-1]), encoding="utf-8-sig", errors="replace") as source:
+                result = summarize(source)
+    else:
+        with args.log.open(encoding="utf-8-sig", errors="replace") as source:
+            result = summarize(source)
     args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 

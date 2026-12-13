@@ -482,3 +482,163 @@ The linked archive contains entries 1–273 covering the reference audit, transl
 ## 2026-12-12 — Private repository refresh
 
 Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision and development documentation. English summaries link to the original records. Preserved checkpoint scores. Verified private visibility and inspected tracked paths. View Ranking and replay checks remain pending. No release or game build was created.
+
+## 2026-12-12 — Stage 7 coverage and combat CPU paths
+
+- Confirmed the failing 0.2.0 executable lacks 004342A0. The source already registers that interval. Added source signature and caller checks in crates/rbo-recomp/src/aot.rs and a nonblocking stale-package warning in scripts/build_portable.py.
+- Linked angle normalization and vertex loop continuations. Added checked matrix template copy and rotation completion in crates/rbo-runtime/src/rotation.rs. In crates/rbo-runtime/src/machine.rs, combined matrix arguments and return reads and simplified x87 conversion flags. Retained scalar fallbacks and slice boundaries.
+- Passed 210 runtime, 17 numeric and 9 recompiler unit tests plus a separate reference code generation and metadata check. Checked the warning against the old manifest and an in-memory corrected list. No new game build. Retest Stage 7 Area 10 and compare Area 7 lows on the affected laptop after recompilation.
+
+## 2026-12-12 — Gallery refresh and startup checks
+
+- README.md and docs/media now show the supplied 1080p gallery and leave language and contributor statistics to GitHub.
+- scripts/run_current_test.ps1 and scripts/verify_opening.py reuse the original movie digest within a launch and cache the prepared AVI check against file identity, timestamps, size and expected digest. Executable checks remain unchanged.
+- scripts/session_process.ps1 and scripts/portable_runner.ps1 collect hardware diagnostics concurrently with the process. Verified redirected output, successful exit and the hardware report with a synthetic Windows PowerShell session.
+- Local prepared video check including interpreter startup measured 1833 ms on first verification and 82 ms on repeat. A same-size edit with restored modification time was rejected. README media links checked. End-to-end startup remains unmeasured.
+
+## 2026-12-12 — Development launcher startup and first-frame timing
+
+- The development runner prepares controls and profiles in one hidden Python process while copying and verifying ranking data. It waits for the worker before launch and before releasing the session lock. Up to four workers write independent gallery session copies. History selection, backups, checksums and durable writes remain in place.
+- With logging enabled, startup-timing.json separates launcher preparation and the remaining wait. Native startup metrics measure graphics adapter initialization and elapsed session time through the first scene presentation. These intervals overlap.
+- Local isolated comparison with copied profiles, existing history and ranking copy plus both SHA-256 checks measured 1324/1275/1448 ms before and 640/668/941 ms after. All 39 session output hashes matched. Six profile tests passed and Windows PowerShell parsed the runner. No game build or live launch. Full click-to-visible timing and portable performance remain unverified.
+
+## 2026-12-13 — Development launcher exit code 1
+
+- Restored the UTF-8 header of scripts/run_current_test.ps1. Its corrupted prefix prevented Windows PowerShell from binding SettingsFile before diagnostics started. Added a parameter-block regression check to scripts/rbo_launcher.ps1 -ValidateOnly.
+- Windows PowerShell recognized SettingsFile after the fix and launcher validation passed. An isolated preflight using the selected 0.2.12 manifest and copied profiles reached the launch boundary with exit code 0 using the standard Windows PowerShell module path. An initial Python-spawned test lacked Get-FileHash on its inherited module path. No build, game execution or gameplay validation.
+
+## 2026-12-13 — First presentation and ranking reads
+
+- The 0.2.12 development session at 00:02:43 recorded 1173 ms in the runner and 5132.996 ms from native session start to the first presentation. The latter includes 5067.762 ms before scene initialization, including 181.572 ms in renderer setup. Presentation does not prove visibility during a fade.
+- scripts/prepare_session.py overlaps independent character, gallery and replay groups. Three isolated comparisons per variant (copied profiles, actual read-only history, ranking copy and checks) measured median 599 vs 508 ms with 39 matching output hashes. Six profile tests passed. Windows PowerShell preflight reached the launch boundary in 920 ms using isolated profiles.
+- crates/rbo-host-win32/src/ranking.rs now retains a read-only handle and reads requested ranges until the first edit. Valid startup at 00430E70 requests only 2788 of 146696852 bytes. A separate warm Python I/O comparison measured median 50.315 vs 0.247 ms with identical index bytes. This is not a measurement of the new native runtime. Added a first-edit preservation test.
+- crates/rbo-host-win32/src/callback_probe.rs and crates/rbo-runtime/src/profiling.rs separate pre-scene guest, yield and host-service timings and snapshot sampled blocks. The main pre-scene delay still needs attribution. Diff checks passed. Rustfmt was unavailable. No compilation, native tests or game launch performed.
+
+## 2026-12-13 — Experimental in-game Settings menu
+
+- The live title now inserts Settings between View Ranking and Exit. Confirm opens a page with Back to Title as its sole action. It returns to the title with Settings selected. The title's attract timer is held while the page is open.
+- crates/rbo-runtime/src/title_settings.rs adds the labels to the existing title text texture through the original font rasterizer. It reuses the current title background, selection tint, input handling and confirmation sound.
+- crates/rbo-recomp/src/aot.rs checks the five reviewed source routines before emitting the title hooks. The original executable and assets are read-only inputs.
+- Cargo check passed for rbo-runtime and rbo-recomp. Focused tests passed for cursor order, entering and leaving the page, and emission of hooks and branch targets against the reference executable. The game executable was not rebuilt or run. Visual validation remains pending.
+
+## 2026-12-13 — Black screen in the Settings title build
+
+- The 0.2.2 session at 14:05:14 initialized the title twice without reaching a successful title presentation. The demonstration between those attempts was presented and the session exited normally.
+- The extra Settings label reused the footer drawing instructions with the wrong guest stack depth. The shared cleanup removed two arguments from the earlier background draw on both passes. crates/rbo-runtime/src/title_settings.rs now reserves those eight bytes before reentering the footer draw so that the second pass preserves the original stack layout.
+- The focused runtime test passed with a regression assertion for both cleanup passes. Diff validation passed. No game build was generated. The title still needs visual validation after rebuilding.
+
+## 2026-12-13 — Settings title label styling
+
+- The Settings label now uses a bilingual layout with the existing game font and the same fourth-row spacing as the title menu. The Settings and Back to Title labels are drawn with condensed italic lettering, a dark navy outline, and the title selection fade.
+- The focused runtime test verifies that all outline and fill passes restore the original guest stack, and that cursor and confirmation behavior still work. No game build was generated. The artwork match remains subject to visual validation.
+
+## 2026-12-13 — Precomposed Settings label sprites
+
+- The original font rasterizer supplies glyphs during title initialization. Reviewed hook 0040EC1B shades each new label and bakes its navy outline into the existing alpha-capable title texture before the original Unlock. The version row and texture padding remain intact.
+- Settings and Back to Title now issue one textured quad each. The previous multiple draw passes for the outline were removed. The labels retain bilingual layout, condensed dimensions, italic slant and title selection tint.
+- Runtime tests passed for pixel output, transparency, pitch padding and menu navigation. The source verification test checks the raster hook and its title callers. No game build was generated. Exact visual matching is pending an in-game comparison.
+
+## 2026-12-13 — Settings proportions against View Ranking
+
+- Adjusted the precomposed Settings sprite using the supplied title screenshot. Its English portion now uses three quarters of the glyph row height and shares the Japanese label baseline. Reduced horizontal scale and slant. Rounded the two-pixel outline and shifted the colors toward the title's blue and white palette.
+- The same English styling applies to Back to Title. Runtime sprite and navigation tests passed. No game build was produced. The updated sprite still needs an in-game visual comparison.
+
+## 2026-12-13 — Title text slant
+
+- Increased the Settings and Back to Title sprite shear to a top-to-bottom displacement of 26 percent of the glyph height, keeping the sprite centered. The angle is estimated from the title screenshot. Font identity across the name-entry and title artwork has not been established.
+- Diff validation passed. No game build was generated.
+
+## 2026-12-13 — Settings title sprite spacing
+
+- Packed the original name-entry glyphs into a taller region of the existing title texture with proportional spacing and a two-texel outline. Kept the previous layout for other atlas sizes.
+- Checked a selected-state preview against View Ranking using the original font data. Runtime sampling and alignment still need in-game verification. No build generated.
+
+## 2026-12-13 — Settings title scale
+
+- Increased the compact Settings quad from 89 by 17 to 97 by 19 logical pixels around the same center. Compared the preview with View Ranking and Exit. No build or in-game test.
+
+## 2026-12-13 — In-game Settings follow-up
+
+- Recorded the prototype, screenshot comparison and open design decisions for editable options in [In-game Settings](IN_GAME_SETTINGS.md). The latest screenshots show both selection states and remaining visual differences.
+- Documentation only. Relative links and whitespace checked. No build or game test performed.
+
+## 2026-12-13 — Planned in-game Settings options
+
+- Updated [In-game Settings](IN_GAME_SETTINGS.md) with the approved options. Volume has separate Master, SFX and Music controls. Input configuration covers three players. Graphics API changes require restarting the game.
+- Documentation only. Checked the option list and diff whitespace.
+
+## 2026-12-13 — Laptop power and DPI notifications
+
+- The 0.2.13 laptop sessions at 13:09:51 and 13:11:34 stopped on WM_POWERBROADCAST (PBT_APMPOWERSTATUSCHANGE). The 02:45:12 fullscreen session stopped on WM_DPICHANGED.
+- crates/rbo-host-win32/src/callback_probe.rs now keeps those live notifications on the native path. The queued message keeps its ID and scalar WPARAM with a placeholder LPARAM for the guest. Dispatch uses the captured native MSG. The native window procedure delegates both messages to Windows without entering the x86 callback or applying a DPI-suggested resize.
+- The 13:12:49 battery run recorded Stage 6 Area 4 at 42.07 FPS and 93.46 APS on average. The 1% lows were 9.69 FPS and 14.64 APS. A slow ten-second interval averaged 13.55 FPS and 52.50 APS, while D3D11 CPU encoding and submission took 61.03 ms in a nearby 10.06-second profile window. The sampled AOT hotspots include 00428D2C, 00427B60, 0043BE90 and matrix operations. These samples do not measure GPU time or establish the complete CPU time distribution.
+- The battery run spent 18.38 of 23.38 seconds in pre-scene host services. The slowest individual service recorded was DirectSoundBuffer::Play at 812.80 ms. This is a separate startup finding.
+- Checked diff whitespace. No build generated. Power transitions and fullscreen device geometry still need in-game verification.
+
+## 2026-12-13 — Battery gameplay hot paths and audio service timing
+
+- crates/rbo-recomp/src/aot.rs adds guarded forward links for the FOB dispatch blocks at 00428B17 through 00428B29. Small opcode-fetch and 0043BE90 list-scan successors can inline into their callers. The original Flow target, slice boundaries and node access order remain authoritative.
+- crates/rbo-runtime/src/compatibility.rs inlines the live FOB context check and outlines the destroyed-context case. crates/rbo-runtime/src/x87.rs uses the matrix kernel's existing all-exceptions-masked requirement to avoid constructing a pending-exception error in its fast path. The integer conversion detects discarded significand bits with a trailing-zero count.
+- crates/rbo-host-win32/src/callback_probe.rs aggregates outer-driver DirectSound calls by phase and service PC, including count, cumulative wall time and peak. These diagnostics measure completed synchronous services. Audio worker CPU time and service request decoding before suspension are outside this measurement.
+- Checked diff whitespace and verified the equivalent x87 bit predicates with independent checks. No build or gameplay profile was generated. Measure the new audio totals and rerun the battery benchmark before changing the Fixed Timestep recovery policy.
+
+## Session diagnostics ZIP archives
+
+- The development and portable launchers save each completed logging session as a separate versioned ZIP, including sessions with a nonzero game exit code. The Results button points to the archive. Portable logs remain under UserData/Logs.
+- The runners publish the completed archive before removing archived source files. A packaging failure preserves the session folder and exit status. Development configuration and its completion marker remain available for save recovery. Existing logs stay in their original format.
+- The performance summarizer reads either native-errors.log or the session ZIP directly.
+- Synthetic tests with Windows PowerShell verified archive integrity, preservation of development saves, collision fallback, script parsing and ZIP versus raw performance output. Game and portable builds were not generated.
+
+## Signed launcher log archives
+
+- The portable launcher generated by scripts/build_portable.py embeds the shared ZIP writer in the signed launcher payload. On runner exit it archives the new folder even when an installed older runner still writes directory logs. Legacy unversioned names recover the version from the session manifest. An unchanged Results pointer is left alone.
+- The archive contains one session directory named after the ZIP. The performance summarizer reads both the new nested form and the previous flat form.
+- Tested the actual generated launcher functions with Windows PowerShell using synthetic legacy and versioned sessions. Checked ZIP contents, the Results pointer, historical log preservation and summary reading. The GitHub channel and installed packages were not changed by this check.
+
+## Consolidated local logs.zip
+
+- The session archive writer now adds each finished session to one local logs.zip. Portable uses UserData/Logs/logs.zip and development uses out/manual-tests/logs.zip. Each session retains its own versioned directory and original diagnostic filenames inside the archive.
+- Updating an archive uses a temporary copy and publishes the result only after the ZIP writer closes. A failed append retains the previous ZIP and the current session files. The signed launcher helper can still archive folders written by older runners.
+- The performance summarizer accepts a session directory name and defaults to the most recently appended session. Verified two sequential sessions through the generated launcher in Windows PowerShell, ZIP integrity and explicit session selection. No network transfer is performed by the logging code.
+
+## Portable ZIP location
+
+- The portable runner and signed launcher now write UserData/logs.zip. Session folders inside the ZIP retain their version and timestamp. Results points to the new path. Logs written before this change stay in their previous location.
+- Verified that the generated launcher appends two sessions to the ZIP in UserData in Windows PowerShell.
+
+## Launcher updates at the same game version
+
+- The GitHub client checks launcher sequence separately from the game version. A launcher-only acceptance runs the existing signed installation path and returns before the core delta download or reconstruction. A newer offered game version still uses its normal confirmation flow.
+- Verified PowerShell parsing and simulated acceptance and rejection of a launcher at the same game version, no new launcher, and acceptance of a newer game version.
+- Previously installed updater scripts gate both downloads on a newer game version. Those installations need a one-time updater script refresh through the existing migration path before they can see a same-version launcher update.
+- Published launcher sequence 1797189143227 to all 17 existing Testing branches in the private update repository. Verified the signature with the existing update tool and confirmed the remote branch heads. Only the launcher script, launcher manifest and launcher signature changed. The core patch and core manifest were preserved.
+
+## Gameplay catch-up under slow presentation
+
+- Keep outstanding 120 Hz gameplay ticks across draws. Allow up to 24 consecutive updates before forcing a presentation. Menus retain their existing pacing.
+- Treat gameplay clock gaps over one second and backwards clock jumps as discontinuities. Scene exits still account for unprocessed ticks. Sustained CPU overload can accumulate delay.
+- Added regression cases for 5 and 10 FPS, a stalled presentation and persistent overload. Game performance remains unverified.
+
+## 2026-12-13 — Reduce execution overhead in Stage 6 combat paths
+
+- In rbo-recomp/src/aot.rs, link additional reviewed FOB instruction sequences directly, inline small dispatch and angle-normalization blocks, and specialize single-instruction fallthroughs. Keep instruction ticks, slice exits, checkpoints, indirect targets and the destroyed-context check.
+- At 0043BEAE, reuse the head and next link on the verified back edge. Preserve guest tick accounting, read order on cold entry and resumed slices, and the original sequence of list writes.
+- In rbo-runtime/src/memory.rs, use one checked page lookup for 16-bit and 32-bit reads on clean single-region pages. The general reader handles shared pages, quarantine, mapping errors and page crossings.
+- At 0040F7B5, specialize the native vertex kernel with the ordered operand plan from the checked source bytes. In rbo-runtime/src/machine.rs, reuse decoded matrix words when both source pointers match. Preserve operation order, the x87 environment and the scalar fallbacks.
+- Offline library tests passed for runtime (213), recompiler (9) and x87 numeric kernels (17). The reviewed dispatch test also passed and type-checked 12 generated routines against the read-only reference, with 52 reviewed direct edges. No game executable was built or run. The APS impact in Stage 6 Area 4 is still unmeasured.
+
+## 2026-12-13 — Resizable window and aspect ratio preference
+
+- The Win32 host enables resizing and maximizing in Windowed mode and presents using the current client dimensions. The guest retains the logical 640×480 client. Borderless and fullscreen keep their monitor geometry.
+- The launcher and both runners save and apply Keep Aspect Ratio, enabled by default. Vulkan and Direct3D 11 fit the selected game aspect to the client or stretch gameplay when disabled. Legacy Direct3D 9 uses a fitted destination in its existing Windowed 4:3 mode.
+- The window title shows the selected graphics API. The optional title FPS counter and its launcher preference were removed. In-game and diagnostic counters remain.
+- Removed the native-wide Stage 1 Area 3 and Area 6 presentation enlargement. Source camera zooms and the Stage 2 Phreeoni presentation remain.
+- Validated the launcher preferences and PowerShell syntax, checked the Win32 host, and exercised the aspect ratio calculations with unit tests. In-game visual acceptance remains pending. No game executable or package was produced.
+
+## 2026-12-13 — Maintenance, local build rollback and functional checkpoints
+
+- Audited the local workspace without following reparse points. Rotated five inactive binaries and their symbols through a verified ZIP archive. Preserved the active build and four alternatives, together with the existing evidence and user profiles.
+- Added Build History / Rollback to the Builder. Activation checks build integrity and source compatibility, updates the selection atomically and retains the previous selection. Pending personal builds stay out of history until the artifact check passes.
+- Added a single Player 1 defaults file for arrow keys and Z/X/C/V, a P1 reset button and clean Portable preferences. Existing settings survive updates and activation. No P2/P3 defaults changed.
+- Replaced the active F0–F8 score with 14 weighted functional checkpoints in five categories. F0–F8 remain archived. The generator produces 20 SVGs and updates the README and STATUS.md. CI checks consistency.
+- The synthetic retention and portable packaging tests passed. WinForms interaction, physical keyboard gameplay, live branch recovery on testers and public release packaging remain unverified.

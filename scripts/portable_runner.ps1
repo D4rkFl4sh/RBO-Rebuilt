@@ -37,8 +37,8 @@ if($api -eq 'd3d9' -and $package.graphics_api_version -lt 1){throw 'Este paquete
 $env:RBO_RENDER_API=$api
 
 if($settings.resolution -notin @('640x480','800x600','1024x768','1280x720','1280x960','1440x1080','1600x900','1920x1080','2560x1440','3840x2160')){throw 'Resolucion no compatible.'}
-$wide=$false;$pause=$false;$fps=$false
-foreach($item in @(@('native_widescreen','wide'),@('pause_on_focus_loss','pause'),@('show_fps','fps'))){
+$wide=$false;$pause=$false;$keepAspect=$true
+foreach($item in @(@('native_widescreen','wide'),@('pause_on_focus_loss','pause'),@('keep_aspect_ratio','keepAspect'))){
  $value=$settings.($item[0]);if($null -ne $value){if($value -isnot [bool]){throw 'Configuracion booleana invalida.'};Set-Variable -Name $item[1] -Value $value}
 }
 $parts=$settings.resolution.Split('x');if($wide -and [int]$parts[0]*9 -ne [int]$parts[1]*16){throw '16:9 nativo requiere una resolucion16:9.'}
@@ -81,18 +81,20 @@ try {
  WriteSetting 'display-size.txt' $settings.resolution
  WriteSetting 'native-widescreen.txt' $(if($wide){'1'}else{'0'})
  WriteSetting 'pause-on-focus-loss.txt' $(if($pause){'1'}else{'0'})
- WriteSetting 'show-fps.txt' $(if($fps){'1'}else{'0'})
+ WriteSetting 'keep-aspect-ratio.txt' $(if($keepAspect){'1'}else{'0'})
  WriteSetting 'window-mode.txt' $mode
  WriteSetting 'audio-volume-percent.txt' $volume
  if($PrepareOnly){@{prepared=$true;root=$root;data_root=$data;config_root=$config;opening=$movie;graphics_api=$api;logging_enabled=$logging;game_executed=$false}|ConvertTo-Json;return}
  if($logging){
  $run=Join-Path $logRoot (New-RboSessionName 'run' $core.version);[IO.Directory]::CreateDirectory($run)|Out-Null
  @{runtime_sha256=$core.hash;testing_sequence=$core.sequence;core_version=$core.version;source_commit=$core.commit;settings=$settings;data_root=$data;config_root=$config;scope='Personal portable base build; manual validation'}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'run-manifest.json') -Encoding UTF8
- (Get-RboDiagnosticContext $settings $core.hash $api $true $core.version)|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $run 'hardware-and-settings.json') -Encoding UTF8
  }
  $arguments=@('--live-menu','--backend','native','--data-root',('"'+$data+'"'),'--config-root',('"'+$config+'"'),'--dirty')
- $process=Invoke-RboSession -Executable $runtime -Arguments $arguments -WorkingDirectory $root -Logging $logging -StandardOutput $(if($logging){Join-Path $run 'native.json'}else{''}) -StandardError $(if($logging){Join-Path $run 'native-errors.log'}else{''})
+ $process=Invoke-RboSession -Executable $runtime -Arguments $arguments -WorkingDirectory $root -Logging $logging -StandardOutput $(if($logging){Join-Path $run 'native.json'}else{''}) -StandardError $(if($logging){Join-Path $run 'native-errors.log'}else{''}) -ContextArgs @($settings,$core.hash,$api,$true,$core.version) -SessionScript (Join-Path $PSScriptRoot 'session_process.ps1') -RunDirectory $(if($logging){$run}else{''})
  if($logging){@{native_exit_code=$process.ExitCode;termination=$(if($process.ExitCode -eq 0){'normal'}else{'unexpected'});visual_validation='pending user'}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $run 'completion.json') -Encoding UTF8
- $relative='UserData/Logs/'+(Split-Path -Leaf $run);[IO.File]::WriteAllText((Join-Path $store 'last-result.path'),$relative,$utf8)}
+ $archive=Join-Path $store 'logs.zip'
+ $resultPath=Complete-RboSessionArchive -RunDirectory $run -ArchivePath $archive
+ $relative=if($resultPath -eq $archive){'UserData/logs.zip'}else{'UserData/Logs/'+(Split-Path -Leaf $resultPath)}
+ [IO.File]::WriteAllText((Join-Path $store 'last-result.path'),$relative,$utf8)}
  exit $process.ExitCode
 }finally{if($process){$process.Dispose()};$lease.Dispose()}

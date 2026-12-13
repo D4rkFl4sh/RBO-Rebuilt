@@ -709,17 +709,38 @@ impl Memory {
         self.invalidate_texture_write(address);
         Ok(&mut self.regions[i].bytes[o..o + size])
     }
+    /// Read a scalar from a clean, single-region page in one lookup.
+    /// Shared pages, quarantine and mapping errors use the general reader.
+    #[inline]
+    fn read_scalar<const N: usize>(&self, address: u32) -> Result<[u8; N]> {
+        let page = address as usize >> 16;
+        if (address as usize & 0xffff) <= 0x10000 - N
+            && self.released_pages.get(page) == Some(&0)
+        {
+            if let Some(region) = self.page_regions.get(page)
+                .and_then(|&index| self.regions.get(index as usize))
+            {
+                if let Some(offset) = address.checked_sub(region.base) {
+                    let offset = offset as usize;
+                    if let Some(bytes) = region.bytes.get(offset..offset + N) {
+                        return Ok(bytes.try_into().unwrap());
+                    }
+                }
+            }
+        }
+        Ok(self.read(address, N)?.try_into().unwrap())
+    }
     #[inline]
     pub fn read8(&self, a: u32) -> Result<u8> {
         Ok(self.read(a, 1)?[0])
     }
     #[inline]
     pub fn read16(&self, a: u32) -> Result<u16> {
-        Ok(u16::from_le_bytes(self.read(a, 2)?.try_into().unwrap()))
+        Ok(u16::from_le_bytes(self.read_scalar(a)?))
     }
     #[inline]
     pub fn read32(&self, a: u32) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.read(a, 4)?.try_into().unwrap()))
+        Ok(u32::from_le_bytes(self.read_scalar(a)?))
     }
     #[inline]
     pub fn write8(&mut self, a: u32, v: u8) -> Result<()> {
