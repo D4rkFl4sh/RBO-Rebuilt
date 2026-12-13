@@ -42,12 +42,12 @@ There is **no public download**. Invited testers receive a Portable package priv
 ## Screenshots
 
 <p align="center">
-  <a href="docs/media/gameplay-stage2.png"><img src="docs/media/gameplay-stage2.png" width="48%" alt="A player character in a forest clearing"></a>
-  <a href="docs/media/gameplay-stage4.png"><img src="docs/media/gameplay-stage4.png" width="48%" alt="Ready prompt before an orc encounter in the forest"></a><br>
-  <a href="docs/media/tavern-menu.png"><img src="docs/media/tavern-menu.png" width="48%" alt="Play and character options in the tavern"></a>
-  <a href="docs/media/tavern-stats.png"><img src="docs/media/tavern-stats.png" width="48%" alt="Thief character distributing status points"></a>
+  <a href="docs/media/title-screen.png"><img src="docs/media/title-screen.png" width="48%" alt="Ragnarok Battle Offline title screen"></a>
+  <a href="docs/media/demonstration.png"><img src="docs/media/demonstration.png" width="48%" alt="Demonstration in Stage 1, Area 1"></a><br>
+  <a href="docs/media/magician-stats.png"><img src="docs/media/magician-stats.png" width="48%" alt="Magician distributing status points in the tavern"></a>
+  <a href="docs/media/stage1-area1.png"><img src="docs/media/stage1-area1.png" width="48%" alt="Magician in Stage 1, Area 1"></a>
 </p>
-<p align="center"><sub>Forest gameplay · Orc encounter · Tavern menu · Character stats<br>Open any screenshot to view it at full resolution.</sub></p>
+<p align="center"><sub>Title screen · Demonstration · Character stats · Stage 1 gameplay<br>Open any screenshot to view it at full resolution.</sub></p>
 
 ## Features
 
@@ -104,22 +104,6 @@ The [checkpoint record](docs/development/PROJECT_PROGRESS.json) predates the com
 The goal is to preserve 100% of the original experience while improving performance on modern hardware, supporting more graphics APIs and making future ports easier. **v0.7.0** targets full compatibility with the base game and all three expansions.
 
 After **v1.0.0**, the project may explore native localization tools, cosmetic mods, and online multiplayer with peer-to-peer connections, rollback netcode and lobbies for up to three players. Mods would be limited to cosmetic changes that preserve gameplay mechanics.
-
-## Contributors
-
-| 👤 [D4rkFl4sh](https://github.com/D4rkFl4sh) | 🤖 Codex |
-| --- | --- |
-| Project creator, director, code reviewer and maintainer | AI-assisted development, static recompilation, implementation and technical analysis |
-
-**RBO-Native is a vibe-coded project. AI handles the recompilation, while D4rkFl4sh reviews the code and directs the project.**
-
-## Languages
-
-<img src="https://dummyimage.com/16x16/dea584/dea584.png" width="76.594%" height="12" alt=""><img src="https://dummyimage.com/16x16/3572A5/3572A5.png" width="16.424%" height="12" alt=""><img src="https://dummyimage.com/16x16/012456/012456.png" width="6.532%" height="12" alt=""><img src="https://dummyimage.com/16x16/555555/555555.png" width="0.294%" height="12" alt=""><img src="https://dummyimage.com/16x16/1a5e9a/1a5e9a.png" width="0.077%" height="12" alt=""><img src="https://dummyimage.com/16x16/aace60/aace60.png" width="0.050%" height="12" alt=""><img src="https://dummyimage.com/16x16/DA3434/DA3434.png" width="0.022%" height="12" alt=""><img src="https://dummyimage.com/16x16/f34b7d/f34b7d.png" width="0.006%" height="12" alt="">
-
-<img src="https://dummyimage.com/16x16/dea584/dea584.png" width="10" height="10" alt=""> **Rust** 76.594% · <img src="https://dummyimage.com/16x16/3572A5/3572A5.png" width="10" height="10" alt=""> **Python** 16.424% · <img src="https://dummyimage.com/16x16/012456/012456.png" width="10" height="10" alt=""> **PowerShell** 6.532% · <img src="https://dummyimage.com/16x16/555555/555555.png" width="10" height="10" alt=""> **C** 0.294% · <img src="https://dummyimage.com/16x16/1a5e9a/1a5e9a.png" width="10" height="10" alt=""> **WGSL** 0.077% · <img src="https://dummyimage.com/16x16/aace60/aace60.png" width="10" height="10" alt=""> **HLSL** 0.050% · <img src="https://dummyimage.com/16x16/DA3434/DA3434.png" width="10" height="10" alt=""> **CMake** 0.022% · <img src="https://dummyimage.com/16x16/f34b7d/f34b7d.png" width="10" height="10" alt=""> **C++** 0.006%
-
-<sub>GitHub Linguist · December 12, 2026 · Share of source bytes in <a href="https://github.com/D4rkFl4sh/RBO-Native/tree/3eb6dc4">3eb6dc4</a>. Locally generated game code is excluded. Very small shares may be narrower than one pixel.</sub>
 
 ## Credits & Acknowledgements
 
