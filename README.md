@@ -124,4 +124,4 @@ RBO-Native's own redistributable code is available under the [MIT License](LICEN
 
 ---
 
-<p align="center"><strong>Made by D4rkFl4sh</strong></p>
+<p align="center"><strong></strong></p>
