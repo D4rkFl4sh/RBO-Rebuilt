@@ -178,4 +178,4 @@ Global share 7%. Current progress 63.5%.
 - Manual and automated findings are recorded in the [development changelog](CHANGELOG.md) and the [compatibility matrix](../compatibility/COMPATIBILITY_MATRIX.md). Raw tester logs remain private.
 - Linux, ARM64, localization tools, cosmetic modding, online multiplayer, P2P, rollback netcode and online lobbies are outside this score.
 - The 40% F0–F8 result is preserved in the [historical phases](PROJECT_PHASES.md). Its scope and scoring differ from the current model.
-- [PROJECT_PROGRESS.json](PROJECT_PROGRESS.json) contains the assessment. Run `python scripts/generate_development_status.py --check` to confirm derived files match.
+- [PROJECT_PROGRESS.json](PROJECT_PROGRESS.json) contains the assessment. The README uses this assessment for its progress indicators.
