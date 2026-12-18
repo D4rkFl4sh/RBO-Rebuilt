@@ -1,5 +1,5 @@
-<h1 align="center">RBO-Native</h1>
-<p align="center"><strong>Ragnarok Battle Offline — Native Recompilation</strong></p>
+<h1 align="center">RBO-Rebuilt</h1>
+<p align="center"><strong>Ragnarok Battle Offline — Rebuilt</strong></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/RUST-364154" alt="Rust">
@@ -21,19 +21,23 @@
   <a href="docs/media/cover.png"><img src="docs/media/cover.png" width="100%" alt="Ragnarok Battle Offline cover artwork"></a>
 </p>
 
-**RBO-Native** brings *Ragnarok Battle Offline* to modern Windows PCs through static recompilation. It translates the original game code ahead of time and rebuilds the services the game needs in **Rust**, the project's primary and long-term language. The goal is to preserve the feel of combat, timing and controls while improving compatibility, performance and presentation.
+**RBO-Rebuilt** brings *Ragnarok Battle Offline* to modern Windows PCs through static recompilation. It translates the original game code ahead of time and rebuilds the services the game needs in **Rust**, the project's primary and long-term language. The goal is to preserve the feel of combat, timing and controls while improving compatibility, performance and presentation.
 
 > [!NOTE]
 > **Independent Fan Project**<br>
-> RBO-Native is an unofficial, independent, non-commercial fan project. It is not affiliated with, endorsed by, or sponsored by Gravity, French-Bread, or the original game's developers and publishers.
+> RBO-Rebuilt is an unofficial, independent, non-commercial fan project. It is not affiliated with, endorsed by, or sponsored by Gravity, French-Bread, or the original game's developers and publishers.
 
 > [!IMPORTANT]
 > **Original Game Required**<br>
-> RBO-Native does not distribute original game files or assets. Users must provide their own supported copy of Ragnarok Battle Offline.
+> RBO-Rebuilt does not distribute original game files or assets. Users must provide their own supported copy of Ragnarok Battle Offline.
 
 > [!WARNING]
 > **Work in Progress**<br>
 > A maintainer has completed the base campaign through the credits. This development build still has crashes, graphics issues and performance drops. Back up your saves before testing.
+
+## Support
+
+If you would like to support the maintainer, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
 
 ## Download
 
@@ -116,8 +120,8 @@ Thanks to French-Bread and the original creators of *Ragnarok Battle Offline* fo
 
 Two Rust projects informed the technical approach. These credits acknowledge research and design inspiration without implying code reuse.
 
-- **[Theseus](https://github.com/evmar/theseus)** translates DOS and Win32 executables. Comparing its register flags and floating-point results against reference cases helped define RBO-Native's CPU accuracy checks.
-- **[Overbright](https://github.com/j0braun/overbright)** reimplements *Need for Speed: Underground 2* in Rust. Its documentation of timing and intentional behavior changes informed how RBO-Native tracks differences from the original.
+- **[Theseus](https://github.com/evmar/theseus)** translates DOS and Win32 executables. Comparing its register flags and floating-point results against reference cases helped define RBO-Rebuilt's CPU accuracy checks.
+- **[Overbright](https://github.com/j0braun/overbright)** reimplements *Need for Speed: Underground 2* in Rust. Its documentation of timing and intentional behavior changes informed how RBO-Rebuilt tracks differences from the original.
 
 ## Documentation
 
@@ -125,7 +129,7 @@ Two Rust projects informed the technical approach. These credits acknowledge res
 
 ## License
 
-RBO-Native's own redistributable code is available under the [MIT License](LICENSE). The license does not cover original game assets, artwork, music, sound effects, trademarks or game data. These remain the property of their respective owners.
+RBO-Rebuilt's own redistributable code is available under the [MIT License](LICENSE). The license does not cover original game assets, artwork, music, sound effects, trademarks or game data. These remain the property of their respective owners.
 
 ---
 
