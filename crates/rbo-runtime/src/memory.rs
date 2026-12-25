@@ -3,6 +3,7 @@ use crate::Result;
 pub const TEXTURE_LOCK_SHADOW: u32 = 0x7c000000;
 pub const MAX_TEXTURE_LOCK_BYTES: usize = 8 * 1024 * 1024;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 
 const PAGE_EMPTY: u32 = u32::MAX;
@@ -20,6 +21,132 @@ pub struct Region {
     pub name: String,
     pub permission: Permission,
     bytes: Vec<u8>,
+    snapshot_pages: Option<TrackedPages>,
+}
+
+const SNAPSHOT_PAGE_BYTES: usize = 4096;
+const SNAPSHOT_PAGES_PER_GROUP: usize = 64;
+type SnapshotPage = Arc<[u8]>;
+type PageTable = Arc<PageTableData>;
+
+#[derive(Debug, Clone)]
+struct SnapshotGroup {
+    pages: Vec<SnapshotPage>,
+    digest: std::sync::OnceLock<[u8; 32]>,
+}
+
+impl SnapshotGroup {
+    fn digest(&self) -> &[u8; 32] {
+        use sha2::Digest;
+        self.digest.get_or_init(|| {
+            let mut hash = sha2::Sha256::new();
+            for page in &self.pages { hash.update(page); }
+            hash.finalize().into()
+        })
+    }
+}
+
+// Copy only the top-level references and changed 64-page groups when an
+// older snapshot still owns the table. A large guest heap no longer incurs
+// a reference-count operation for every page on every capture.
+#[derive(Debug, Clone)]
+struct PageTableData {
+    groups: Vec<Arc<SnapshotGroup>>,
+    length: usize,
+}
+impl PageTableData {
+    fn from_bytes(bytes: &[u8], transfer: &mut SnapshotTransfer) -> Self {
+        let groups = bytes.chunks(SNAPSHOT_PAGE_BYTES * SNAPSHOT_PAGES_PER_GROUP)
+            .map(|group| Arc::new(SnapshotGroup {
+                pages: group.chunks(SNAPSHOT_PAGE_BYTES).map(|page| {
+                    transfer.record(page.len());
+                    Arc::from(page)
+                }).collect(),
+                digest: Default::default(),
+            }))
+            .collect();
+        Self { groups, length: bytes.len().div_ceil(SNAPSHOT_PAGE_BYTES) }
+    }
+    fn len(&self) -> usize { self.length }
+    fn page(&self, index: usize) -> &SnapshotPage {
+        &self.groups[index / SNAPSHOT_PAGES_PER_GROUP].pages[index % SNAPSHOT_PAGES_PER_GROUP]
+    }
+    fn replace(&mut self, index: usize, page: SnapshotPage) {
+        let group = Arc::make_mut(&mut self.groups[index / SNAPSHOT_PAGES_PER_GROUP]);
+        group.pages[index % SNAPSHOT_PAGES_PER_GROUP] = page;
+        group.digest.take();
+    }
+    fn iter(&self) -> impl Iterator<Item = &SnapshotPage> {
+        self.groups.iter().flat_map(|group| group.pages.iter())
+    }
+}
+
+#[derive(Debug)]
+struct TrackedPages {
+    pages: PageTable,
+    dirty_flags: Vec<bool>,
+    dirty: Vec<usize>,
+}
+
+impl TrackedPages {
+    fn clean(pages: PageTable) -> Self {
+        Self { dirty_flags: vec![false; pages.len()], pages, dirty: Vec::new() }
+    }
+    fn mark(&mut self, offset: usize, length: usize) {
+        if length == 0 { return; }
+        for page in offset / SNAPSHOT_PAGE_BYTES..=(offset + length - 1) / SNAPSHOT_PAGE_BYTES {
+            if !self.dirty_flags[page] {
+                self.dirty_flags[page] = true;
+                self.dirty.push(page);
+            }
+        }
+    }
+    fn clear_dirty(&mut self) {
+        for page in self.dirty.drain(..) {
+            self.dirty_flags[page] = false;
+        }
+    }
+}
+
+/// Payload copied in one snapshot operation. Metadata and shared page-table
+/// references are excluded from the guest byte payload counts.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SnapshotTransfer {
+    pub pages: usize,
+    pub bytes: usize,
+}
+impl SnapshotTransfer {
+    fn record(&mut self, bytes: usize) {
+        self.pages += 1;
+        self.bytes += bytes;
+    }
+}
+
+impl Region {
+    #[inline]
+    fn mark_snapshot_dirty(&mut self, offset: usize, length: usize) {
+        if let Some(tracked) = &mut self.snapshot_pages {
+            tracked.mark(offset, length);
+        }
+    }
+
+    fn capture_pages(&mut self, transfer: &mut SnapshotTransfer) -> PageTable {
+        let tracked = self.snapshot_pages.get_or_insert_with(|| {
+            TrackedPages::clean(Arc::new(PageTableData::from_bytes(&self.bytes, transfer)))
+        });
+        for &index in &tracked.dirty {
+            let start = index * SNAPSHOT_PAGE_BYTES;
+            let end = (start + SNAPSHOT_PAGE_BYTES).min(self.bytes.len());
+            let bytes = &self.bytes[start..end];
+            // A marked store may have written the original value again.
+            if tracked.pages.page(index).as_ref() != bytes {
+                Arc::make_mut(&mut tracked.pages).replace(index, Arc::from(bytes));
+                transfer.record(bytes.len());
+            }
+        }
+        tracked.clear_dirty();
+        tracked.pages.clone()
+    }
 }
 
 // Atlas locks often replace just a few rows. Reuse SHA-256 chaining states
@@ -93,7 +220,288 @@ pub struct Memory {
     released_pages: Vec<u8>,
 }
 
+/// In-process snapshots share immutable pages across captures.
+pub(crate) struct MemorySnapshot {
+    worker_slots: u16,
+    regions: Vec<SnapshotRegion>,
+    released: Vec<(u32, u32)>,
+    total: usize,
+    transfer: SnapshotTransfer,
+}
+
+struct SnapshotRegion {
+    base: u32,
+    name: String,
+    permission: Permission,
+    length: usize,
+    pages: PageTable,
+}
+
+impl SnapshotRegion {
+    fn matches(&self, region: &Region) -> bool {
+        self.base == region.base && self.length == region.bytes.len()
+            && self.permission == region.permission && self.name == region.name
+    }
+    fn create_region(&self, transfer: &mut SnapshotTransfer) -> Result<Region> {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(self.length).map_err(|e| e.to_string())?;
+        for page in self.pages.iter() {
+            bytes.extend_from_slice(page);
+            transfer.record(page.len());
+        }
+        Ok(Region {
+            base: self.base, name: self.name.clone(), permission: self.permission,
+            bytes, snapshot_pages: Some(TrackedPages::clean(self.pages.clone())),
+        })
+    }
+    fn restore_matching(&self, region: &mut Region, transfer: &mut SnapshotTransfer) {
+        debug_assert!(self.matches(region));
+        if let Some(tracked) = &mut region.snapshot_pages {
+            // Unsaved stores must be restored even when the retained table
+            // is identical. Skip shared groups when comparing history.
+            for &index in &tracked.dirty {
+                self.restore_page(index, &mut region.bytes, transfer);
+            }
+            if !Arc::ptr_eq(&tracked.pages, &self.pages) {
+                for (group_index, (live, saved)) in tracked.pages.groups.iter()
+                    .zip(&self.pages.groups).enumerate()
+                {
+                    if Arc::ptr_eq(live, saved) { continue; }
+                    for (offset, (live_page, saved_page)) in live.pages.iter().zip(saved.pages.iter()).enumerate() {
+                        if !Arc::ptr_eq(live_page, saved_page) {
+                            self.restore_page(group_index * SNAPSHOT_PAGES_PER_GROUP + offset,
+                                &mut region.bytes, transfer);
+                        }
+                    }
+                }
+            }
+            tracked.clear_dirty();
+            tracked.pages = self.pages.clone();
+        } else {
+            for index in 0..self.pages.len() {
+                self.restore_page(index, &mut region.bytes, transfer);
+            }
+            region.snapshot_pages = Some(TrackedPages::clean(self.pages.clone()));
+        }
+    }
+    fn restore_page(&self, index: usize, bytes: &mut [u8], transfer: &mut SnapshotTransfer) {
+        let page = self.pages.page(index);
+        let start = index * SNAPSHOT_PAGE_BYTES;
+        let destination = &mut bytes[start..start + page.len()];
+        if destination != page.as_ref() {
+            destination.copy_from_slice(page);
+            transfer.record(page.len());
+        }
+    }
+}
+
+impl MemorySnapshot {
+    pub(crate) fn update_hash(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+        hash.update((self.regions.len() as u64).to_le_bytes());
+        for region in &self.regions {
+            hash.update(region.base.to_le_bytes());
+            hash.update([u8::from(region.permission == Permission::ReadWrite)]);
+            hash.update((region.name.len() as u64).to_le_bytes());
+            hash.update(region.name.as_bytes());
+            hash.update((region.length as u64).to_le_bytes());
+            // Immutable groups retain their digest across snapshot and
+            // rollback history. Only changed groups must be hashed again.
+            for group in &region.pages.groups {
+                hash.update(group.digest());
+            }
+        }
+        hash.update((self.released.len() as u64).to_le_bytes());
+        for (address, length) in &self.released {
+            hash.update(address.to_le_bytes());
+            hash.update(length.to_le_bytes());
+        }
+    }
+
+    /// Digest region contents using the already-cached page-group hashes.
+    /// No guest bytes, region names or local filesystem paths leave the owner.
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn checkpoint_regions(&self) -> Vec<(u32, u64, [u8; 32])> {
+        self.regions.iter().flat_map(|region| {
+            region.pages.groups.iter().enumerate().map(move |(index, group)| {
+                let offset = index * SNAPSHOT_PAGE_BYTES * SNAPSHOT_PAGES_PER_GROUP;
+                let length = (region.length - offset)
+                    .min(SNAPSHOT_PAGE_BYTES * SNAPSHOT_PAGES_PER_GROUP);
+                (region.base + offset as u32, length as u64, *group.digest())
+            })
+        }).take(1024).collect()
+    }
+
+    /// Hash bounded spans of a captured region for divergence diagnosis.
+    /// Never expose source bytes through the checkpoint protocol.
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn checkpoint_span_hashes(&self, base: u32, length: u32, chunk: usize) -> Result<Vec<[u8; 16]>> {
+        use sha2::Digest;
+        if length == 0 || length as usize > SNAPSHOT_PAGE_BYTES * SNAPSHOT_PAGES_PER_GROUP
+            || !matches!(chunk, 4 | 16 | SNAPSHOT_PAGE_BYTES) {
+            return Err("Invalid checkpoint diagnostic span".into());
+        }
+        let end = u64::from(base) + u64::from(length);
+        let region = self.regions.iter().find(|region| base >= region.base
+            && end <= u64::from(region.base) + region.length as u64)
+            .ok_or("Unknown checkpoint diagnostic span")?;
+        let offset = (base - region.base) as usize;
+        if offset % chunk != 0 { return Err("Unaligned checkpoint diagnostic span".into()); }
+        let mut hashes = Vec::with_capacity((length as usize).div_ceil(chunk));
+        let end = offset + length as usize;
+        for position in (offset..end).step_by(chunk) {
+            let page = region.pages.page(position / SNAPSHOT_PAGE_BYTES);
+            let start = position % SNAPSHOT_PAGE_BYTES;
+            let count = (end - position).min(chunk);
+            let digest = sha2::Sha256::digest(&page[start..start + count]);
+            hashes.push(digest[..16].try_into().unwrap());
+        }
+        Ok(hashes)
+    }
+
+    /// Local-only aligned candidate references in the original writable image.
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn checkpoint_image_references(&self, pointer: u32) -> Vec<u32> {
+        let target = pointer.to_le_bytes();
+        let mut references = Vec::new();
+        for region in &self.regions {
+            if region.base < 0x00400000 || region.base >= 0x03000000 || region.permission != Permission::ReadWrite {
+                continue;
+            }
+            for (page_index, page) in region.pages.iter().enumerate() {
+                for (word_index, word) in page.chunks_exact(4).enumerate() {
+                    if word == target {
+                        references.push(region.base + (page_index * SNAPSHOT_PAGE_BYTES + word_index * 4) as u32);
+                        if references.len() == 16 { return references; }
+                    }
+                }
+            }
+        }
+        references
+    }
+
+    pub(crate) fn bytes(&self) -> usize { self.total }
+    pub(crate) fn worker_slots(&self) -> u16 { self.worker_slots }
+    pub(crate) fn transfer(&self) -> SnapshotTransfer { self.transfer }
+}
+
 impl Memory {
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn rollback_shadow_layout(&self) -> (Option<usize>, std::collections::BTreeMap<u32,usize>) {
+        let mut texture=None; let mut audio=std::collections::BTreeMap::new();
+        for region in &self.regions {
+            if region.name == "rollback texture lock shadow" { texture=Some(region.bytes.len()); }
+            if region.name == "rollback audio lock shadow" { audio.insert(region.base,region.bytes.len()); }
+        }
+        (texture,audio)
+    }
+    pub(crate) fn check_isolated_snapshot_boundary(&self) -> Result<()> {
+        self.check_owned_snapshot_boundary(0)
+    }
+
+    /// A cooperative execution owner must account for every worker stack
+    /// and TEB. Native texture/audio leases cannot be copied safely.
+    pub(crate) fn check_owned_snapshot_boundary(&self, worker_slots: u16) -> Result<()> {
+        if self.local_texture.is_some() || self.regions.iter().any(|region|
+            (region.base == TEXTURE_LOCK_SHADOW && region.name != "rollback texture lock shadow") || region.name == "host audio lock shadow")
+        {
+            return Err("Snapshot requires a guest without active native leases".into());
+        }
+        let mut stacks = 0u16;
+        let mut tebs = 0u16;
+        for region in &self.regions {
+            let (base, stride, size, mask) = match region.name.as_str() {
+                "thread stack" => (0x60000000, 0x20000, 0x10000, &mut stacks),
+                "thread TEB" => (0x68000000, 0x2000, 0x1000, &mut tebs),
+                _ => continue,
+            };
+            let delta = region.base.checked_sub(base).ok_or("Invalid worker mapping")?;
+            if delta % stride != 0 || delta / stride >= 16 || region.bytes.len() != size
+                || region.permission != Permission::ReadWrite
+            {
+                return Err("Invalid worker mapping".into());
+            }
+            *mask |= 1 << (delta / stride);
+        }
+        if stacks != worker_slots || tebs != worker_slots {
+            return Err("Snapshot worker mappings differ from the execution owner".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn capture_isolated_snapshot(&mut self, maximum_bytes: usize) -> Result<MemorySnapshot> {
+        self.check_isolated_snapshot_boundary()?;
+        self.capture_owned_snapshot(maximum_bytes, 0)
+    }
+
+    pub(crate) fn capture_owned_snapshot(&mut self, maximum_bytes: usize, worker_slots: u16) -> Result<MemorySnapshot> {
+        if self.total > maximum_bytes {
+            return Err("Snapshot exceeds configured memory budget".into());
+        }
+        self.check_owned_snapshot_boundary(worker_slots)?;
+        let mut transfer = SnapshotTransfer::default();
+        let regions = self.regions.iter_mut().map(|region| {
+            let pages = region.capture_pages(&mut transfer);
+            SnapshotRegion { base: region.base, name: region.name.clone(),
+                permission: region.permission, length: region.bytes.len(), pages }
+        }).collect();
+        Ok(MemorySnapshot {
+            worker_slots,
+            regions,
+            released: self.released.clone(),
+            total: self.total,
+            transfer,
+        })
+    }
+
+    pub(crate) fn restore_isolated_snapshot(&mut self, snapshot: &MemorySnapshot) -> Result<SnapshotTransfer> {
+        if snapshot.worker_slots != 0 {
+            return Err("Isolated restore cannot install worker mappings".into());
+        }
+        self.restore_owned_snapshot(snapshot, 0)
+    }
+
+    pub(crate) fn restore_owned_snapshot(&mut self, snapshot: &MemorySnapshot, current_worker_slots: u16) -> Result<SnapshotTransfer> {
+        self.check_owned_snapshot_boundary(current_worker_slots)?;
+        let mut transfer = SnapshotTransfer::default();
+        let same_layout = self.regions.len() == snapshot.regions.len()
+            && snapshot.regions.iter().zip(&self.regions).all(|(saved, live)| saved.matches(live));
+        if same_layout {
+            for (saved, live) in snapshot.regions.iter().zip(&mut self.regions) {
+                saved.restore_matching(live, &mut transfer);
+            }
+        } else {
+            // Prepare only newly required mappings before changing existing
+            // ones. Retain matching regions even if another mapping changed.
+            let mut replacements = Vec::with_capacity(snapshot.regions.len());
+            for saved in &snapshot.regions {
+                let existing = self.regions.binary_search_by_key(&saved.base, |r| r.base)
+                    .ok().is_some_and(|index| saved.matches(&self.regions[index]));
+                replacements.push(if existing { None } else { Some(saved.create_region(&mut transfer)?) });
+            }
+            let mut previous: std::collections::BTreeMap<_, _> =
+                std::mem::take(&mut self.regions).into_iter().map(|r| (r.base, r)).collect();
+            self.regions = snapshot.regions.iter().zip(replacements).map(|(saved, new)| {
+                if let Some(region) = new { return region; }
+                let mut region = previous.remove(&saved.base).expect("prechecked snapshot region");
+                saved.restore_matching(&mut region, &mut transfer);
+                region
+            }).collect();
+            self.reindex();
+        }
+        self.total = snapshot.total;
+        if self.released != snapshot.released {
+            self.released = snapshot.released.clone();
+            self.released_pages.clear();
+            for (address, size) in snapshot.released.iter().copied() {
+                self.mark_released_pages(address, size);
+            }
+        }
+        self.texture_sha.take();
+        self.texture_prefix = Default::default();
+        Ok(transfer)
+    }
+
     /// Attempt a whole-span RAM copy. On any failed precondition, leave memory
     /// untouched so the caller can retain precise per-iteration fault effects.
     pub(crate) fn try_copy_disjoint(&mut self, source: u32, destination: u32, bytes: u32) -> bool {
@@ -114,6 +522,7 @@ impl Memory {
             return false;
         }
         self.invalidate_texture_write(destination);
+        self.regions[di].mark_snapshot_dirty(doff, len);
         if si == di {
             self.regions[si].bytes.copy_within(so..so + len, doff);
         } else if si < di {
@@ -141,6 +550,7 @@ impl Memory {
             return false;
         }
         self.invalidate_texture_write(destination);
+        self.regions[i].mark_snapshot_dirty(o, bytes as usize);
         let dest = &mut self.regions[i].bytes[o..o + bytes as usize];
         if pattern.len() == 1 {
             dest.fill(pattern[0]);
@@ -228,6 +638,7 @@ impl Memory {
             name: name.into(),
             permission,
             bytes,
+            snapshot_pages: None,
         });
         if base == TEXTURE_LOCK_SHADOW {
             self.local_texture = None;
@@ -433,6 +844,20 @@ impl Memory {
             bytes,
         )
     }
+    /// A logical texture shadow owned by rollback can be snapshotted.
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn map_rollback_texture_lock(&mut self, bytes: &[u8]) -> Result<()> {
+        if bytes.is_empty() || bytes.len() > MAX_TEXTURE_LOCK_BYTES { return Err("Invalid rollback texture lock size".into()); }
+        self.map(TEXTURE_LOCK_SHADOW, bytes.len() as u32, Permission::ReadWrite, "rollback texture lock shadow", bytes)
+    }
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn lease_rollback_audio_lock(&mut self, bytes: &[u8]) -> Result<u32> {
+        self.lease_audio_lock_named(bytes, "rollback audio lock shadow")
+    }
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn unmap_rollback_audio_lock(&mut self, base: u32, bytes: u32) -> Result<()> {
+        self.unmap_audio_lock_named(base, bytes, "rollback audio lock shadow")
+    }
     /// Opt in only for a live in-process texture. Failed/nested locks
     /// cannot change the owner of an existing mapping.
     pub fn map_local_texture_lock(&mut self, object: u32, bytes: &[u8]) -> Result<()> {
@@ -504,7 +929,7 @@ impl Memory {
     fn texture_lock_index(&self) -> Option<usize> {
         let i = self.regions.binary_search_by_key(&TEXTURE_LOCK_SHADOW, |r| r.base).ok()?;
         let r = &self.regions[i];
-        (r.name == "host texture lock shadow" && r.permission == Permission::ReadWrite).then_some(i)
+        (matches!(r.name.as_str(), "host texture lock shadow" | "rollback texture lock shadow") && r.permission == Permission::ReadWrite).then_some(i)
     }
     pub fn unmap_texture_lock(&mut self, bytes: u32) -> Result<()> {
         let index = self.texture_lock_index()
@@ -537,6 +962,9 @@ impl Memory {
     }
     /// Each outstanding native buffer Lock gets a separate, bounded lease.
     pub fn lease_audio_lock(&mut self, bytes: &[u8]) -> Result<u32> {
+        self.lease_audio_lock_named(bytes, "host audio lock shadow")
+    }
+    fn lease_audio_lock_named(&mut self, bytes: &[u8], name: &str) -> Result<u32> {
         if bytes.is_empty() || bytes.len() > crate::audio::MAX_BUFFER_BYTES as usize {
             return Err("Invalid audio shadow length".into());
         }
@@ -552,7 +980,7 @@ impl Memory {
                 base,
                 bytes.len() as u32,
                 Permission::ReadWrite,
-                "host audio lock shadow",
+                name,
                 bytes,
             )?;
             return Ok(base);
@@ -560,6 +988,9 @@ impl Memory {
         Err("Concurrent audio shadow capacity exhausted".into())
     }
     pub fn unmap_audio_lock_at(&mut self, base: u32, bytes: u32) -> Result<()> {
+        self.unmap_audio_lock_named(base, bytes, "host audio lock shadow")
+    }
+    fn unmap_audio_lock_named(&mut self, base: u32, bytes: u32, name: &str) -> Result<()> {
         if base < crate::audio::LOCK_SHADOW
             || base >= TEXTURE_LOCK_SHADOW
             || (base - crate::audio::LOCK_SHADOW) % crate::audio::MAX_BUFFER_BYTES != 0
@@ -572,7 +1003,7 @@ impl Memory {
             .position(|r| {
                 r.base == base
                     && r.bytes.len() == bytes as usize
-                    && r.name == "host audio lock shadow"
+                    && r.name == name
                     && r.permission == Permission::ReadWrite
             })
             .ok_or("Not the exact audio lock shadow")?;
@@ -608,6 +1039,29 @@ impl Memory {
         }
         Ok(())
     }
+    /// At an agreed multiplayer scene boundary, remove stale bytes of
+    /// released allocations. These spans are already inaccessible to guest
+    /// code; the next lifetime starts from deterministic zero storage.
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn clear_released_at_online_start(&mut self) -> Result<usize> {
+        let mut cleared = 0;
+        for (address, length) in self.released.clone() {
+            let end = u64::from(address) + u64::from(length);
+            let (index, offset) = self.locate_region_slow(address, length as usize, end)?;
+            let region = &mut self.regions[index];
+            if region.permission != Permission::ReadWrite {
+                return Err("Released allocation in read-only memory".into());
+            }
+            let bytes = &mut region.bytes[offset..offset + length as usize];
+            if bytes.iter().any(|&byte| byte != 0) {
+                bytes.fill(0);
+                region.mark_snapshot_dirty(offset, length as usize);
+                cleared += length as usize;
+            }
+        }
+        Ok(cleared)
+    }
+
     /// Allocator-only transition to a new lifetime. Require the entire span to
     /// be quarantined, including adjacent frees, before removing any protection.
     /// Bytes remain unspecified until the new owner initializes them.
@@ -692,6 +1146,8 @@ impl Memory {
         if ra.permission != Permission::ReadWrite || rb.permission != Permission::ReadWrite {
             return None;
         }
+        ra.mark_snapshot_dirty(x, first.1);
+        rb.mark_snapshot_dirty(y, second.1);
         Some((&mut ra.bytes[x..x+first.1], &mut rb.bytes[y..y+second.1]))
     }
 
@@ -707,19 +1163,41 @@ impl Memory {
             ));
         }
         self.invalidate_texture_write(address);
+        self.regions[i].mark_snapshot_dirty(o, size);
         Ok(&mut self.regions[i].bytes[o..o + size])
+    }
+    /// Read a scalar from a clean, single-region page in one lookup.
+    /// Shared pages, quarantine and mapping errors use the general reader.
+    #[inline]
+    fn read_scalar<const N: usize>(&self, address: u32) -> Result<[u8; N]> {
+        let page = address as usize >> 16;
+        if (address as usize & 0xffff) <= 0x10000 - N
+            && (self.released.is_empty() || self.released_pages.get(page) == Some(&0))
+        {
+            if let Some(region) = self.page_regions.get(page)
+                .and_then(|&index| self.regions.get(index as usize))
+            {
+                if let Some(offset) = address.checked_sub(region.base) {
+                    let offset = offset as usize;
+                    if let Some(bytes) = region.bytes.get(offset..offset + N) {
+                        return Ok(bytes.try_into().unwrap());
+                    }
+                }
+            }
+        }
+        Ok(self.read(address, N)?.try_into().unwrap())
     }
     #[inline]
     pub fn read8(&self, a: u32) -> Result<u8> {
-        Ok(self.read(a, 1)?[0])
+        Ok(self.read_scalar::<1>(a)?[0])
     }
     #[inline]
     pub fn read16(&self, a: u32) -> Result<u16> {
-        Ok(u16::from_le_bytes(self.read(a, 2)?.try_into().unwrap()))
+        Ok(u16::from_le_bytes(self.read_scalar(a)?))
     }
     #[inline]
     pub fn read32(&self, a: u32) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.read(a, 4)?.try_into().unwrap()))
+        Ok(u32::from_le_bytes(self.read_scalar(a)?))
     }
     #[inline]
     pub fn write8(&mut self, a: u32, v: u8) -> Result<()> {
@@ -753,6 +1231,78 @@ impl Memory {
 #[cfg(test)]
 mod indexed_lookup_tests {
     use super::*;
+    #[cfg(feature = "online-experiment")]
+    #[test]
+    fn online_start_clears_only_released_bytes() {
+        let mut memory = Memory::default();
+        memory.map(0x1000, 64, Permission::ReadWrite, "heap", &[9; 64]).unwrap();
+        memory.release_range(0x1010, 16).unwrap();
+        assert_eq!(memory.clear_released_at_online_start().unwrap(), 16);
+        assert!(memory.read(0x1010, 16).is_err());
+        assert_eq!(memory.read(0x1000, 16).unwrap(), &[9; 16]);
+        assert_eq!(memory.read(0x1020, 32).unwrap(), &[9; 32]);
+        memory.reactivate_range(0x1010, 16).unwrap();
+        assert_eq!(memory.read(0x1010, 16).unwrap(), &[0; 16]);
+    }
+
+    #[test]
+    fn snapshot_group_hashes_are_shared_and_invalidated_on_write() {
+        use sha2::{Digest, Sha256};
+        let hash = |snapshot: &MemorySnapshot| {
+            let mut value = Sha256::new();
+            snapshot.update_hash(&mut value);
+            <[u8; 32]>::from(value.finalize())
+        };
+        let mut memory = Memory::default();
+        let size = SNAPSHOT_PAGE_BYTES * SNAPSHOT_PAGES_PER_GROUP * 2;
+        memory.map(0x10000, size as u32, Permission::ReadWrite, "hash fixture", &[]).unwrap();
+        let baseline = memory.capture_isolated_snapshot(size).unwrap();
+        let original = hash(&baseline);
+        memory.write8(0x10000, 7).unwrap();
+        let changed = memory.capture_isolated_snapshot(size).unwrap();
+        assert!(Arc::ptr_eq(&baseline.regions[0].pages.groups[1], &changed.regions[0].pages.groups[1]));
+        assert!(changed.regions[0].pages.groups[0].digest.get().is_none());
+        assert_ne!(hash(&changed), original);
+        memory.restore_isolated_snapshot(&baseline).unwrap();
+        assert_eq!(hash(&memory.capture_isolated_snapshot(size).unwrap()), original);
+        assert_ne!(hash(&changed), original);
+    }
+
+    #[test]
+    fn incremental_snapshots_track_all_write_paths_and_mapping_changes() {
+        let mut memory = Memory::default();
+        memory.map(0x10000, 0x3000, Permission::ReadWrite, "first", &[]).unwrap();
+        memory.map(0x20000, 0x2000, Permission::ReadWrite, "second", &[]).unwrap();
+        let baseline = memory.capture_isolated_snapshot(0x10000).unwrap();
+        assert_eq!(baseline.transfer(), SnapshotTransfer {pages: 5, bytes: 0x5000});
+        let unchanged = memory.capture_isolated_snapshot(0x10000).unwrap();
+        assert_eq!(unchanged.transfer(), SnapshotTransfer::default());
+        memory.write32(0x10ffe, 0x11223344).unwrap();
+        assert!(memory.try_fill_pattern(0x12000, 16, &[0x12, 0x34]));
+        assert!(memory.try_copy_disjoint(0x12000, 0x20000, 16));
+        let (a, b) = memory.distinct_write_spans((0x10000, 1), (0x21000, 1)).unwrap();
+        a[0] = 0x77;
+        b[0] = 0x88;
+        let changed = memory.capture_isolated_snapshot(0x10000).unwrap();
+        assert_eq!(changed.transfer(), SnapshotTransfer {pages: 5, bytes: 0x5000});
+        memory.write8(0x10000, 0x77).unwrap();
+        assert_eq!(memory.capture_isolated_snapshot(0x10000).unwrap().transfer(), SnapshotTransfer::default());
+        memory.write8(0x10000, 0x99).unwrap();
+        // A dirty page that has not yet been captured must still be restored.
+        assert_eq!(memory.restore_isolated_snapshot(&changed).unwrap().pages, 1);
+        assert_eq!(memory.read8(0x10000).unwrap(), 0x77);
+        memory.map(0x30000, 0x1000, Permission::ReadOnly, "new mapping", &[0x42]).unwrap();
+        let grown = memory.capture_isolated_snapshot(0x10000).unwrap();
+        assert_eq!(grown.transfer(), SnapshotTransfer {pages: 1, bytes: 0x1000});
+        assert_eq!(memory.restore_isolated_snapshot(&baseline).unwrap().pages, 5);
+        assert!(memory.read8(0x30000).is_err());
+        assert_eq!(memory.read32(0x10ffe).unwrap(), 0);
+        assert_eq!(memory.restore_isolated_snapshot(&grown).unwrap().pages, 6);
+        assert_eq!(memory.read32(0x10ffe).unwrap(), 0x11223344);
+        assert_eq!(memory.read8(0x21000).unwrap(), 0x88);
+        assert_eq!(memory.read8(0x30000).unwrap(), 0x42);
+        assert!(memory.write8(0x30000, 0).is_err());
+    }
     fn compare(m: &mut Memory) {
         for address in [
             0xfff,

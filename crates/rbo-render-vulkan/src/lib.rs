@@ -30,7 +30,7 @@ impl Context {
     pub fn new() -> Result<Self> {
         // Vulkan's installed loader is supplied by the graphics driver.
         let entry = unsafe { Entry::load() }.map_err(|e| e.to_string())?;
-        let name = CString::new("RBO-Native").unwrap();
+        let name = CString::new("RBO-Rebuilt").unwrap();
         let app = vk::ApplicationInfo::default()
             .application_name(&name)
             .api_version(vk::API_VERSION_1_0);

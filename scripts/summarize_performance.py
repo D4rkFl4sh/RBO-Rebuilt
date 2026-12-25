@@ -1,10 +1,75 @@
 """Summarize bounded native measurements; no gameplay inference or log mutation."""
 from __future__ import annotations
 import argparse
+import io
 import json
 import math
 from collections import defaultdict
 from pathlib import Path
+from zipfile import ZipFile
+
+
+
+def online_fields(tokens):
+    """Parse scalar diagnostic fields without treating absent metrics as zero."""
+    fields = {}
+    for token in tokens:
+        key, value = token.split("=", 1)
+        if not value:
+            raise ValueError("Empty online measurement")
+        if key.endswith("_hash"):
+            fields[key] = value
+            continue
+        if value in ("na", "None"):
+            fields[key] = None
+            continue
+        if value in ("true", "false"):
+            fields[key] = value == "true"
+            continue
+        try:
+            fields[key] = int(value)
+        except ValueError:
+            try:
+                number = float(value)
+                if not math.isfinite(number):
+                    raise ValueError("Invalid online measurement")
+                fields[key] = number
+            except ValueError:
+                fields[key] = value
+    return fields
+
+
+def summarize_online(records):
+    if not records:
+        return None
+    peers = defaultdict(list)
+    for row in records.get("network", []):
+        if isinstance(row.get("ping_ms"), (int, float)) and "peer_slot" in row:
+            peers[row["peer_slot"]].append(row)
+    peer_summary = []
+    for slot, samples in sorted(peers.items()):
+        ping = [row["ping_ms"] for row in samples]
+        peer_summary.append(dict(
+            peer_slot=slot, samples=len(ping), ping_min_ms=min(ping),
+            ping_mean_ms=sum(ping)/len(ping), ping_max_ms=max(ping),
+            rtt_jitter_last_ms=samples[-1].get("rtt_jitter_ms"),
+            max_send_queue=max(row.get("send_queue", 0) for row in samples),
+        ))
+    pacing = records.get("pacing", [])
+    return dict(
+        started=records.get("started", [None])[-1],
+        summary=records.get("summary", [None])[-1],
+        last_pacing=pacing[-1] if pacing else None,
+        pacing=pacing, rollback=records.get("rollback", []),
+        presentation=records.get("presentation", []), clock=records.get("clock", []),
+        network=records.get("network", []), peer_summary=peer_summary,
+        batches=records.get("batch", []), network_events=records.get("network_event", []),
+        checkpoint_agreement=records.get("checkpoint_agreement", []),
+        checkpoint_components=records.get("checkpoint_component", []),
+        checkpoint_regions=records.get("checkpoint_region", []),
+        checkpoint_region_counts=records.get("checkpoint_regions", []),
+        errors=records.get("error", []),
+    )
 
 
 def summarize(lines):
@@ -26,7 +91,29 @@ def summarize(lines):
     area_windows = {}
     area_finals = {}
     low_fps, low_aps, area_lows = {}, {}, {}
+    online = defaultdict(list)
     for line in lines:
+        if line.startswith("RBO_ONLINE "):
+            parts = line.split()
+            if len(parts) < 2:
+                invalid += 1
+                continue
+            _, kind, *tokens = parts
+            if kind.startswith("error="):
+                online["error"].append(line.strip().split("error=", 1)[1])
+                continue
+            if kind.startswith("ticks="):
+                tokens.insert(0, kind)
+                kind = "pacing"
+            elif kind.startswith("network_event="):
+                tokens.insert(0, kind)
+                kind = "network_event"
+            if kind in {"started", "pacing", "rollback", "presentation", "clock", "network", "batch", "network_event", "checkpoint_agreement", "checkpoint_component", "checkpoint_region", "checkpoint_regions", "summary"}:
+                try:
+                    online[kind].append(online_fields(tokens))
+                except ValueError:
+                    invalid += 1
+            continue
         if not line.startswith("RBO_METRIC "):
             continue
         try:
@@ -152,7 +239,7 @@ def summarize(lines):
     for scene,row in logic_scenes.items():
         if scene in low_aps:row['low_1pct_avg_aps']=low_aps[scene]
     if overall is not None and 'all' in low_fps:overall['low_1pct_avg_fps']=low_fps['all']
-    return dict(low_1pct_avg=dict(fps=low_fps,aps=low_aps),gameplay_by_stage_area=gameplay_areas,stutters_by_scene=stutters,logic_updates_by_scene=logic_scenes,logic_updates=None if logic is None else dict(average_updates_per_second=logic[0]/logic[1],updates=logic[0],measured_seconds=logic[1]),schema=1, measurements_available=bool(seen), fps_overall=overall, fps_by_scene=scenes,
+    return dict(online=summarize_online(online),low_1pct_avg=dict(fps=low_fps,aps=low_aps),gameplay_by_stage_area=gameplay_areas,stutters_by_scene=stutters,logic_updates_by_scene=logic_scenes,logic_updates=None if logic is None else dict(average_updates_per_second=logic[0]/logic[1],updates=logic[0],measured_seconds=logic[1]),schema=1, measurements_available=bool(seen or online.get("pacing") or online.get("summary")), fps_overall=overall, fps_by_scene=scenes,
                 loads=transitions, completed_loads=samples,
                 initialization_samples=init_samples, texture_services=texture_samples,
                 worst_full_windows_by_area=sorted(slow_windows.values(), key=lambda row: row['low_1pct_avg_aps']),
@@ -167,11 +254,24 @@ def summarize(lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=Path)
+    parser.add_argument("log", type=Path, help="native-errors.log or a session ZIP")
+    parser.add_argument("--session", help="Session directory inside the ZIP (defaults to the latest appended session)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    with args.log.open(encoding="utf-8-sig", errors="replace") as source:
-        result = summarize(source)
+    if args.log.suffix.lower() == ".zip":
+        with ZipFile(args.log) as archive:
+            entries = [entry for entry in archive.infolist()
+                       if not entry.is_dir() and entry.filename.rsplit("/", 1)[-1] == "native-errors.log"]
+            if args.session:
+                entries = [entry for entry in entries
+                           if entry.filename == f"{args.session}/native-errors.log"]
+            if not entries or (args.session and len(entries) != 1):
+                parser.error("Could not identify a native-errors.log for the requested session.")
+            with io.TextIOWrapper(archive.open(entries[-1]), encoding="utf-8-sig", errors="replace") as source:
+                result = summarize(source)
+    else:
+        with args.log.open(encoding="utf-8-sig", errors="replace") as source:
+            result = summarize(source)
     args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 

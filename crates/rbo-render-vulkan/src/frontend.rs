@@ -45,6 +45,21 @@ macro_rules! impl_frontend {
             self.current = current;
             Ok(())
         }
+        /// A queued draw/copy retains its own target reference until submission.
+        pub fn release_target(&mut self, id: u32) -> Result<()> {
+            if self.current == id {
+                return Err("Cannot release currently bound render target".into());
+            }
+            self.targets.remove(&id);
+            self.frame_prepared.retain(|&prepared| prepared != id);
+            Ok(())
+        }
+        pub fn clear_offscreen_black(&mut self, id: u32) -> Result<()> {
+            let target = self.targets.get(&id).ok_or("Missing offscreen clear target")?.clone();
+            self.commands.push(Command::Clear(target, 1, 0));
+            self.mark_frame_target(id);
+            Ok(())
+        }
         pub fn bind_target(&mut self, id: u32) -> Result<()> {
             if !self.targets.contains_key(&id) {
                 return Err("Unknown native graphics target".into());

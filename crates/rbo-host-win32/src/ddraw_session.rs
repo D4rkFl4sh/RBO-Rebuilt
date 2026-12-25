@@ -72,7 +72,7 @@ pub(super) struct GraphicsObjects {
     current_target: Option<(u32, u32)>,
     pub(super) presented_frame: Option<(u32, u32, Vec<u8>)>,
     pub(super) present_count: u64,
-    frame_rate: crate::frame_rate::FrameRate,
+    legacy_confirmed_frame_current: bool,
     vulkan: vulkan_session::State,
     readback: Option<d3d_targets::SurfaceReadback>,
     pub(super) readback_count: u32,
@@ -97,8 +97,30 @@ pub(super) unsafe fn release(pointer: usize) -> u32 {
     unsafe { function(pointer as *mut c_void) }
 }
 impl GraphicsObjects {
-    pub(super) fn reset_frame_rate(&mut self) { self.frame_rate.reset(); }
-    pub(super) fn pause_frame_rate(session:&Session) { d3d_targets::pause_frame_rate(session); }
+    pub(super) fn append_rollback_resources(&self, resources: &mut rbo_runtime::online::resources::MediaResources) -> Result<()> {
+        if !self.textures.is_empty() { return Err("Legacy native texture capture requires a separate pixel read contract".into()); }
+        // Capture the same immutable descriptor returned by modern GetCaps.
+        // The checkpoint hash rejects capability differences between peers.
+        for (&id, device) in &self.devices {
+            if !device.modern {
+                return Err("Legacy native device capability capture unsupported".into());
+            }
+            let adapter = self.modern.as_ref().ok_or("Missing rollback capability adapter")?;
+            resources.insert_device_caps(id, adapter.descriptor())?;
+        }
+        self.vulkan.append_rollback_resources(resources)
+    }
+    pub(super) fn append_online_media(&self, objects: &mut BTreeMap<u32, rbo_runtime::online::media::MediaObject>) -> Result<()> {
+        if self.vulkan.has_lock() || self.textures.values().any(|texture| texture.has_lock()) || self.readback.is_some() {
+            return Err("Native graphics has an outstanding lock or readback".into());
+        }
+        use rbo_runtime::online::media::MediaObject;
+        objects.extend(self.objects.keys().map(|&id| (id, MediaObject::DrawRoot)));
+        objects.extend(self.devices.keys().map(|&id| (id, MediaObject::Device)));
+        objects.extend(self.surfaces.keys().map(|&id| (id, MediaObject::Surface)));
+        objects.extend(self.textures.keys().map(|&id| (id, MediaObject::Surface)));
+        self.vulkan.append_online_media(objects)
+    }
     pub(super) fn identity_counts(&self) -> (usize,usize) {
         (self.textures.len(),self.surfaces.len())
     }
@@ -187,6 +209,42 @@ pub(super) fn refresh_preview(session: &Session) -> Result<()> {
 pub(super) fn uploaded_readbacks(session: &Session) -> Result<Vec<(u32, u32, String, bool)>> {
     draw_textures::uploaded_readbacks(session)
 }
+/// Confirmed media commands carry copied source visual state. The native
+/// modern backend must never read the speculative guest draw stack here.
+pub(super) fn has_independent_online_presentation(session: &Session) -> bool {
+    session.objects.borrow().graphics.modern.as_ref().is_some_and(|adapter| adapter.vulkan.is_some())
+}
+
+pub(super) fn online_captured_frames(session: &Session) -> u64 {
+    session.objects.borrow().graphics.vulkan.online_captured
+}
+
+pub(super) fn present_online_latest(session: &Session, allow_repeat: bool) -> Result<Option<bool>> {
+    if has_independent_online_presentation(session) {
+        vulkan_session::present_online_latest(session, allow_repeat)
+    } else if allow_repeat && session.objects.borrow().graphics.legacy_confirmed_frame_current {
+        Ok(d3d_targets::repeat_confirmed_frame(session)?.then_some(false))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn invoke_confirmed(session: &Session, request: &Request, context: rbo_runtime::online::media::MediaContext) -> Result<Reply> {
+    if let Some(reply) = vulkan_session::invoke_with_context(session, request, Some(context))? {
+        return Ok(reply);
+    }
+    // The D3D9 COPY swap chain preserves its completed backbuffer. Any
+    // subsequent graphics service may change it: only repeat while current.
+    let before = session.objects.borrow().graphics.present_count;
+    session.objects.borrow_mut().graphics.legacy_confirmed_frame_current = false;
+    let reply = invoke(session, request)?;
+    if matches!(request, Request::DrawSurfacePresent { .. }) {
+        let mut objects = session.objects.borrow_mut();
+        objects.graphics.legacy_confirmed_frame_current = objects.graphics.present_count > before;
+    }
+    Ok(reply)
+}
+
 pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
     let injected = session
         .objects
@@ -613,6 +671,7 @@ pub(super) mod tests {
             application: true,
             deadline: None,
             manual_menu: false,
+            windowed_placement: Cell::new(None),
             manual_closed: std::cell::Cell::new(false),
             focused: std::cell::Cell::new(true),
             objects: RefCell::new(Default::default()),

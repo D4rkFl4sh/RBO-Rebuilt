@@ -23,9 +23,29 @@ $ref="refs/heads/testing-$baseId"
 $temp=Join-Path $root ('.updates/check-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $temp
 function Run-ChannelGit {
-    $result=& git.exe -C $temp @args
-    if($LASTEXITCODE){throw 'Git operation failed.'}
-    return $result
+    $gitArguments=@($args)
+    $networkOperation=($gitArguments[0] -in @('ls-remote','fetch')) -or ($gitArguments -contains 'push')
+    $attemptLimit=if($networkOperation){4}else{1}
+    $stderrPath=Join-Path $temp 'git-stderr.log'
+    for($attempt=1;$attempt -le $attemptLimit;$attempt++){
+        $ErrorActionPreference='Continue'
+        try{
+            $result=& git.exe -C $temp @gitArguments 2> $stderrPath
+            $exitCode=$LASTEXITCODE
+            $diagnostic=[IO.File]::ReadAllText($stderrPath)
+        }finally{[IO.File]::Delete($stderrPath)}
+        if($exitCode -eq 0){
+            if($diagnostic){[Console]::Error.WriteLine($diagnostic.Trim())}
+            return $result
+        }
+        $transient=$diagnostic -match '(?i)(returned error: (429|500|502|503|504)\b|connection (reset|timed out)|could not resolve host|operation timed out|remote end hung up unexpectedly)'
+        if(!$transient -or $attempt -eq $attemptLimit){
+            throw "Git operation failed (exit $exitCode). $($diagnostic.Trim())"
+        }
+        $delay=5*$attempt
+        Write-Host "GitHub temporalmente no disponible. Reintento $($attempt+1)/$attemptLimit en $delay segundos."
+        Start-Sleep -Seconds $delay
+    }
 }
 try{
     $files='core.patch','manifest.json','manifest.sig'

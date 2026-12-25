@@ -24,7 +24,7 @@ try{
  $n=0
  foreach($version in 'one','two'){
   $n++
-  $null=& $make -Updater $Updater -Base $base -Target $target -Destination "$Root/$version" -Signer $signer -Sequence $n -Commit ('a'*40)
+  $null=& $make -Updater $Updater -Base $base -Target $target -Destination "$Root/$version" -Signer $signer -Sequence $n -Version "1.0.$n" -Commit ('a'*40)
  }
 }finally{$signer.Dispose()}
 $origin="http://127.0.0.1:$Port"
@@ -34,7 +34,7 @@ $env:RBO_FIXTURE_SECRET=$null
 $bad=ConvertTo-SecureString ('z'*24) -AsPlainText -Force
 function Request-Fixture($mode,$pass,$expect){
  [IO.File]::WriteAllText("$Root/mode",$mode)
- try{$result=Install-RboUpdate $Root $pass $origin}
+ try{$result=Install-RboUpdate $Root $pass $origin @{answer=$true}}
  catch{
   if($expect){throw}
   Write-Output "Rejected $mode ($($_.Exception.Message))"
@@ -50,7 +50,7 @@ Request-Fixture redirect $secret $false
 $worker=[PowerShell]::Create()
 try{
  $lib=(Resolve-Path (Join-Path $PSScriptRoot '../scripts/tester_update.ps1')).Path
- [void]$worker.AddScript('param($lib,$root,$secret,$origin) . $lib; Install-RboUpdate $root $secret $origin').AddArgument($lib).AddArgument($Root).AddArgument($secret).AddArgument($origin)
+ [void]$worker.AddScript('param($lib,$root,$secret,$origin) . $lib; Install-RboUpdate $root $secret $origin @{answer=$true}').AddArgument($lib).AddArgument($Root).AddArgument($secret).AddArgument($origin)
  $pending=$worker.BeginInvoke()
  $worker.EndInvoke($pending)
  if($worker.HadErrors){throw ($worker.Streams.Error|Out-String)}
@@ -69,7 +69,7 @@ $pkg | ConvertTo-Json | Set-Content -LiteralPath "$Root/portable-package.json" -
 Request-Fixture two $secret $true
 Request-Fixture one $secret $false
 $current=Get-RboActiveCore $Root $pkg
-if($current.version -ne $pkg.product_version -or $current.sequence -ne 2 -or (Get-FileHash -LiteralPath $current.path).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw 'Wrong active build'}
+if($current.version -ne '1.0.2' -or $current.sequence -ne 2 -or (Get-FileHash -LiteralPath $current.path).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw 'Wrong active build'}
 if([IO.File]::ReadAllText("$Root/UserData/keep.sav") -ne 'intact' -or (Get-ChildItem "$Root/UserData/update-*")){throw 'Storage regression'}
 'Offline selection, authenticated reconstruction, replay protection and save preservation OK.'
 & (Join-Path $PSScriptRoot 'test_github_channel.ps1')

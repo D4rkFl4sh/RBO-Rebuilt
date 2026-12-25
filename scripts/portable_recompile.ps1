@@ -1,0 +1,225 @@
+﻿# Recompile from a Portable using a trusted source kit and the standard Rust toolchain.
+param(
+ [Parameter(Mandatory=$true)][string]$GameExecutable,
+ [Parameter(Mandatory=$true)][string]$BuildParent,
+ [string]$CompilerSource,
+ [Parameter(Mandatory=$true)][string]$JobDirectory,
+ [switch]$PrepareOnly
+)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+function Read-JsonFile($path){Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json}
+function Sha256($path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
+function Report($percent,$phase){Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"}
+function Get-PlainFolder($path){
+ $item=Get-Item -LiteralPath $path
+ if($item -isnot [IO.DirectoryInfo]){throw 'Choose an existing folder.'}
+ for($cursor=$item;$cursor;$cursor=$cursor.Parent){
+  if($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked folders are unsupported.'}
+ }
+ return $item.FullName
+}
+function Is-WithIn($path,$parent){
+ $path -ieq $parent -or $path.StartsWith($parent.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)
+}
+$code=1
+$work=$null
+$createdWork=$false
+$lease=$null
+try {
+ $package=Read-JsonFile (Join-Path $root 'portable-package.json')
+ if(!$CompilerSource){$CompilerSource=Join-Path $root 'Compiler'}
+ $compiler=Get-PlainFolder $CompilerSource
+ $kit=Read-JsonFile (Join-Path $compiler 'compiler-kit.json')
+ if($kit.schema_version -ne 1 -or $kit.product_version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
+    !(Test-Path -LiteralPath (Join-Path $compiler 'Cargo.lock') -PathType Leaf) -or
+    !(Test-Path -LiteralPath (Join-Path $compiler 'crates/rbo-recomp/Cargo.toml') -PathType Leaf)){
+  throw 'The compiler kit is incompatible.'
+ }
+ $game=Get-Item -LiteralPath $GameExecutable
+ if($game -isnot [IO.FileInfo] -or $game.Name -ine 'rbo.exe' -or
+    ($game.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    (Sha256 $game.FullName) -cne $package.source_sha256){
+  throw 'Choose a supported original rbo.exe.'
+ }
+ $original=Get-PlainFolder $game.Directory.FullName
+ $openingSource=$null
+ if($package.opening_from_original){
+  $openingEntry=@($package.files|Where-Object {$_.path -ieq 'GameData/DATA/Movie/opening.mpg'})
+  $openingSource=Join-Path $original 'DATA/Movie/opening.mpg'
+  if($openingEntry.Count -ne 1 -or (Sha256 $openingSource) -cne $openingEntry[0].sha256){
+   throw 'The opening file does not match the supported original game files.'
+  }
+ }
+ $selectedDestination=Get-PlainFolder $BuildParent
+ if((Is-WithIn $selectedDestination $original) -or (Is-WithIn $selectedDestination $root) -or (Is-WithIn $selectedDestination $compiler)){
+  throw 'Choose a destination outside the original game, Portable, and compiler kit folders.'
+ }
+ $directDestination=$package.recompile_only -eq $true
+ if($directDestination){
+  $output=$selectedDestination
+  $parent=Split-Path -Parent $output
+  if(!$parent -or @(Get-ChildItem -LiteralPath $output -Force).Count -ne 0){
+   throw 'Select an empty installation folder.'
+  }
+ }else{
+  $parent=$selectedDestination
+  $name='RBO-Rebuilt-'+$kit.product_version+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+  $output=Join-Path $parent $name
+  if(Test-Path -LiteralPath $output){throw 'The destination already exists.'}
+ }
+ if($PrepareOnly){
+  [pscustomobject]@{output=$output;compiled=$false;game_executed=$false}|ConvertTo-Json
+  return
+ }
+ $ffmpeg=Join-Path $root 'Tools/ffmpeg.exe'
+ if($openingSource -and !(Test-Path -LiteralPath $ffmpeg -PathType Leaf)){
+  throw 'Setup is missing the opening converter.'
+ }
+ $bundled=$env:RBO_STANDALONE_SETUP -eq '1'
+ $toolchain=@('+1.100.0')
+ $offline=@()
+ if($bundled){
+  $cargoPath=Join-Path $root 'Tools/Rust/bin/cargo.exe'
+  $env:RUSTC=Join-Path $root 'Tools/Rust/bin/rustc.exe'
+  Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER,Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
+  $env:RUSTFLAGS='-C link-self-contained=yes'
+  # rustc launches dlltool by filename for raw DLL imports on Windows GNU.
+  $rustBin=Join-Path $root 'Tools/Rust/bin'
+  $gnuBin=Join-Path $root 'Tools/Binutils'
+  foreach($tool in 'dlltool.exe','as.exe'){
+   if(!(Test-Path -LiteralPath (Join-Path $gnuBin $tool) -PathType Leaf)){
+    throw "Missing bundled tool $tool."
+   }
+  }
+  $env:Path=$gnuBin+';'+$rustBin+';'+$env:Path
+  $env:CARGO_HOME=Join-Path $root 'CargoHome'
+  [IO.Directory]::CreateDirectory($env:CARGO_HOME)|Out-Null
+  $vendorPath=(Join-Path $root 'Vendor').Replace([char]92,'/')|ConvertTo-Json -Compress
+  $cargoConfig=@('[source.crates-io]','replace-with = "vendored"','[source.vendored]',"directory = $vendorPath")
+  [IO.File]::WriteAllLines((Join-Path $env:CARGO_HOME 'config.toml'),$cargoConfig,[Text.UTF8Encoding]::new($false))
+  $toolchain=@()
+  $offline=@('--offline')
+ }else{
+  $cargo=Get-Command cargo.exe -ErrorAction SilentlyContinue
+  if(!$cargo){$cargoPath=Join-Path $env:USERPROFILE '.cargo/bin/cargo.exe'}else{$cargoPath=$cargo.Source}
+ }
+ if(!(Test-Path -LiteralPath $cargoPath -PathType Leaf)){
+  throw 'Install Rust through rustup and Visual Studio Build Tools with Desktop development with C++.'
+ }
+ $store=Join-Path $root 'UserData'
+ [IO.Directory]::CreateDirectory($store)|Out-Null
+ $lease=[IO.File]::Open((Join-Path $store '.session.lock'),'OpenOrCreate','ReadWrite','None')
+ $package=Read-JsonFile (Join-Path $root 'portable-package.json')
+ if((Sha256 $game.FullName) -cne $package.source_sha256){throw 'The original copy no longer matches the Portable manifest.'}
+ $work=Join-Path $parent ('.rbo-recompile-'+[guid]::NewGuid().ToString('N'))
+ $null=New-Item -ItemType Directory -Path $work
+ $createdWork=$true
+ $generated=Join-Path $work 'generated'
+ $target=Join-Path $work 'cargo-target'
+ $install=Join-Path $work 'portable'
+ $sourceManifest=Join-Path $compiler 'Cargo.toml'
+ Report 5 'Generating code from rbo.exe'
+ Push-Location $compiler
+ try {
+  & $cargoPath @toolchain run @offline --target-dir $target --release --locked --manifest-path $sourceManifest -p rbo-recomp -- prepare-title-frame $game.FullName $generated
+  if($LASTEXITCODE){throw 'Could not translate the original executable.'}
+ }finally{Pop-Location}
+ $manifest=Join-Path $generated 'Cargo.toml'
+ Report 20 'Preparing dependencies'
+ & $cargoPath @toolchain tree @offline --manifest-path $manifest | Out-Null
+ if($LASTEXITCODE){throw 'Could not prepare the Rust dependencies.'}
+ Report 30 'Compiling the native executable'
+ $env:CARGO_PROFILE_DEV_OPT_LEVEL='3'
+ $env:CARGO_PROFILE_DEV_DEBUG='0'
+ $env:CARGO_INCREMENTAL='0'
+ & $cargoPath @toolchain build @offline --locked --manifest-path $manifest --target-dir $target
+ if($LASTEXITCODE){throw 'Native compilation failed.'}
+ Report 90 'Preparing and verifying the local Portable'
+ function Install-File($source,$relative,$category,$sha){
+  if($relative -notmatch '^[^/\\:]+(?:/[^/\\:]+)*$' -or @($relative.Split('/') | Where-Object {$_ -in '.','..'}).Count){
+   throw 'Invalid package path.'
+  }
+  $sourceItem=Get-Item -LiteralPath $source
+  if($sourceItem -isnot [IO.FileInfo] -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+   throw "Invalid source file: $relative"
+  }
+  $dest=Join-Path $install $relative
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $dest))|Out-Null
+  [IO.File]::Copy($sourceItem.FullName,$dest,$false)
+  $digest=Sha256 $dest
+  if($sha -and $digest -cne $sha){throw "File does not match the package manifest: $relative"}
+  [pscustomobject]@{path=$relative;bytes=(Get-Item -LiteralPath $dest).Length;sha256=$digest;category=$category}
+ }
+ $files=@(foreach($entry in $package.files){
+  if($openingSource -and $entry.category -eq 'prepared_movie'){continue}
+  if($entry.category -notin @('launcher','launcher_script','default_configuration','vc_runtime','game_data','prepared_movie','runtime_metadata','verification_script','notices')){continue}
+  if($entry.category -eq 'game_data'){
+   if(!$entry.path.StartsWith('GameData/',[StringComparison]::Ordinal)){throw 'Incompatible game data path.'}
+   $source=Join-Path $original ($entry.path.Substring(9))
+  }else{$source=Join-Path $root $entry.path}
+  Install-File $source $entry.path $entry.category $entry.sha256
+ })
+ $runtime=Join-Path $install 'Runtime/rbo-bounded-init.exe'
+ $newCore=Install-File (Join-Path $target 'debug/rbo-bounded-init.exe') 'Runtime/rbo-bounded-init.exe' 'runtime' $null
+ $files+= $newCore
+ $files+= @(Get-ChildItem -LiteralPath (Join-Path $generated 'image') -File | ForEach-Object {
+  Install-File $_.FullName ('Runtime/image/'+$_.Name) 'runtime_image' $null
+ })
+ $check=& $runtime --check-artifact
+ if($LASTEXITCODE -or !($check|ConvertFrom-Json).artifact_verified){throw 'Verification of the recompiled executable failed.'}
+ if($openingSource){
+  # The installer can ship the converter. The only input movie is the user's copy.
+  Report 94 'Preparing the opening from your copy'
+  $movie=Join-Path $install 'Media/opening.avi'
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $movie))|Out-Null
+  & $ffmpeg -hide_banner -loglevel error -nostdin -n -i $openingSource -map '0:v:0' -map '0:a:0' -c:v rawvideo -pix_fmt bgr24 -r '30000/1001' -fps_mode cfr -c:a pcm_s16le -ar 44100 -f avi $movie
+  if($LASTEXITCODE){throw 'Could not prepare the opening from your original copy.'}
+  $movieEntry=[pscustomobject]@{path='Media/opening.avi';bytes=(Get-Item -LiteralPath $movie).Length;sha256=(Sha256 $movie);category='prepared_movie'}
+  $files+=$movieEntry
+  $package|Add-Member -NotePropertyName opening_bytes -NotePropertyValue $movieEntry.bytes -Force
+  $package|Add-Member -NotePropertyName opening_sha256 -NotePropertyValue $movieEntry.sha256 -Force
+  $package.PSObject.Properties.Remove('opening_from_original')
+ }
+ $package.files=$files
+ $package.runtime_sha256=$newCore.sha256
+ $package.product_version=$kit.product_version
+ $package.initial_user_files=@()
+ $package.PSObject.Properties.Remove('recompile_only')
+ $package | Add-Member -NotePropertyName locally_recompiled -NotePropertyValue $true -Force
+ $package | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $install 'portable-package.json') -Encoding UTF8
+ if($bundled){
+  $profileDir=Join-Path $install 'UserData'
+  [void][IO.Directory]::CreateDirectory($profileDir)
+  foreach($name in 'settings.json','launcher-cover.jpg'){
+   $from=Join-Path $store $name
+   if(Test-Path -LiteralPath $from -PathType Leaf){[IO.File]::Copy($from,(Join-Path $profileDir $name))}
+  }
+ }
+ Report 97 'Installing the verified build'
+ if($directDestination){
+  # Only remove the verified empty destination, never an existing game or data.
+  if((Get-PlainFolder $output) -ne $selectedDestination){throw 'Installation folder changed.'}
+  [IO.Directory]::Delete($output,$false)
+  try{[IO.Directory]::Move($install,$output)}
+  catch{
+   if(!(Test-Path -LiteralPath $output)){[void][IO.Directory]::CreateDirectory($output)}
+   throw
+  }
+ }else{[IO.Directory]::Move($install,$output)}
+ @{success=$true;output=$output;game_executed=$false}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
+ $code=0
+}catch{
+ if($PrepareOnly){throw}
+ @{success=$false;message=$_.Exception.Message}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
+}finally{
+ if($lease){$lease.Dispose()}
+ if($createdWork -and (Test-Path -LiteralPath $work -PathType Container)){
+  $resolved=Get-PlainFolder $work
+  if((Split-Path -Parent $resolved) -ieq $parent -and (Split-Path -Leaf $resolved) -match '^\.rbo-recompile-[0-9a-f]{32}$'){
+   Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Continue
+  }
+ }
+}
+exit $code
+

@@ -1,5 +1,6 @@
 """Assemble a personal portable package; original data is read-only input."""
 import argparse
+import base64
 import tomllib
 import hashlib
 import json
@@ -8,6 +9,20 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+
+
+def seed_gallery(root, usercopy):
+    # Only the nine launcher illustrations. Keep local overrides on updates.
+    for stamp in ('03_15', '03_22', '03_36', '03_46', '03_55',
+                  '04_01', '04_22', '04_29', '04_36'):
+        source = root / 'Galería' / f'ChatGPT Image Dec 13, 2026, 09_{stamp} PM.png'
+        if source.is_file() and not source.is_symlink():
+            usercopy(source, 'Gallery/' + source.name)
+
+def is_english_patch_override(relative):
+    path = relative.replace('\\', '/').casefold()
+    return path == 'data/_notice.txt' or path.startswith(
+        ('data/cg/', 'data/chara/', 'data/script/'))
 
 
 def read(path):
@@ -32,15 +47,61 @@ def character_exports(profile,config):
             regular(source);result.append((source.name,source))
     return result
 
-def portable_ui(root):
+def launcher_media_bootstrap(root):
+    """Embed the supplied launcher artwork and notes in the launcher script."""
+    artwork = []
+    notes = root / 'docs/development/CHANGELOG.md'
+    ffmpeg = root.parent / 'tools/ffmpeg/ffmpeg-master-latest-win64-gpl-shared/bin/ffmpeg.exe'
+
+    def encode_art(source, relative):
+        if not ffmpeg.is_file():
+            raise FileNotFoundError(f'Missing launcher image converter: {ffmpeg}')
+        is_logo = source.stem.endswith('09_04_36 PM')
+        image = subprocess.check_output([
+            str(ffmpeg), '-hide_banner', '-loglevel', 'error', '-i', str(source),
+            '-vf', 'scale=400:600:force_original_aspect_ratio=decrease',
+            '-frames:v', '1',
+            *(['-c:v', 'png', '-pix_fmt', 'rgba'] if is_logo else ['-c:v', 'mjpeg', '-q:v', '4']),
+            '-f', 'image2pipe', '-'
+        ])
+        artwork.append((Path(relative).with_suffix('.png' if is_logo else '.jpg').name,
+                        base64.b64encode(image).decode('ascii')))
+
+    seed_gallery(root, encode_art)
+    lines = []
+    if artwork:
+        lines.extend([
+            "$embeddedGallery=Join-Path $store 'Gallery'",
+            "[void][IO.Directory]::CreateDirectory($embeddedGallery)",
+        ])
+        for name, data in artwork:
+            stem = Path(name).stem
+            lines.extend([
+                f"if(!(Test-Path -LiteralPath (Join-Path $embeddedGallery '{stem}.png')) -and",
+                f"   !(Test-Path -LiteralPath (Join-Path $embeddedGallery '{name}'))){{",
+                f" [IO.File]::WriteAllBytes((Join-Path $embeddedGallery '{name}'),[Convert]::FromBase64String('{data}'))",
+                "}",
+            ])
+    if notes.is_file():
+        encoded = base64.b64encode(notes.read_bytes()).decode('ascii')
+        lines.append(f"[IO.File]::WriteAllBytes((Join-Path $store 'launcher-changelog.md'),[Convert]::FromBase64String('{encoded}'))")
+    return '\n'.join(lines)
+
+
+def portable_ui(root, include_tester_media=False):
     ui=(root/'scripts/rbo_launcher.ps1').read_text(encoding='utf-8-sig')
+    controls = json.dumps(read(root/'scripts/default_player1_controls.json'), separators=(',', ':'))
+    lookup = "$defaults=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'default_player1_controls.json') -Raw -Encoding UTF8 | ConvertFrom-Json"
+    if ui.count(lookup) != 1:
+        raise ValueError('Launcher controls contract changed')
+    ui = ui.replace(lookup, "$defaults='" + controls + "' | ConvertFrom-Json")
     needle="$store=Join-Path $root 'out/launcher'"
     if ui.count(needle)!=1:raise ValueError('Launcher storage contract changed')
     ui=ui.replace(needle,"$store=Join-Path $root 'UserData'")
     start=ui.index('$results.Add_Click({');end=ui.index('$manage=New-Object',start)
-    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Los logs estan desactivados.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No hay registros en esta ubicacion.'}}else{$status.Text='Todavia no hay una prueba terminada.'}})
+    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Logging is off.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(!(Test-Path -LiteralPath $folder) -and (Test-Path -LiteralPath ($folder+'.zip') -PathType Leaf)){$folder+='.zip'};if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No logs at this location.'}}else{$status.Text='No completed session yet.'}})
 '''+ui[end:]
-    ui=ui.replace("$manage.Text='Builds'","$manage.Text='Actualizar'").replace("'rbo_builder.ps1'","'tester_dialog.ps1'")
+    ui=ui.replace("$manage.Text='Builds'","$manage.Text='Check for Updates'").replace("'rbo_builder.ps1'","'tester_dialog.ps1'")
     if "tester_dialog.ps1" not in ui or "rbo_builder.ps1" in ui:raise ValueError("Portable launcher role mismatch")
     version_lookup = "    & (Join-Path $PSScriptRoot 'project_version.ps1') -SelectedBuild"
     if ui.count(version_lookup) != 1:
@@ -48,42 +109,72 @@ def portable_ui(root):
     ui = ui.replace(version_lookup, """    . (Join-Path $PSScriptRoot 'tester_update.ps1')
     $package = Get-Content -LiteralPath (Join-Path $root 'portable-package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     (Get-RboActiveCore $root $package).version""")
-    # Existing installations receive the signed UI, not a replacement runner.
-    # Only normalize a legacy directory created during this launch.
+    # The signed launcher must also work with older runners that write folders.
+    session_script = (root / 'scripts/session_process.ps1').read_text(encoding='utf-8-sig')
+    marker = '# Keep staging files until the complete archive has been closed and published.'
+    if session_script.count(marker) != 1:
+        raise ValueError('Session archive helper changed')
+    archive_function = session_script[session_script.index(marker):]
     before = " $runner=Join-Path $PSScriptRoot 'run_current_test.ps1'"
-    after = '$code=$script:process.ExitCode;'
+    after = '$lastCode=$gameProcess.ExitCode'
     if ui.count(before) != 1 or ui.count(after) != 1:
         raise ValueError('Launcher session hooks changed')
-    ui = ui.replace(before, " $script:logStart=[DateTime]::UtcNow.AddSeconds(-2)\n" + before)
-    ui = ui.replace(after, after + "if($logs.Checked){Complete-RboLogName $store $script:logStart};")
-    return ui.replace('$timer=New-Object Windows.Forms.Timer;', LEGACY_LOG_NAME + '\n$timer=New-Object Windows.Forms.Timer;')
+    ui = ui.replace(before, """ $resultPointer=Join-Path $store 'last-result.path'
+ $script:previousResult=''
+ try {
+  if(Test-Path -LiteralPath $resultPointer -PathType Leaf){$script:previousResult=[IO.File]::ReadAllText($resultPointer).Trim()}
+ } catch {$script:previousResult=$null}
+""" + before)
+    ui = ui.replace(after, after + "\n   if($logs.Checked -and $null -ne $script:previousResult){Complete-RboPortableResult $store $script:previousResult}")
+    if include_tester_media:
+        marker = 'New-Item -ItemType Directory -Path $store -Force | Out-Null'
+        if ui.count(marker) != 1:
+            raise ValueError('Launcher media initialization changed')
+        ui = ui.replace(marker, marker + '\n' + launcher_media_bootstrap(root))
+        original = "Join-Path $root 'CHANGELOG.md'"
+        replacement = "$(if(Test-Path -LiteralPath (Join-Path $store 'launcher-changelog.md')){Join-Path $store 'launcher-changelog.md'}else{Join-Path $root 'CHANGELOG.md'})"
+        if ui.count(original) != 1:
+            raise ValueError('Launcher changelog location changed')
+        ui = ui.replace(original, replacement)
+        if len(ui.encode('utf-8-sig')) > 1048576:
+            raise ValueError('Signed launcher exceeds the tester download limit (1 MiB)')
+    return ui.replace('$timer=New-Object Windows.Forms.Timer;',
+                      archive_function + PORTABLE_LOG_RESULT + '\n$timer=New-Object Windows.Forms.Timer;')
 
 
-LEGACY_LOG_NAME = r"""
-function Complete-RboLogName([string]$store, [datetime]$since) {
+PORTABLE_LOG_RESULT = r"""
+function Complete-RboPortableResult([string]$store, [string]$previousResult) {
     try {
         $pointer = Join-Path $store 'last-result.path'
         $relative = [IO.File]::ReadAllText($pointer).Trim()
-        if ($relative -cnotmatch '^UserData/Logs/run-([0-9]{8}-[0-9]{6}-[a-f0-9]{8})$') { return }
-        $suffix = $Matches[1]
+        if ($relative -ceq $previousResult) { return }
+        if ($relative -cnotmatch '^UserData/Logs/(run-(?:v[0-9A-Za-z._-]+-)?([0-9]{8}-[0-9]{6}-[a-f0-9]{8}))$') { return }
+        $leaf = $Matches[1]
+        $suffix = $Matches[2]
         $logsDir = Join-Path $store 'Logs'
-        $old = Join-Path $logsDir ('run-' + $suffix)
-        $manifest = Join-Path $old 'run-manifest.json'
-        if ([IO.File]::GetLastWriteTimeUtc($manifest) -lt $since) { return }
-        foreach ($item in @($store, $logsDir, $old, $manifest)) {
+        $run = Join-Path $logsDir $leaf
+        $manifest = Join-Path $run 'run-manifest.json'
+        $completion = Join-Path $run 'completion.json'
+        foreach ($item in @($store, $logsDir, $run, $manifest, $completion)) {
             if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) { return }
         }
-        $version = [string]([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).core_version
-        if ($version -notmatch '^[0-9][a-zA-Z0-9._-]{0,63}$') { return }
-        $leaf = "run-v$version-$suffix"
-        $new = Join-Path $logsDir $leaf
-        if ([IO.Directory]::Exists($new)) { return }
-        [IO.Directory]::Move($old, $new)
-        try {
-            [IO.File]::WriteAllText($pointer, "UserData/Logs/$leaf", [Text.UTF8Encoding]::new($false))
-        } catch {
-            [IO.Directory]::Move($new, $old)
-            throw
+        if ($leaf -ceq ('run-' + $suffix)) {
+            $version = [string]([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).core_version
+            if ($version -notmatch '^[0-9][a-zA-Z0-9._-]{0,63}$') { return }
+            $leaf = "run-v$version-$suffix"
+            $renamed = Join-Path $logsDir $leaf
+            [IO.Directory]::Move($run, $renamed)
+            try {
+                [IO.File]::WriteAllText($pointer, "UserData/Logs/$leaf", [Text.UTF8Encoding]::new($false))
+            } catch {
+                [IO.Directory]::Move($renamed, $run)
+                throw
+            }
+            $run = $renamed
+        }
+        $result = Complete-RboSessionArchive -RunDirectory $run -ArchivePath (Join-Path $store 'logs.zip')
+        if ($result -ne $run) {
+            [IO.File]::WriteAllText($pointer, 'UserData/logs.zip', [Text.UTF8Encoding]::new($false))
         }
     } catch {
         # Log maintenance must never change the game exit status.
@@ -155,6 +246,13 @@ def portable_git_root(explicit_root=None):
             return candidate.resolve(strict=True)
     raise ValueError('Configure RBO_PORTABLE_GIT_ROOT with an extracted MinGit distribution or a Git for Windows runtime.')
 
+def warn_stage7_coverage(manifest):
+    blocks = manifest.get('compiled_blocks', [])
+    if 0x4342A0 not in blocks:
+        print('AVISO: la build seleccionada no incluye 004342A0 y puede cerrarse en Stage 7. '
+              'Usa Recompile dev build antes de distribuir el Portable.', flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--build',type=Path,required=True)
@@ -185,11 +283,13 @@ def main():
     if digest(original/'rbo.exe')!=manifest['source_sha256']:raise ValueError('Original copy does not match the selected base executable')
     if manifest.get('portable_artifact_version')!=1:raise ValueError('Recompile current code before creating a portable package')
     if manifest['profile']!='title-frame'or manifest['source_data_policy']!='base_stage_scripts_and_stage_select_packed':raise ValueError('Unsupported source policy/profile')
+    warn_stage7_coverage(manifest)
     exe=build/'target/debug/rbo-bounded-init.exe'
     if digest(exe)!=manifest['compilation_storage']['executable_sha256']:raise ValueError('Runtime identity mismatch')
     movie=read(root/'out/f4-startup/opening-clock-asset-20261125-001/asset-manifest.json')
     if digest(original/'DATA/Movie/opening.mpg')!=movie['source_sha256']:raise ValueError('Selected original movie differs from the prepared movie; regenerate the prepared asset first')
-    resources=sorted((original/'DATA').rglob('*'))
+    resources=sorted(path for path in (original/'DATA').rglob('*')
+                     if not is_english_patch_override(path.relative_to(original).as_posix()))
     if any(v.is_symlink()for v in resources):raise ValueError('Linked original inputs are not packaged')
     total=sum(v.stat().st_size for v in resources if v.is_file())+movie['asset_bytes']+exe.stat().st_size
     if shutil.disk_usage(root).free<total+512*1024*1024:raise ValueError('Not enough free space to create the portable copy')
@@ -221,7 +321,9 @@ def main():
             if not a.update or not prior or digest(target)!=prior['sha256']:raise ValueError('Unknown generated package file preserved: '+relative)
         temporary=target.with_name(target.name+'.portable-copying');temporary.write_text(text,encoding='utf-8-sig'if bom else'utf-8');os.replace(temporary,target);register(target,category)
 
-    copy(root/'RBO-Native.exe','RBO-Native.exe','launcher')
+    launcher_stub=root/'RBO-Rebuilt.exe'
+    if not launcher_stub.is_file():launcher_stub=root/'RBO-Native.exe'
+    copy(launcher_stub,'RBO-Rebuilt.exe','launcher')
     copy(exe,'Runtime/rbo-bounded-init.exe','runtime',manifest['compilation_storage']['executable_sha256'])
     write('Runtime/portable-runtime.json',json.dumps(dict(schema_version=1,source_sha256=manifest['source_sha256']),indent=2)+'\n','runtime_metadata')
     for source in sorted((build/'image').iterdir()):
@@ -235,9 +337,10 @@ def main():
         if source.is_file():copy(source,'GameData/'+source.relative_to(original).as_posix(),'game_data')
     if (original/'rbo.INI').is_file():copy(original/'rbo.INI','GameData/rbo.INI','game_data')
     copy(Path(movie['asset']),'Media/opening.avi','prepared_movie',movie['asset_sha256'])
-    ui=portable_ui(root)
+    ui=portable_ui(root, include_tester_media=True)
     write('scripts/rbo_launcher.ps1',ui,'launcher_script',bom=True)
-    for script in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1'):
+    for script in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1',
+                   'recompile_dialog.ps1','portable_recompile.ps1'):
         copy(root/'scripts'/script,'scripts/'+script,'launcher_script')
     copy(root/'out/update-tools/release/rbo-update.exe','Updater/rbo-update.exe','updater')
     if enrollment:
@@ -261,20 +364,23 @@ $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable-package.js
 foreach($file in $manifest.files){$path=Join-Path $PSScriptRoot $file.path;if(-not(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -ne $file.bytes){throw ('Archivo incompleto: '+$file.path)};if($Full -or $file.category -in @('runtime','launcher','vc_runtime','updater_git')){if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.sha256){throw ('Archivo cambiado: '+$file.path)}}}
 Write-Output ('Paquete verificado: '+$manifest.files.Count+' archivos. Los guardados y preferencias son independientes.')
 ''','verification_script',bom=True)
+    changelog = root / 'docs/development/CHANGELOG.md'
+    if changelog.is_file():
+        copy(changelog, 'CHANGELOG.md', 'notices')
     for name in ['LICENSE','THIRD_PARTY_NOTICES.md']:
         if(root/name).is_file():copy(root/name,name,'notices')
-    write('LEEME.txt','''RBO-Native portable — build experimental del juego base
+    write('LEEME.txt','''RBO-Rebuilt portable â€” build experimental del juego base
 
-Abre RBO-Native.exe. No necesitas Python, Rust ni las herramientas de desarrollo.
+Abre RBO-Rebuilt.exe. No necesitas Python, Rust ni las herramientas de desarrollo.
 Requiere Windows 11 de 64 bits y un controlador compatible con la API elegida.
 
 Copia esta carpeta completa al pendrive o a otra ubicacion. No basta con copiar
 el EXE. Las rutas se calculan al iniciar y se adaptan a la letra de la unidad.
 
 UserData contiene tus preferencias y partidas; conserva esta carpeta al actualizar.
-Puedes activar o desactivar los logs en el launcher. Los registros estan en UserData/Logs y las copias de partidas en UserData/SaveBackups.
+Puedes activar o desactivar los logs en el launcher. Las sesiones con logs se guardan en carpetas separadas dentro de UserData/logs.zip y las copias de partidas en UserData/SaveBackups.
 Para actualizar desde GitHub usa el Git incluido en el paquete y el Cliente OpenSSH de Windows.
-Pulsa Actualizar para buscar e instalar actualizaciones. Si falta acceso, contacta al administrador.
+Pulsa Check for Updates para buscar e instalar actualizaciones. Si falta acceso, contacta al administrador.
 No redistribuyas el paquete ni su clave.
 El launcher permite elegir resolucion, controles, volumen, modo de ventana y pausa.
 Para4:3 directo, desactiva16:9 nativo y selecciona, por ejemplo,1280x960.
@@ -296,7 +402,18 @@ La validacion visual y de funcionamiento en el segundo equipo queda pendiente.
         if not target.exists():shutil.copyfile(source,target)
         if target.stat().st_nlink!=1:raise ValueError('User data copy failed')
         mutable.append(dict(path=target.relative_to(dest).as_posix(),sha256=digest(target),bytes=target.stat().st_size))
-    usercopy(root/'out/launcher/settings.json','settings.json')
+    seed_gallery(root, usercopy)
+    preferences = dest/'UserData/settings.json'
+    if not preferences.exists():
+        preferences.parent.mkdir(parents=True, exist_ok=True)
+        defaults = dict(resolution='1024x768', native_widescreen=False, window_mode='windowed',
+                        controls=read(root/'scripts/default_player1_controls.json'),
+                        keep_aspect_ratio=True, volume_percent=100, graphics_api='vulkan',
+                        pause_on_focus_loss=False, enable_logs=True)
+        with preferences.open('x', encoding='utf-8') as file:
+            json.dump(defaults, file, indent=2)
+            file.write('\n')
+    usercopy(preferences, 'settings.json')
     completed=sorted((root/'out/manual-tests').glob('*/completion.json'),key=lambda p:p.stat().st_mtime,reverse=True)
     for name in ['SystemConfig.cnf','TARanking.sav']:
         source=build/'local-config'/name

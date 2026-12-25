@@ -8,7 +8,8 @@
     [ValidateSet(1,2,3)][int]$OptimizationLevel=1,
     [ValidateSet('default','base_stage01_packed','base_stage01_and_stage_select_packed','base_stage01_stage02_and_stage_select_packed','base_stage_scripts_and_stage_select_packed')][string]$SourceDataPolicy='default',
     [string]$ProductVersion,
-    [switch]$BuildOnly
+    [switch]$BuildOnly,
+    [scriptblock]$ReportProgress
 )
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
@@ -43,8 +44,10 @@ $sharedLease=$null
 Push-Location $projectRoot
 try {
     $prepare=switch($Profile){'pac'{'prepare-pac'} 'wndproc'{'prepare-wndproc'} 'window'{'prepare-window'} 'timers'{'prepare-timers'} 'lifecycle'{'prepare-lifecycle'} 'seed'{'prepare-seed'} 'pre-engine'{'prepare-pre-engine'} 'engine-prefix'{'prepare-engine-prefix'} 'system-data'{'prepare-system-data'} 'engine-system'{'prepare-engine-system'} 'engine-config'{'prepare-engine-config'} 'visual-prefix'{'prepare-visual-prefix'} 'image-decode'{'prepare-image-decode'} 'texture-upload'{'prepare-texture-upload'} 'uv-vertices'{'prepare-uv-vertices'} 'uv-draw'{'prepare-uv-draw'} 'uv-calibration'{'prepare-uv-calibration'} 'uv-readback'{'prepare-uv-readback'} 'game-tables'{'prepare-game-tables'} 'font-tables'{'prepare-font-tables'} 'audio-bootstrap'{'prepare-audio-bootstrap'} 'area-records'{'prepare-area-records'} 'scene-tables'{'prepare-scene-tables'} 'system-messages'{'prepare-system-messages'} 'pre-scene'{'prepare-pre-scene'} 'intro-init'{'prepare-intro-init'} 'intro-frame'{'prepare-intro-frame'} 'title-frame'{'prepare-title-frame'} 'device-arrays'{'prepare-device-arrays'} 'conditions'{'prepare-condition-fragments'} 'input-callback'{'prepare-input-callback'} 'resource-lookup'{'prepare-resource-lookup'} 'resource-read'{'prepare-resource-read'} 'audio-thread'{'prepare-audio-thread'} default{'prepare-init'}}
+    if($ReportProgress){& $ReportProgress 5 'Generating code from rbo.exe'}
     & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $destination
     if ($LASTEXITCODE -ne 0) {throw 'Source identification, destination validation or generation failed.'}
+    if($ReportProgress){& $ReportProgress 20 'Preparing dependencies'}
     $manifest=Join-Path $destination 'Cargo.toml'
     # Preserve versions from the copied workspace lock; generating from scratch
     # could choose newer transitive versions present in a different local cache.
@@ -63,6 +66,21 @@ try {
         @{path=[IO.Path]::GetRelativePath($destination,$_.FullName).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     })
     $build | Add-Member -NotePropertyName product_version -NotePropertyValue $version -Force
+    $sourceCommit = $null
+    $sourceDirty = $null
+    if(Get-Command git -ErrorAction SilentlyContinue){
+        $sourceCommit = & git -C $projectRoot rev-parse HEAD 2>$null
+        if($LASTEXITCODE){$sourceCommit=$null}
+        else{$sourceDirty=[bool](& git -C $projectRoot status --porcelain --untracked-files=normal)}
+    }
+    $build | Add-Member -NotePropertyName build_identity -NotePropertyValue @{
+        id=[IO.Path]::GetFileName($destination);created_utc=[DateTime]::UtcNow.ToString('o')
+        source_commit=$sourceCommit;source_dirty=$sourceDirty;builder_schema=1
+        platform='windows-x86_64';data_compatibility='base game source hash and data policy'
+    } -Force
+    if($BuildOnly -and $Profile -eq 'title-frame' -and [IO.Path]::GetFileName($destination) -like 'personal-*'){
+        $build | Add-Member -NotePropertyName activation_ready -NotePropertyValue $false -Force
+    }
     $build | Add-Member -NotePropertyName generated_sources -NotePropertyValue $files -Force
     $projectInputs=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'crates') -Recurse -File | Where-Object { $_.Extension -in @('.rs','.txt','.toml','.wgsl','.hlsl') })
     $projectInputs+=@(Get-Item -LiteralPath (Join-Path $projectRoot 'Cargo.toml'),(Join-Path $projectRoot 'Cargo.lock'),(Join-Path $projectRoot 'rust-toolchain.toml'),$PSCommandPath)
@@ -84,6 +102,7 @@ try {
         # builder must not replace the shared executable before we copy it.
         $sharedLease=[IO.File]::Open((Join-Path $compileTarget '.rbo-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     }
+    if($ReportProgress){& $ReportProgress 30 'Compiling the native executable'}
     & $cargo +1.100.0 build --locked --offline --manifest-path $manifest --target-dir $compileTarget
     if ($LASTEXITCODE -ne 0) {throw 'Native compilation of generated initialization failed.'}
     $executable=Join-Path $destination 'target/debug/rbo-bounded-init.exe'

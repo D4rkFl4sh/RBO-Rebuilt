@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct State {
     memory_report:Option<std::time::Instant>,
+    pub(super) online_captured: u64,
+    online_presented: u64,
     textures: BTreeMap<u32, Texture>,
     // Only the current, never-bound atlas may have outstanding writes.
     pending_upload: Option<u32>,
@@ -16,6 +18,28 @@ pub(super) struct State {
     pub(super) initial: u32,
     device: u32,
     transforms: BTreeMap<u32, [u32; 16]>,
+}
+impl State {
+    pub(super) fn has_lock(&self) -> bool { self.lock.is_some() }
+    pub(super) fn append_online_media(&self, objects: &mut BTreeMap<u32, rbo_runtime::online::media::MediaObject>) -> Result<()> {
+        use rbo_runtime::online::media::MediaObject;
+        // Vulkan textures own separate COM identities from the legacy
+        // GraphicsObjects texture map. Export the same keys as the CPU shadows.
+        for &object in self.textures.keys() {
+            if objects.contains_key(&object) {
+                return Err(format!("Duplicate Vulkan texture identity {object:08x} in native media registry"));
+            }
+            objects.insert(object, MediaObject::Surface);
+        }
+        Ok(())
+    }
+    pub(super) fn append_rollback_resources(&self, resources: &mut rbo_runtime::online::resources::MediaResources) -> Result<()> {
+        if self.has_lock() { return Err("Texture capture requires an unlocked Vulkan boundary".into()); }
+        for (&object, texture) in &self.textures {
+            resources.insert_texture(object, rbo_runtime::online::resources::TextureResource::new(texture.descriptor.clone(), texture.pitch, texture.pixels.clone())?)?;
+        }
+        Ok(())
+    }
 }
 struct Texture {
     descriptor: Vec<u8>,
@@ -150,7 +174,52 @@ fn rgba(t: &Texture) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
+/// Present the latest complete confirmed frame independently of the source
+/// update clock. Some(true) is a new source frame; Some(false) is a repeat.
+pub(super) fn present_online_latest(s: &Session, allow_repeat: bool) -> Result<Option<bool>> {
+    let (renderer, hwnd) = {
+        let objects = s.objects.borrow();
+        if objects.graphics.vulkan.online_captured == 0 || !objects.fixed_client_ready ||
+            (!allow_repeat && objects.graphics.vulkan.online_captured == objects.graphics.vulkan.online_presented) {
+            return Ok(None);
+        }
+        let renderer = objects.graphics.modern.as_ref().and_then(|adapter| adapter.vulkan.clone());
+        (renderer, objects.windows.first().copied())
+    };
+    let (Some(renderer), Some(hwnd)) = (renderer, hwnd) else { return Ok(None); };
+    if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) } != 0 {
+        return Ok(None);
+    }
+    let mut client = windows_sys::Win32::Foundation::RECT::default();
+    if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client) } == 0 {
+        return Err("Cannot read online presentation client size".into());
+    }
+    if client.right <= 0 || client.bottom <= 0 {
+        return Ok(None);
+    }
+    if !renderer.borrow_mut().present_online_frame(client.right as u32, client.bottom as u32)? {
+        return Ok(None);
+    }
+    let now = std::time::Instant::now();
+    let mut objects = s.objects.borrow_mut();
+    objects.graphics.present_count += 1;
+    let state = &mut objects.graphics.vulkan;
+    let unique = state.online_presented != state.online_captured;
+    state.online_presented = state.online_captured;
+    if state.memory_report.is_none_or(|last| now.duration_since(last).as_secs() >= 10) {
+        state.memory_report = Some(now);
+        drop(objects);
+        crate::session_metrics::native_memory();
+        renderer.borrow().log_storage();
+    }
+    Ok(Some(unique))
+}
+
 pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
+    invoke_with_context(s, r, None)
+}
+
+pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_runtime::online::media::MediaContext>) -> Result<Option<Reply>> {
     let renderer = {
         s.objects
             .borrow()
@@ -199,6 +268,98 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
         }
     }
     let result = match r {
+        Request::OnlineSurfaceCreate { parent, object, descriptor } => {
+            com32::rollback_offscreen_dimensions(descriptor)?;
+            // Native memory placement is cosmetic for the modern renderer.
+            // If the source's video-memory attempt fails, retry its documented
+            // system-memory fallback using the same reserved COM identity.
+            let expected = {
+                let state = s.objects.borrow();
+                state.free_com.last().copied().map_or_else(|| com32::object_slot(state.next_com), Ok)?
+            };
+            if expected != *object {
+                return Err("Confirmed offscreen COM identity differs from rollback allocation".into());
+            }
+            let create = |descriptor: Vec<u8>| super::draw_surfaces::invoke(s, &Request::CreateDrawSurface {
+                object: *parent, descriptor, destination: *object,
+            });
+            let mut reply = create(descriptor.clone())?;
+            let caps = word(descriptor, 104);
+            if reply.value != 0 && caps & 0x4000 != 0 {
+                super::super::recycle_com_object(s, *object)?;
+                let mut fallback = descriptor.clone();
+                fallback[104..108].copy_from_slice(&((caps & !0x4000) | 0x800).to_le_bytes());
+                reply = create(fallback)?;
+            }
+            if reply.value != 0 {
+                return Err(format!("Confirmed offscreen creation failed HRESULT={:08x} caps={caps:08x}", reply.value));
+            }
+            if reply.writes.len() != 2
+                || reply.writes[0].address != *object || reply.writes[0].bytes != object.to_le_bytes()
+                || reply.writes[1].address != *object || reply.writes[1].bytes != com32::SURFACE_VTABLE.to_le_bytes()
+            {
+                return Err("Confirmed offscreen creation returned a different object".into());
+            }
+            // Preserve the requested logical dimensions/caps in the facade.
+            s.objects.borrow_mut().graphics.surfaces.get_mut(object)
+                .ok_or("Confirmed offscreen surface missing")?.requested = descriptor.clone();
+            Reply::value(0)
+        }
+        Request::OnlineSurfaceRelease { object } => {
+            {
+                let o = s.objects.borrow();
+                let surface = o.graphics.surfaces.get(object).ok_or("Unknown confirmed offscreen surface")?;
+                com32::rollback_offscreen_dimensions(&surface.requested)?;
+                if surface.primary || o.graphics.vulkan.lock.as_ref().is_some_and(|lock| lock.0 == *object) {
+                    return Err("Cannot release primary or locked confirmed surface".into());
+                }
+            }
+            renderer.borrow_mut().release_target(*object)?;
+            let reply = super::draw_surfaces::invoke(s, &Request::DrawSurfaceRelease { object: *object })?;
+            if reply.value != 0 || !reply.writes.is_empty() {
+                return Err("Confirmed offscreen release reference count differs".into());
+            }
+            super::super::recycle_com_object(s, *object)?;
+            Reply::value(0)
+        }
+        Request::OnlineTextureCreate { parent, object, descriptor } => {
+            super::pointer(s,*parent)?;
+            super::draw_textures::validate_descriptor(descriptor)?;
+            let (w,h,bits)=(word(descriptor,12),word(descriptor,8),word(descriptor,84));
+            let pitch=(w*(bits/8)+3)&!3;
+            let identity=super::super::reserve_com_object(s)?;
+            if identity!=*object {return Err("Confirmed texture COM identity differs from rollback allocation".into());}
+            let t=Texture{descriptor:descriptor.clone(),pixels:vec![0;pitch as usize*h as usize],pitch,uploaded:false};
+            if s.objects.borrow_mut().graphics.vulkan.textures.insert(identity,t).is_some(){return Err("Duplicate confirmed texture".into());}
+            Reply::value(0)
+        }
+        Request::OnlineTextureRelease { object } => {
+            let mut o=s.objects.borrow_mut();
+            let state=&mut o.graphics.vulkan;
+            if state.lock.as_ref().is_some_and(|lock|lock.0==*object) || state.textures.remove(object).is_none(){return Err("Invalid confirmed texture release".into());}
+            if state.pending_upload==Some(*object){state.pending_upload=None;}
+            drop(o);
+            renderer.borrow_mut().release_texture(*object);
+            super::super::recycle_com_object(s,*object)?;
+            Reply::value(0)
+        }
+        Request::OnlineTextureUpload { object, pixels } => {
+            let mut o = s.objects.borrow_mut();
+            let state = &mut o.graphics.vulkan;
+            if state.lock.is_some() { return Err("Confirmed upload while a native texture is locked".into()); }
+            let texture = state.textures.get_mut(object).ok_or("Unknown confirmed texture identity")?;
+            if texture.pixels.len() != pixels.0.len() { return Err("Confirmed texture upload size mismatch".into()); }
+            texture.pixels.copy_from_slice(&pixels.0);
+            let (w,h) = (word(&texture.descriptor,12),word(&texture.descriptor,8));
+            let bytes = rgba(texture)?;
+            let eligible = stage02_landscape_sample(w,h,&bytes) || ((w,h)==(2048,1024) && stage02_landscape(w,h,&rbo_runtime::image::digest(&pixels.0)));
+            let mut render = renderer.borrow_mut();
+            render.upload(*object,w,h,&bytes)?;
+            render.landscape_edges(*object,eligible);
+            texture.uploaded = true;
+            if state.pending_upload == Some(*object) { state.pending_upload = None; }
+            Reply::value(0)
+        }
         Request::CreateDirect3DDevice {
             object,
             guid,
@@ -223,7 +384,7 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             if !valid || guid.as_slice() != &expected[196..212] {
                 return Err("Vulkan device source GUID/parent mismatch".into());
             }
-            let presentation={let host=s.host.borrow();rbo_render_vulkan::presentation::Presentation::new(host.native_widescreen(),host.display_size().unwrap_or([640,480]))?};
+            let presentation={let host=s.host.borrow();rbo_render_vulkan::presentation::Presentation::new(host.native_widescreen(),host.display_size().unwrap_or([640,480]))?.with_aspect_ratio(host.keep_aspect_ratio())};
             renderer.borrow_mut().presentation(presentation)?;
             if let Some((w,h,rgba))=s.host.borrow().bezel()?{renderer.borrow_mut().bezel(w,h,&rgba)?;}
             renderer.borrow_mut().target(*surface, w, h)?;
@@ -319,6 +480,20 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             if t.uploaded {
                 renderer.borrow_mut().upload(*object, word(&t.descriptor, 12), word(&t.descriptor, 8), &rgba(t)?)?;
             }
+            Reply::value(0)
+        }
+        Request::DrawSurfaceClearBlack { object } if context.is_some() && s.objects.borrow()
+            .graphics.surfaces.get(object).is_some_and(|surface|
+                com32::rollback_offscreen_dimensions(&surface.requested).is_ok()) =>
+        {
+            let (width, height) = {
+                let o = s.objects.borrow();
+                let [w, h] = com32::rollback_offscreen_dimensions(&o.graphics.surfaces[object].requested)?;
+                (w, h)
+            };
+            let mut render = renderer.borrow_mut();
+            render.ensure_target(*object, width, height)?;
+            render.clear_offscreen_black(*object)?;
             Reply::value(0)
         }
         Request::DrawSurfaceRelease { object }
@@ -492,7 +667,7 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 .ok_or("Unknown Vulkan device release")?;
             Reply::value(0)
         }
-        Request::Direct3DScene { .. } => {let(scene,camera)={let m=s.machine.borrow();(m.memory.read32(crate::session_metrics::SCENE).ok(),m.visual.camera)};let mut r=renderer.borrow_mut();r.scene(scene);r.camera(camera);Reply::value(0)},
+        Request::Direct3DScene { .. } => {let(scene,camera)=if let Some(context)=context{(context.scene,context.camera)}else{let m=s.machine.borrow();(m.memory.read32(crate::session_metrics::SCENE).ok(),m.visual.camera)};let mut r=renderer.borrow_mut();r.scene(scene);r.camera(camera);Reply::value(0)},
         Request::Direct3DSetTransform { state, matrix, .. } => {
             s.objects
                 .borrow_mut()
@@ -560,7 +735,7 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
         }
         Request::Direct3DIndexedQuad { vertices, .. }
         | Request::Direct3DIndexedTriangle { vertices, .. } => {
-            let metadata={let m=s.machine.borrow();if m.visual.wide{let ptr=m.memory.read32(m.regs[4].checked_add(16).ok_or("Visual draw stack overflow")?)?;m.visual.metadata(ptr)}else{Default::default()}};
+            let metadata=if let Some(context)=context{context.metadata}else{let m=s.machine.borrow();if m.visual.wide{let ptr=m.memory.read32(m.regs[4].checked_add(16).ok_or("Visual draw stack overflow")?)?;m.visual.metadata(ptr)}else{Default::default()}};
             renderer.borrow_mut().draw_landscape_edges(vertices,metadata.anchor,metadata.background_projection,metadata.world_scale,metadata.landscape_edges)?;
             Reply::value(0)
         }
@@ -621,11 +796,22 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
             let mut requested = s.host.borrow().display_size().unwrap_or([640, 480]);
             if !ready {
                 let mode=s.host.borrow().window_mode();
-                if mode==crate::display_mode::Mode::Windowed{crate::callback_probe::resize_frozen_preview(hwnd,requested)?;}
+                if mode==crate::display_mode::Mode::Windowed {
+                    let actual = crate::callback_probe::resize_window_client(hwnd, requested)?;
+                    if actual != requested {
+                        eprintln!("RBO_DISPLAY requested_client={requested:?} actual_client={actual:?}");
+                    }
+                    requested = actual;
+                }
                 let display=crate::display_mode::apply(hwnd,mode,requested)?;
                 if mode!=crate::display_mode::Mode::Windowed{requested=[(display.rect.right-display.rect.left)as u32,(display.rect.bottom-display.rect.top)as u32];}
                 s.objects.borrow_mut().display=Some(display);
-                s.objects.borrow_mut().fixed_client_ready = true;
+                if requested.contains(&0) {
+                    let mut renderer = renderer.borrow_mut();
+                    renderer.flush()?;
+                    renderer.finish_frame();
+                    return Ok(Some(Reply::value(0)));
+                }
                 let instance = unsafe {
                     windows_sys::Win32::System::LibraryLoader::GetModuleHandleA(std::ptr::null())
                 };
@@ -637,20 +823,33 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                         requested[1],
                     )
                 }?;
+                s.objects.borrow_mut().fixed_client_ready = true;
             }
-            if s.host.borrow().window_mode()!=crate::display_mode::Mode::Windowed{let o=s.objects.borrow();if let Some(display)=&o.display{requested=[(display.rect.right-display.rect.left)as u32,(display.rect.bottom-display.rect.top)as u32];}}
             if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) } != 0 {
                 {let mut renderer=renderer.borrow_mut();renderer.flush()?;renderer.finish_frame();}
                 let mut o=s.objects.borrow_mut();
-                o.graphics.frame_rate.reset();
                 o.metrics.set_minimized(true,std::time::Instant::now());
+                return Ok(Some(Reply::value(0)));
+            }
+            let mut client = windows_sys::Win32::Foundation::RECT::default();
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client) } == 0 {
+                return Err("Cannot read the presentation client size".into());
+            }
+            if client.right <= 0 || client.bottom <= 0 {
+                let mut renderer = renderer.borrow_mut();
+                renderer.flush()?;
+                renderer.finish_frame();
+                return Ok(Some(Reply::value(0)));
+            }
+            if context.is_some() {
+                renderer.borrow_mut().capture_online_frame(*source)?;
+                s.objects.borrow_mut().graphics.vulkan.online_captured += 1;
                 return Ok(Some(Reply::value(0)));
             }
             let presented = renderer
                 .borrow_mut()
-                .present(*source, requested[0], requested[1])?;
+                .present(*source, client.right as u32, client.bottom as u32)?;
             if presented {
-                let show = s.host.borrow().show_fps();
                 let mut o = s.objects.borrow_mut();
                 o.graphics.present_count += 1;
                 let now=std::time::Instant::now();
@@ -667,30 +866,10 @@ pub(super) fn invoke(s: &Session, r: &Request) -> Result<Option<Reply>> {
                 }
                 o.metrics.set_minimized(false,now);
                 o.metrics.presented(now);
-                o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
-                {let machine=s.machine.borrow();o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now);}
-                let reading = if show {
-                    o.graphics.frame_rate.presented(now)
-                } else {
-                    None
-                };
-                drop(o);
-                if let Some(reading) = reading {
-                    let title = match reading {
-                        crate::frame_rate::Reading::WarmingUp => {
-                            format!("RBO-Native | {} | FPS: ...",renderer.borrow().api_label())
-                        }
-                        crate::frame_rate::Reading::Rate(v) => {
-                            format!("RBO-Native | {} | FPS: {v:.1}",renderer.borrow().api_label())
-                        }
-                    };
-                    let text: Vec<_> = title.encode_utf16().chain(Some(0)).collect();
-                    unsafe {
-                        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                            hwnd,
-                            text.as_ptr(),
-                        );
-                    }
+                if context.is_none() {
+                    o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
+                    let machine=s.machine.borrow();
+                    o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now);
                 }
             }
             Reply::value(0)
@@ -732,6 +911,35 @@ mod tests {
             uploaded: false,
         }
     }
+    #[test]
+    fn vulkan_texture_registry_matches_rollback_shadows() {
+        use rbo_runtime::online::{media::MediaObject, resources::MediaResources};
+        use rbo_runtime::threads::rollback::{ClockOrigin, RollbackExecution};
+        let session = super::super::tests::session();
+        let first = super::super::super::reserve_com_object(&session).unwrap();
+        let second = super::super::super::reserve_com_object(&session).unwrap();
+        for object in [first, second] {
+            let mut image = texture(32, [0xff0000, 0xff00, 0xff, 0xff000000], 0);
+            image.descriptor[..4].copy_from_slice(&124u32.to_le_bytes());
+            session.objects.borrow_mut().graphics.vulkan.textures.insert(object, image);
+            session.machine.borrow_mut().memory.write32(object, com32::SURFACE_VTABLE).unwrap();
+        }
+        let state = session.objects.borrow();
+        let mut identities = BTreeMap::new();
+        state.graphics.append_online_media(&mut identities).unwrap();
+        assert_eq!(identities.get(&first), Some(&MediaObject::Surface));
+        assert_eq!(identities.get(&second), Some(&MediaObject::Surface));
+        let mut resources = MediaResources::default();
+        state.graphics.append_rollback_resources(&mut resources).unwrap();
+        drop(state);
+        let execution = RollbackExecution::adopt_shared(
+            session.machine.clone(), session.dispatch, Default::default(), Default::default(),
+            ClockOrigin::default(),
+        ).unwrap();
+        let execution = execution.with_media(identities).unwrap();
+        assert!(execution.with_media_resources(resources).is_ok());
+    }
+
     #[test]
     fn rgb_formats_preserve_alpha_channel_order_and_row_padding() {
         for (bits, masks, value, expected) in [
@@ -804,6 +1012,25 @@ mod tests {
         assert!(invoke(&s,&Request::DrawSurfaceCopy{object:destination,source,destination:[1,0],source_rect:[0,0,64,64]}).is_err());
         s.objects.borrow_mut().graphics.surfaces.remove(&source);
         assert!(invoke(&s,&request).is_err());
+    }
+    #[test]
+    fn offscreen_target_release_preserves_queued_copy_and_recreates_clean_target() {
+        let mut renderer = rbo_render_vulkan::modern::Renderer::new("vulkan").unwrap();
+        let (source, destination, copy) = (1, 2, 3);
+        renderer.target(source, 64, 64).unwrap();
+        renderer.clear(3, 0xff123456).unwrap();
+        renderer.ensure_target(destination, 64, 64).unwrap();
+        renderer.copy_target(source, destination, [0, 0, 64, 64], [0, 0]).unwrap();
+        renderer.ensure_target(copy, 64, 64).unwrap();
+        renderer.copy_target(destination, copy, [0, 0, 64, 64], [0, 0]).unwrap();
+        assert!(renderer.release_target(source).is_err());
+        renderer.release_target(destination).unwrap();
+        assert!(renderer.target_size(destination).is_err());
+        renderer.ensure_target(destination, 32, 32).unwrap();
+        renderer.clear_offscreen_black(destination).unwrap();
+        assert!(renderer.readback(copy).unwrap().chunks_exact(4).all(|pixel| pixel == [0x12, 0x34, 0x56, 255]));
+        assert_eq!(renderer.target_size(destination).unwrap(), [32, 32]);
+        assert!(renderer.readback(destination).unwrap().chunks_exact(4).all(|pixel| pixel[..3] == [0, 0, 0]));
     }
     #[test]
     fn released_vulkan_textures_reuse_guest_identity_across_a_long_session(){

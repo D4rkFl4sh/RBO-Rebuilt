@@ -39,6 +39,12 @@ impl ResourceFile {
         }Ok(())
     }
     fn native(&mut self)->io::Result<&mut File>{self.complete()?;self.file.as_mut().ok_or_else(||io::Error::other("Resource file unavailable"))}
+    #[cfg(feature = "online-experiment")]
+    pub(super) fn logical_position(&self) -> u64 { self.position }
+    // The read-ahead buffer is indexed by logical file offsets. A restored
+    // cursor can reuse it; any cache miss seeks before reading.
+    #[cfg(feature = "online-experiment")]
+    pub(super) fn restore_logical_position(&mut self, position: u64) { self.position = position; }
     pub fn metadata(&mut self)->io::Result<std::fs::Metadata>{self.native()?.metadata()}
     fn prefetch(&mut self) {
         // Only a small number of resource handles retain speculative windows.

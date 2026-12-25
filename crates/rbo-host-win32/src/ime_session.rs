@@ -286,6 +286,7 @@ mod tests {
                 application: true,
             deadline: None,
             manual_menu: false,
+            windowed_placement: Cell::new(None),
             manual_closed: std::cell::Cell::new(false),
             focused: std::cell::Cell::new(true),
                 objects: RefCell::new(objects),

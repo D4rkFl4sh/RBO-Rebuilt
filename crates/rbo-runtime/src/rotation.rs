@@ -66,6 +66,54 @@ impl RotationCache {
 }
 
 impl Machine {
+    // 0040F680. Keep both PUSH writes after restoring ESI and EDI.
+    pub fn try_identity_copy(&mut self) -> bool {
+        let sp = self.regs[4];
+        if self.flags & 0x400 != 0 || !(STACK_BASE+8..=STACK_BASE+STACK_SIZE-8).contains(&sp)
+            || self.steps.checked_add(25).is_none_or(|n| n > self.budget) {
+            return false;
+        }
+        let Ok(dst) = self.memory.read32(sp+4) else { return false; };
+        if dst.abs_diff(0x809e58) < 64 { return false; }
+        let Ok(template) = self.memory.read(0x809e58, 64) else { return false; };
+        let copy: [u8; 64] = template.try_into().unwrap();
+        let Some((out, saved)) = self.memory.distinct_write_spans((dst,64),(sp-8,8)) else {
+            return false;
+        };
+        saved[..4].copy_from_slice(&self.regs[7].to_le_bytes());
+        saved[4..].copy_from_slice(&self.regs[6].to_le_bytes());
+        out.copy_from_slice(&copy);
+        self.regs[1] = 0;
+        self.steps += 25;
+        self.pc = 0x40f694;
+        true
+    }
+
+    // 004109A6. Overlap with either POP slot requires scalar execution.
+    pub fn try_rotation_finish(&mut self) -> bool {
+        let sp = self.regs[4];
+        let dst = self.regs[6];
+        if self.steps.checked_add(15).is_none_or(|n| n > self.budget)
+            || sp > u32::MAX - 116 || dst > u32::MAX - 64
+            || (dst + 12 < sp + 32 && sp + 24 < dst + 64) {
+            return false;
+        }
+        let Ok(frame) = self.memory.read(sp + 24, 92) else { return false; };
+        let word = |i: usize| u32::from_le_bytes(frame[i..i+4].try_into().unwrap());
+        let saved = [word(4), word(0)];
+        let xyz = [word(80), word(84), word(88)];
+        let Ok(out) = self.memory.writable_bytes(dst + 12, 52) else { return false; };
+        for i in [0,16,32] { out[i..i+4].fill(0); }
+        out[36..48].copy_from_slice(xyz.map(u32::to_le_bytes).as_flattened());
+        out[48..].copy_from_slice(&1.0f32.to_le_bytes());
+        self.regs[..3].copy_from_slice(&xyz);
+        self.regs[6..8].copy_from_slice(&saved);
+        // The last ADD replaces all arithmetic flags of ADD ESP,24.
+        self.regs[4] = self.add(sp + 32, 64, 32);
+        self.steps += 15;
+        self.pc = 0x4109df;
+        true
+    }
     /// 004109E0..00410A8A, before the original affine CALL. Retain
     /// the original blocks for short budgets, special values and faults.
     pub fn try_angle_matrices(&mut self) -> bool {
@@ -229,6 +277,78 @@ mod tests {
     use super::*;
     use crate::{machine::INITIAL_SP, Memory, Permission};
 
+    #[test]
+    fn copy_and_finish_preserve_matrix_stack_flags_and_guards() {
+        let mut m = fixture();
+        let sp = INITIAL_SP;
+        let template = std::array::from_fn::<_,64,_>(|i| i as u8);
+        m.memory.map(0x809e58,64,Permission::ReadOnly,"template",&template).unwrap();
+        m.regs[4] = sp;
+        m.regs[6] = BASE;
+        m.regs[7] = 99;
+        m.flags = 0x247;
+        m.memory.write32(sp+4,BASE).unwrap();
+        m.budget = 24;
+        assert!(!m.try_identity_copy());
+        m.budget = 25;
+        m.flags |= 0x400;
+        assert!(!m.try_identity_copy());
+        m.flags &= !0x400;
+        assert!(m.try_identity_copy());
+        assert_eq!(m.memory.read(BASE,64).unwrap(), template);
+        assert_eq!(m.memory.read32(sp-8).unwrap(),99);
+        assert_eq!(m.memory.read32(sp-4).unwrap(),BASE);
+        assert_eq!((m.steps,m.pc,m.flags,m.regs[1],m.regs[4]),(25,0x40f694,0x247,0,sp));
+        m.memory.write32(sp+24,17).unwrap();
+        m.memory.write32(sp+28,31).unwrap();
+        let xyz = [0x80000000,0x7fc00001,0x3f800000];
+        for (i,x) in xyz.into_iter().enumerate() {
+            m.memory.write32(sp+104+i as u32*4,x).unwrap();
+        }
+        m.budget = 39;
+        assert!(!m.try_rotation_finish());
+        m.budget = 40;
+        m.regs[6] = sp;
+        assert!(!m.try_rotation_finish());
+        m.regs[6] = BASE;
+        let mut reference = fixture();
+        reference.flags = m.flags;
+        reference.add(sp,24,32);
+        reference.add(sp+32,64,32);
+        assert!(m.try_rotation_finish());
+        assert_eq!((m.steps,m.pc,m.flags,m.regs[4]),(40,0x4109df,reference.flags,sp+96));
+        assert_eq!(&m.regs[..3],&xyz);
+        assert_eq!(&m.regs[6..],&[31,17]);
+        let mut expected = template;
+        for i in [12,28,44] { expected[i..i+4].fill(0); }
+        expected[48..60].copy_from_slice(xyz.map(u32::to_le_bytes).as_flattened());
+        expected[60..].copy_from_slice(&1f32.to_le_bytes());
+        assert_eq!(m.memory.read(BASE,64).unwrap(),expected);
+    }
+
+    #[test]
+    fn matrix_return_reads_once_and_rejects_return_slot_aliases() {
+        for affine in [true,false] {
+            let mut m = fixture();
+            let sp = INITIAL_SP;
+            m.regs[4] = sp;
+            for (i,x) in [0x4109a6,sp,BASE,BASE].into_iter().enumerate() {
+                m.memory.write32(sp+4*i as u32,x).unwrap();
+            }
+            for i in 0..16 { m.memory.write32(BASE+4*i,1f32.to_bits()).unwrap(); }
+            let run = |m: &mut Machine| if affine {
+                m.try_affine3x3_return(&[0x410676;85],&[[[0,16];3];9]).unwrap()
+            } else {
+                m.try_matrix4x4_return(&[0x4103e3;196],&[[[0,16];4];16]).unwrap()
+            };
+            assert_eq!(run(&mut m),None);
+            assert_eq!((m.regs[4],m.steps),(sp,0));
+            m.memory.write32(sp+4,BASE+64).unwrap();
+            assert_eq!(run(&mut m),Some(0x4109a6));
+            assert_eq!(m.regs[4],sp+4);
+            assert_eq!(m.memory.read32(BASE+64).unwrap(),if affine {3f32} else {4f32}.to_bits());
+        }
+    }
     fn fixture() -> Machine {
         let mut mem = Memory::default();
         mem.map(BASE, 176, Permission::ReadWrite, "matrices", &[0xa5; 176])

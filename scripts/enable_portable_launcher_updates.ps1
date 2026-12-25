@@ -8,7 +8,7 @@ $target=Join-Path $root 'scripts/github_testing.ps1'
 $source=Join-Path $PSScriptRoot 'github_testing.ps1'
 $policy=Get-Content -LiteralPath (Join-Path $root 'Updater/update-policy.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if($policy.endpoint -cne 'https://github.com/D4rkFl4sh/RBO-Native-Updates'){
-    throw 'Este Portable no esta inscrito en el canal GitHub Testing de RBO-Native.'
+    throw 'Este Portable no esta inscrito en el canal GitHub Testing de RBO-Rebuilt.'
 }
 $entry=@($package.files | Where-Object {$_.path -ceq 'scripts/github_testing.ps1'})
 if($entry.Count -ne 1){throw 'Inventario de Portable incompatible con esta migracion.'}
@@ -27,7 +27,7 @@ try {
     [IO.File]::Replace($helper,$target,$backup)
     try { [IO.File]::Replace($next,$packagePath,(Join-Path $work 'previous.json')) }
     catch { [IO.File]::Replace($backup,$target,(Join-Path $work 'rejected.ps1')); throw }
-    Write-Output 'Actualizaciones del launcher habilitadas. Abre RBO-Native y usa Actualizar.'
+    Write-Output 'Actualizaciones del launcher habilitadas. Abre RBO-Rebuilt y usa Actualizar.'
 } finally {
     if(Test-Path -LiteralPath $work) {
         foreach($name in 'next.ps1','previous.ps1','package.json','previous.json','rejected.ps1'){

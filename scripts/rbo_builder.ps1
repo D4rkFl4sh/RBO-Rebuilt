@@ -1,10 +1,10 @@
 # Developer build UI. Construction is a separate process; never starts the game.
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly,[switch]$HistoryOnly,$HistoryOwner,[string]$HistoryGameExecutable)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'builder_actions.ps1')
 if($ValidateOnly){
- foreach($file in @('builder_job.ps1','create_updater_patch.py','install_updater_patch.ps1','create_personal_build.ps1','build_initialization.ps1','build_portable.py','set_current_build.ps1')){
+ foreach($file in @('builder_job.ps1','sync_portable_channel.ps1','export_testing_launcher.py','build_standalone_installer.py','create_compiler_kit.py','create_updater_patch.py','install_updater_patch.ps1','create_personal_build.ps1','build_initialization.ps1','build_portable.py','set_current_build.ps1')){
   if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot $file))){throw "Falta $file"}
  }
  foreach($file in @('C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe','C:\Decompiler\Projects\tools\rbo-native\rust\cargo\bin\cargo.exe')){if(-not(Test-Path -LiteralPath $file)){throw "Falta herramienta: $file"}}
@@ -13,7 +13,7 @@ if($ValidateOnly){
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $versionScript = Join-Path $PSScriptRoot 'project_version.ps1'
-$form=New-Object Windows.Forms.Form;$form.Text='RBO-Native Builder';$form.ClientSize=New-Object Drawing.Size(690,614);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.StartPosition='CenterScreen'
+$form=New-Object Windows.Forms.Form;$form.Text='RBO-Rebuilt Builder';$form.ClientSize=New-Object Drawing.Size(690,614);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.StartPosition='CenterScreen'
 function Label($text,$x,$y){$c=New-Object Windows.Forms.Label;$c.Text=$text;$c.AutoSize=$true;$c.Location=New-Object Drawing.Point($x,$y);$form.Controls.Add($c)}
 $installedVersions = New-Object Windows.Forms.Label
 $installedVersions.SetBounds(18,17,654,25)
@@ -26,15 +26,18 @@ function Refresh-BuilderVersions {
   if ($package.product_version) { "v$($package.product_version)" } else { 'sin version' }
  } else { 'sin instalar' }
  $installedVersions.Text = "Desarrollo v$devVersion   |   Portable $portableVersion"
- $form.Text = "RBO-Native Builder | Desarrollo v$devVersion"
+ $form.Text = "RBO-Rebuilt Builder | Desarrollo v$devVersion"
 }
 Refresh-BuilderVersions
 Label 'Ejecutable original del juego base (solo lectura):' 18 50
 $game=New-Object Windows.Forms.TextBox;$game.SetBounds(18,73,558,25);$game.Text='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe';$form.Controls.Add($game)
+try{
+ if(Test-Path -LiteralPath $game.Text -PathType Leaf){$form.Icon=[Drawing.Icon]::ExtractAssociatedIcon($game.Text)}
+}catch{Write-Verbose $_.Exception.Message}
 $browse=New-Object Windows.Forms.Button;$browse.Text='Buscar...';$browse.SetBounds(582,72,90,27);$form.Controls.Add($browse)
 $browse.Add_Click({$d=New-Object Windows.Forms.OpenFileDialog;$d.Filter='Juego base (rbo.exe)|rbo.exe';try{if($d.ShowDialog($form) -eq 'OK'){$game.Text=$d.FileName}}finally{$d.Dispose()}})
 $mode=New-Object Windows.Forms.ComboBox;$mode.DropDownStyle='DropDownList';$mode.SetBounds(18,119,654,26)
-@('Recompile dev build','Update dev build','Create Portable build','Update Portable build','Create Updater Patch')|ForEach-Object{[void]$mode.Items.Add($_)};$mode.SelectedIndex=1;$form.Controls.Add($mode)
+@('Recompile dev build','Update dev build','Create Portable build','Update Portable build','Create Updater Patch','Create Release Build','Update Github Repo')|ForEach-Object{[void]$mode.Items.Add($_)};$mode.SelectedIndex=1;$form.Controls.Add($mode)
 Label 'Version de la build o paquete' 18 161
 $versionInput = New-Object Windows.Forms.TextBox
 $versionInput.SetBounds(225,157,162,25)
@@ -44,35 +47,84 @@ Label 'Builds en out/f4-startup | Paquete en Portable' 18 205
 $description=New-Object Windows.Forms.Label;$description.SetBounds(18,224,654,32);$form.Controls.Add($description)
 $describe={
  $patch=$mode.SelectedIndex -eq 4
- foreach($field in @($game,$browse,$versionInput)){$field.Enabled=!$patch}
- $open.Text=if($patch){'Abrir parches'}else{'Abrir Portable'}
-$description.Text=@('Recompila siempre y selecciona una nueva build de desarrollo.','Recompila si hay cambios pendientes; conserva la build actual si ya esta al dia.','Crea Portable desde la build seleccionada. Requiere una carpeta Portable nueva o vacia.','Publica el ejecutable seleccionado en GitHub privado. Para incluir cambios, usa Update dev build primero.','Crea un ZIP privado en out/updater-patches. No compila ni publica. Contiene la clave de testers.')[$mode.SelectedIndex] }
+ $release=$mode.SelectedIndex -eq 5
+ $github=$mode.SelectedIndex -eq 6
+ $game.Enabled=$browse.Enabled=!($patch -or $release -or $github)
+ $versionInput.Enabled=!($patch -or $github)
+ if($github){$versionInput.Text=& $versionScript -SelectedBuild}
+ $open.Text=if($release){'Abrir Release'}elseif($patch){'Abrir parches'}else{'Abrir Portable'}
+$description.Text=@('Recompila siempre y selecciona una nueva build de desarrollo.','Recompila si hay cambios pendientes; conserva la build actual si ya esta al dia.','Crea Portable desde la build seleccionada. Requiere una carpeta Portable nueva o vacia.','Actualiza el Portable local desde la build seleccionada y conserva UserData.','Crea un ZIP privado en out/updater-patches. No compila ni publica. Contiene la clave de testers.','Crea un instalador local en Release con las herramientas integradas. Sin datos del juego ni publicacion.','Publica la build de desarrollo seleccionada en GitHub Testing privado. No requiere actualizar Portable.')[$mode.SelectedIndex] }
 
 $run=New-Object Windows.Forms.Button;$run.Text='Ejecutar';$run.SetBounds(18,257,120,31);$form.Controls.Add($run)
 $open=New-Object Windows.Forms.Button;$open.Text='Abrir Portable';$open.SetBounds(150,257,140,31);$form.Controls.Add($open)
 $mode.Add_SelectedIndexChanged($describe);& $describe
-$open.Add_Click({$p=if($mode.SelectedIndex -eq 4){Join-Path $root 'out/updater-patches'}else{Join-Path $root 'Portable'};if(Test-Path -LiteralPath $p){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}})
+$open.Add_Click({$p=if($mode.SelectedIndex -eq 5){Join-Path $root 'Release'}elseif($mode.SelectedIndex -eq 4){Join-Path $root 'out/updater-patches'}else{Join-Path $root 'Portable'};if(Test-Path -LiteralPath $p){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}})
+$history=New-Object Windows.Forms.Button;$history.Text='Build History / Rollback';$history.SetBounds(302,257,185,31);$form.Controls.Add($history)
+$showBuildHistory={try {
+ if($script:worker){return}
+ $python='C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe'
+ $rows=& $python -B (Join-Path $PSScriptRoot 'prepare_build_retention.py') --list
+ if($LASTEXITCODE){throw 'No se pudo validar el historial local.'}
+ $rows=@($rows | ConvertFrom-Json)
+ if(-not $rows.Count){throw 'No hay builds recuperables en el almacenamiento activo.'}
+ $dialog=New-Object Windows.Forms.Form
+ $dialog.Text='Build History / Rollback';$dialog.ClientSize=New-Object Drawing.Size(660,240)
+ $dialog.StartPosition='CenterParent'
+ $list=New-Object Windows.Forms.ListBox;$list.SetBounds(14,14,632,168);$dialog.Controls.Add($list)
+ for($i=0;$i -lt $rows.Count;$i++){
+  $active=if($rows[$i].active){'  [Active]'}else{''}
+  [void]$list.Items.Add(("v{0}  ·  {1}  ·  {2}{3}" -f $rows[$i].version,$rows[$i].created,$rows[$i].id,$active))
+ }
+ $list.SelectedIndex=0
+ $activate=New-Object Windows.Forms.Button;$activate.Text='Activate';$activate.SetBounds(14,192,115,29)
+ $activate.DialogResult=[Windows.Forms.DialogResult]::OK;$dialog.Controls.Add($activate)
+ try {
+  $owner=if($HistoryOnly -and $HistoryOwner){$HistoryOwner}else{$form}
+  if($dialog.ShowDialog($owner) -ne [Windows.Forms.DialogResult]::OK -or $list.SelectedIndex -lt 0){return}
+  $row=$rows[$list.SelectedIndex]
+  if($row.active){return}
+  $original=if($HistoryOnly -and $HistoryGameExecutable){$HistoryGameExecutable}else{$game.Text}
+  if(-not(Test-Path -LiteralPath $original -PathType Leaf)){throw 'Selecciona el rbo.exe original del juego base.'}
+  $jobRoot=Join-Path $root 'out/builder-jobs';[IO.Directory]::CreateDirectory($jobRoot)|Out-Null
+  $activationLease=[IO.File]::Open((Join-Path $jobRoot '.builder.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+  try{& (Join-Path $PSScriptRoot 'set_current_build.ps1') -BuildDirectory $row.build -GameExecutable $original -TestGoal start_scene -Rollback | Out-Null}
+  finally{$activationLease.Dispose()}
+  if(!$HistoryOnly){
+   Refresh-BuilderVersions
+   $versionInput.Text=$row.version
+   $status.Text='Build de desarrollo activada. El Portable y UserData siguen independientes.'
+  }
+ }finally{$dialog.Dispose()}
+}catch{
+ $owner=if($HistoryOnly -and $HistoryOwner){$HistoryOwner}else{$form}
+ [void][Windows.Forms.MessageBox]::Show($owner,$_.Exception.Message,'Build History / Rollback')
+}}
+$history.Add_Click($showBuildHistory)
+if($HistoryOnly){
+ try{& $showBuildHistory}finally{$form.Dispose()}
+ return
+}
 $progress=New-Object Windows.Forms.ProgressBar;$progress.SetBounds(18,300,654,16);$form.Controls.Add($progress)
 $status=New-Object Windows.Forms.Label;$status.SetBounds(18,325,654,40);$status.Text='Listo. Recompilar puede tardar varios minutos.';$form.Controls.Add($status)
 $log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.SetBounds(18,370,654,220);$form.Controls.Add($log)
 $script:worker=$null;$script:job=$null
 $run.Add_Click({try{
  if($script:worker){return}
- $operation=@('build','update-dev','create-portable','portable','updater-patch')[$mode.SelectedIndex]
+ $operation=@('build','update-dev','create-portable','portable','updater-patch','release','update-github')[$mode.SelectedIndex]
  $includeGit=$false
  if($operation -eq 'updater-patch'){
     $choice=[Windows.Forms.MessageBox]::Show($form,'Incluir Git para Portables antiguos? Elige No solo si todos tienen Updater/Git. Comparte el ZIP solo con testers.','Create Updater Patch','YesNoCancel','Question')
     if($choice -eq [Windows.Forms.DialogResult]::Cancel){return}
     $includeGit=$choice -eq [Windows.Forms.DialogResult]::Yes
  }else{
-    if(-not(Test-Path -LiteralPath $game.Text -PathType Leaf)){throw 'Selecciona el rbo.exe original del juego base.'}
-    $productVersion = & $versionScript -VersionToValidate $versionInput.Text
+    if($operation -notin @('release','update-github') -and -not(Test-Path -LiteralPath $game.Text -PathType Leaf)){throw 'Selecciona el rbo.exe original del juego base.'}
+    $productVersion = if($operation -eq 'update-github'){ & $versionScript -SelectedBuild } else { & $versionScript -VersionToValidate $versionInput.Text }
     $versionInput.Text = $productVersion
  }
  if ($operation -eq 'create-portable' -and
      (Test-Path -LiteralPath (Join-Path $root 'Portable/portable-package.json') -PathType Leaf)) {
     $mode.SelectedIndex = 3
-    $status.Text = 'Ya existe un Portable. Revisa la version y pulsa Ejecutar para actualizarlo y publicar los parches.'
+    $status.Text = 'Ya existe un Portable. Revisa la version y pulsa Ejecutar para actualizarlo localmente.'
     return
  }
  $skipCharacters = $false
@@ -85,13 +137,14 @@ $run.Add_Click({try{
  }
  $script:job=Join-Path $root ('out/builder-jobs/'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8));[IO.Directory]::CreateDirectory($script:job)|Out-Null
  $args=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+(Join-Path $PSScriptRoot 'builder_job.ps1')+'"'),'-Mode',$operation,'-JobDirectory',('"'+$script:job+'"'))
- if($operation -ne 'updater-patch'){$args+=@('-ProductVersion',$productVersion,'-GameExecutable',('"'+$game.Text+'"'))}
+ if($operation -notin @('updater-patch','update-github')){$args+=@('-ProductVersion',$productVersion)}
+ if($operation -notin @('release','updater-patch','update-github')){$args+=@('-GameExecutable',('"'+$game.Text+'"'))}
  if($includeGit){$args+='-IncludeGit'}
  if ($skipCharacters) { $args += '-SkipCharacterExport' }
  $script:worker=Start-Process -FilePath (Resolve-BuilderShell) -ArgumentList $args -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput (Join-Path $script:job 'output.log') -RedirectStandardError (Join-Path $script:job 'errors.log') -PassThru
  foreach($c in @($run,$mode,$game,$browse,$versionInput)){$c.Enabled=$false}
  $progress.Style='Marquee';$status.Text='Trabajando. El resultado y los registros quedaran en out/builder-jobs.';$log.Clear()
-}catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Native Builder')|Out-Null}})
+}catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt Builder')|Out-Null}})
 $timer=New-Object Windows.Forms.Timer;$timer.Interval=750
 $timer.Add_Tick({if($script:worker){
  try{
@@ -102,7 +155,7 @@ $timer.Add_Tick({if($script:worker){
    foreach($c in @($run,$mode,$game,$browse,$versionInput)){$c.Enabled=$true}; & $describe
    Refresh-BuilderVersions
    $result=Join-Path $script:job 'result.json'
-   if((Test-Path -LiteralPath $result) -and (Get-Content -LiteralPath $result -Raw|ConvertFrom-Json).success){$status.Text=if($mode.SelectedIndex -eq 4){'Parche privado creado en out/updater-patches. Usa Abrir parches.'}elseif($mode.SelectedIndex -eq 3){'Portable actualizado. GitHub Testing sincronizado sin releases.'}else{'Terminado correctamente. El juego no se ha iniciado.'}}
+   if((Test-Path -LiteralPath $result) -and (Get-Content -LiteralPath $result -Raw|ConvertFrom-Json).success){$status.Text=if($mode.SelectedIndex -eq 5){'Release local creado. Usa Abrir Release para ver el instalador.'}elseif($mode.SelectedIndex -eq 4){'Parche privado creado en out/updater-patches. Usa Abrir parches.'}elseif($mode.SelectedIndex -eq 3){'Portable actualizado localmente.'}elseif($mode.SelectedIndex -eq 6){'GitHub Testing sincronizado sin releases.'}else{'Terminado correctamente. El juego no se ha iniciado.'}}
    else{$status.Text='No se completo. Revisa el registro mostrado y out/builder-jobs.'}
   }
  }catch{$status.Text='No se pudo leer el registro: '+$_.Exception.Message}

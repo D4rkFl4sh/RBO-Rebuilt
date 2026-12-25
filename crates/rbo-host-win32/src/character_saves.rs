@@ -60,6 +60,26 @@ impl Characters {
         Ok(())
     }
     fn commit(&self, file: &File) -> Result<()> {
+        let _lock = self.profile_lock()?;
+        self.commit_unlocked(file)
+    }
+    fn profile_lock(&self) -> Result<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        if self.root.canonicalize().map_err(|e|e.to_string())? != self.root || self.root.starts_with(&self.source) { return Err("Invalid local character profile root".into()); }
+        let path = self.root.join(".character-write.lock");
+        if let Ok(metadata) = std::fs::symlink_metadata(&path) {
+            if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("Invalid character profile lock".into()); }
+        }
+        for _ in 0..20 {
+            match std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(0).open(&path) {
+                Ok(lock) => return Ok(lock),
+                Err(error) if error.raw_os_error() == Some(32) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Err("Character profile is busy in another instance".into())
+    }
+    fn commit_unlocked(&self, file: &File) -> Result<()> {
         let path = self.path(file.slot)?;
         let temporary = self
             .root
@@ -80,6 +100,70 @@ impl Characters {
         }
         result
     }
+    fn current_record(&self, slot: u8) -> Result<Option<Vec<u8>>> {
+        let local = self.path(slot)?;
+        let path = if local.exists() { local }
+            else if self.root.join(format!(".chr-deleted{slot:02}.flag")).exists() { return Ok(None); }
+            else { self.source.join("Data").join("SaveData").join(format!("chr_data{slot:02}.sav")) };
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !metadata.is_file() || metadata.len() > LIMIT as u64 { return Err("Invalid existing character file".into()); }
+        Ok(Some(std::fs::read(path).map_err(|error| error.to_string())?))
+    }
+
+    /// Persist a confirmed owner update into the normal Single Player profile.
+    /// Concurrent edits and unimported occupied slots are never overwritten.
+    /// If the requested slot conflicts, fork into an available local slot.
+    pub(crate) fn persist_online(&self, preferred: u8, previous: Option<[u8;32]>, bytes: &[u8]) -> Result<Option<u8>> {
+        use rbo_runtime::online::character::record_digest;
+        if !(1..=15).contains(&preferred) { return Err("Invalid online local save slot".into()); }
+        let updated = record_digest(bytes)?;
+        let result = (|| -> Result<Option<u8>> {
+            let _lock = self.profile_lock()?;
+            let current = self.current_record(preferred)?;
+            let digest = current.as_ref().and_then(|record| record_digest(record).ok());
+            if digest == Some(updated) { return Ok(Some(preferred)); }
+            let slot = if (current.is_none() && previous.is_none()) || (previous.is_some() && digest == previous) {
+                Some(preferred)
+            } else {
+                let mut empty = None;
+                for candidate in 1..=15 {
+                    if self.current_record(candidate)?.is_none() { empty = Some(candidate); break; }
+                }
+                empty
+            };
+            if let Some(slot) = slot {
+                self.commit_unlocked(&File {slot, bytes:bytes.to_vec(),position:bytes.len(),writable:true})?;
+            }
+            Ok(slot)
+        })();
+        match result {
+            Ok(Some(slot)) => return Ok(Some(slot)),
+            Err(error) => rbo_diagnostics::line(format_args!("RBO_ONLINE profile_write_conflict slot={preferred} error={error}")),
+            Ok(None) => (),
+        }
+        // Full or unavailable profile: preserve a complete confirmed record
+        // in an independent recovery file outside the numbered namespace.
+        if self.root.canonicalize().map_err(|e|e.to_string())? != self.root || self.root.starts_with(&self.source) { return Err("Invalid local recovery root".into()); }
+        let hex = updated.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let recovery = self.root.join(format!("online-recovery-{preferred:02}-{hex}.sav"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&recovery) {
+            Ok(mut file) => {
+                let result = file.write_all(bytes).and_then(|_| file.sync_all());
+                drop(file);
+                if let Err(error) = result { let _ = std::fs::remove_file(&recovery); return Err(error.to_string()); }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if record_digest(&std::fs::read(&recovery).map_err(|e|e.to_string())?)? != updated { return Err("Online recovery file differs".into()); }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+        Ok(None)
+    }
+
     pub(crate) fn invoke(&mut self, r: &Request) -> Result<Option<Reply>> {
         if let Request::SetCharacterAttributes{slot,attributes}=*r {
             if attributes!=0x80{return Err("Unsupported character attributes".into());}
@@ -93,6 +177,7 @@ impl Characters {
             return Ok(Some(reply));
         }
         if let Request::DeleteCharacter{slot}=*r {
+            let _lock = self.profile_lock()?;
             let path=self.path(slot)?;
             if !path.exists(){return Ok(Some(Reply::failure(0,2)));}
             Self::independent(&path)?;
@@ -316,6 +401,40 @@ mod tests {
     fn call(c: &mut Characters, r: Request) -> Reply {
         c.invoke(&r).unwrap().unwrap()
     }
+    fn encoded_character(id: u32) -> Vec<u8> {
+        let mut seed=19u32;
+        let next=|seed:&mut u32| {let step=|value:u32|0x3fdu32.wrapping_sub(value.wrapping_mul(0x1521e397))&0x7fffffff;
+            let first=step(*seed);*seed=step(first);((first>>15)&0xffff)|(*seed&0x7fff0000)};
+        let mut sum=0u32;let mut file=0x100001u32.to_le_bytes().to_vec();
+        for word in 0..358 {let value=if word==0{id}else{word};sum=sum.wrapping_add(value);file.extend_from_slice(&(value^next(&mut seed)).to_le_bytes());}
+        file.extend_from_slice(&19u32.to_le_bytes());file.extend_from_slice(&(sum^next(&mut seed)).to_le_bytes());file
+    }
+
+    #[test]
+    fn confirmed_online_progress_uses_offline_slots_and_preserves_conflicts() {
+        use rbo_runtime::online::character::record_digest;
+        let f=Fixture::new();let initial=encoded_character(1);let update=encoded_character(2);let later=encoded_character(3);
+        let original_dir=f.source.join("Data/SaveData");std::fs::create_dir_all(&original_dir).unwrap();
+        std::fs::write(original_dir.join("chr_data01.sav"),&initial).unwrap();
+        let c=Characters::new(&f.root,&f.source).unwrap();
+        assert_eq!(c.persist_online(1,Some(record_digest(&initial).unwrap()),&update).unwrap(),Some(1));
+        assert_eq!(std::fs::read(f.root.join("chr_data01.sav")).unwrap(),update);
+        assert_eq!(std::fs::read(original_dir.join("chr_data01.sav")).unwrap(),initial);
+        // A different session still expecting the original forks to slot two.
+        assert_eq!(c.persist_online(1,Some(record_digest(&initial).unwrap()),&later).unwrap(),Some(2));
+        assert_eq!(std::fs::read(f.root.join("chr_data01.sav")).unwrap(),update);
+        assert_eq!(std::fs::read(f.root.join("chr_data02.sav")).unwrap(),later);
+        let mut single=Characters::new(&f.root,&f.source).unwrap();
+        let h=call(&mut single,Request::OpenRead{path:r".\Data\SaveData\chr_data02.sav".into(),share:1,flags:0x80}).value;
+        let read=call(&mut single,Request::ReadFile{handle:h,destination:100,count:1444,read_count:200});
+        assert_eq!(read.writes[1].bytes,later);
+        for slot in 3..=15 {std::fs::write(f.root.join(format!("chr_data{slot:02}.sav")),&initial).unwrap();}
+        let recovery=encoded_character(4);
+        assert_eq!(c.persist_online(1,None,&recovery).unwrap(),None);
+        let recovery_path=std::fs::read_dir(&f.root).unwrap().filter_map(|entry|entry.ok()).map(|entry|entry.path()).find(|path|path.file_name().unwrap().to_string_lossy().starts_with("online-recovery-")).unwrap();
+        assert_eq!(std::fs::read(recovery_path).unwrap(),recovery);
+    }
+
     #[test]
     fn deletion_keeps_original_and_prevents_original_read_fallback() {
         let f=Fixture::new();

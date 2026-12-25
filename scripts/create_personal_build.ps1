@@ -1,5 +1,5 @@
 # Local build assistant. Original installation is input only and is never run.
-param([switch]$Recompile,[switch]$SkipPortable,[switch]$ValidateOnly,[switch]$SkipCharacterExport,[string]$ProductVersion,[ValidateSet('create','update')][string]$PortableOperation='update',[string]$GameExecutable='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe')
+param([switch]$Recompile,[switch]$SkipPortable,[switch]$ValidateOnly,[switch]$SkipCharacterExport,[string]$ProductVersion,[ValidateSet('create','update')][string]$PortableOperation='update',[string]$GameExecutable='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe',[string]$BuildParent,[scriptblock]$ReportProgress)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $python='C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe'
@@ -11,20 +11,41 @@ $version = if ($PSBoundParameters.ContainsKey('ProductVersion')) {
     & $versionScript -VersionToValidate $ProductVersion
 } else { & $versionScript -SelectedBuild }
 if($SkipPortable -and -not $Recompile){throw 'Crear solo una build requiere recompilar.'}
-if($ValidateOnly){@{project=$root;destination=(Join-Path $root 'Portable');selected_build=$build;recompile=[bool]$Recompile;portable=(-not $SkipPortable);game_executed=$false}|ConvertTo-Json;return}
+if($BuildParent -and !$Recompile){throw 'El destino personalizado requiere recompilar.'}
+if($Recompile){
+ . (Join-Path $PSScriptRoot 'builder_actions.ps1')
+ if(!$BuildParent){$BuildParent=Join-Path $root 'out/f4-startup'}
+ $parent=Get-RboBuildParent $root $BuildParent $GameExecutable
+}
+if($ValidateOnly){@{project=$root;destination=$(if($SkipPortable){$parent}else{Join-Path $root 'Portable'});selected_build=$build;recompile=[bool]$Recompile;portable=(-not $SkipPortable);game_executed=$false}|ConvertTo-Json;return}
 Push-Location $root
 try{
  if($Recompile){
+  $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
+  $currentSize=(Get-Item -LiteralPath (Join-Path $build 'target/debug/rbo-bounded-init.exe')).Length
+  $required=[Math]::Max(2GB, $currentSize * 3)
+  if($drive.AvailableFreeSpace -lt $required){throw "Espacio inferior al estimado ($required bytes). La build actual se conserva."}
   $previous=$build
-  $relative='out/f4-startup/personal-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
+  $name='personal-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
+  $relative=[IO.Path]::GetRelativePath($root,(Join-Path $parent $name))
   Write-Host 'Compilando el codigo actual. Esto puede tardar varios minutos.'
-  & (Join-Path $PSScriptRoot 'build_initialization.ps1') -GameExecutable $GameExecutable -OutputDirectory $relative -Profile title-frame -OptimizeProbe -OptimizationLevel 3 -ProductVersion $version -SourceDataPolicy base_stage_scripts_and_stage_select_packed -BuildOnly
+  & (Join-Path $PSScriptRoot 'build_initialization.ps1') -GameExecutable $GameExecutable -OutputDirectory $relative -Profile title-frame -OptimizeProbe -OptimizationLevel 3 -ProductVersion $version -SourceDataPolicy base_stage_scripts_and_stage_select_packed -BuildOnly -ReportProgress $ReportProgress
+  if($ReportProgress){& $ReportProgress 90 'Verifying the build'}
   $build=Join-Path $root $relative
   $config=Join-Path $build 'local-config';[IO.Directory]::CreateDirectory($config)|Out-Null
   foreach($name in @('SystemConfig.cnf','TARanking.sav')){[IO.File]::Copy((Join-Path $previous ('local-config/'+$name)),(Join-Path $config $name),$true)}
   $check=& (Join-Path $build 'target/debug/rbo-bounded-init.exe') --check-artifact
   if($LASTEXITCODE -ne 0 -or -not($check|ConvertFrom-Json).artifact_verified){throw 'La comprobacion del ejecutable construido fallo.'}
-  & (Join-Path $PSScriptRoot 'set_current_build.ps1') -BuildDirectory $relative -TestGoal start_scene
+  $artifactManifest=Join-Path $build 'build-manifest.json'
+  $artifact=Get-Content -LiteralPath $artifactManifest -Raw -Encoding utf8|ConvertFrom-Json
+  $artifact|Add-Member -NotePropertyName activation_ready -NotePropertyValue $true -Force
+  $manifestDraft=Join-Path $build ('verified-'+[Guid]::NewGuid().ToString('N')+'.tmp')
+  try{
+   [IO.File]::WriteAllText($manifestDraft,($artifact|ConvertTo-Json -Depth 40),[Text.UTF8Encoding]::new($false))
+   [IO.File]::Replace($manifestDraft,$artifactManifest,[NullString]::Value)
+  }finally{if([IO.File]::Exists($manifestDraft)){[IO.File]::Delete($manifestDraft)}}
+  if($ReportProgress){& $ReportProgress 97 'Activating the verified build'}
+  & (Join-Path $PSScriptRoot 'set_current_build.ps1') -BuildDirectory $relative -TestGoal start_scene -GameExecutable $GameExecutable -Retain
  }
  if($SkipPortable){Write-Host ('Build creada y seleccionada: '+$build);return}
  Write-Host 'Preparando Portable y verificando los archivos. UserData se conserva al actualizar.'
@@ -49,5 +70,5 @@ try{
  & $python @portableArgs
  if($LASTEXITCODE -ne 0){throw 'No se pudo terminar el paquete portable; revisa el mensaje anterior.'}
  Write-Host ('Portable preparado: '+(Join-Path $root 'Portable'))
- Write-Host 'Abre RBO-Native.exe dentro de esa carpeta. La prueba visual sigue siendo manual.'
+ Write-Host 'Abre RBO-Rebuilt.exe dentro de esa carpeta. La prueba visual sigue siendo manual.'
 }finally{Pop-Location}

@@ -262,6 +262,9 @@ impl Gpu {
         }
     }
     pub(super) fn log_memory_segments(&self) {
+        if std::env::var_os("RBO_PRIVATE_DIAGNOSTICS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
         let query = || -> windows::core::Result<()> {
             let device: IDXGIDevice = self.device.cast()?;
             // The device still owns its adapter; the OS writes into live locals.

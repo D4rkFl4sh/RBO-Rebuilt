@@ -93,4 +93,24 @@ class PerformanceSummaryTests(unittest.TestCase):
         self.assertEqual(report['logic_updates']['average_updates_per_second'],105)
         self.assertEqual(report['logic_updates_by_scene']['title']['updates'],240)
         self.assertEqual(report['stutters_by_scene']['tavern']['count'],2)
+    def test_online_pacing_presentation_and_peer_statistics_are_independent(self):
+        report = module.summarize([
+            "RBO_ONLINE started players=2 simulation_hz=120 fps_cap=none",
+            "RBO_ONLINE pacing frame=120 ticks=120 confirmed=118 interval_aps=120.0 speed_ratio=1.0",
+            "RBO_ONLINE presentation frame=120 presented=340 unique_presented=119 repeated_presented=221 fps=340.0",
+            "RBO_ONLINE rollback frame=120 restores=2 replayed_updates=4",
+            "RBO_ONLINE network frame=120 peer_slot=2 ping_ms=23 rtt_jitter_ms=2.0 send_queue=0",
+            "RBO_ONLINE network frame=240 peer_slot=2 ping_ms=31 rtt_jitter_ms=2.4 send_queue=3",
+            "RBO_ONLINE summary ticks=240 aps=120.0 fps=340.0",
+        ])["online"]
+        self.assertEqual(report["summary"]["ticks"], 240)
+        self.assertEqual(report["presentation"][0]["unique_presented"], 119)
+        self.assertEqual(report["rollback"][0]["replayed_updates"], 4)
+        self.assertEqual(report["peer_summary"][0]["ping_mean_ms"], 27)
+        self.assertEqual(report["peer_summary"][0]["max_send_queue"], 3)
+        solo = module.summarize(["RBO_ONLINE network frame=120 mode=solo ping_ms=na rtt_jitter_ms=na peers=0"])["online"]
+        self.assertIsNone(solo["network"][0]["ping_ms"])
+        self.assertEqual(solo["peer_summary"], [])
+        old = module.summarize(["RBO_ONLINE ticks=3001 confirmed=3001 pending=0 recovered=721 aps=119.98"])["online"]
+        self.assertEqual(old["last_pacing"]["ticks"], 3001)
 if __name__=='__main__':unittest.main()

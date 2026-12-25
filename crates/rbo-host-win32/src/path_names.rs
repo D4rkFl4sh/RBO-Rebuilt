@@ -27,6 +27,39 @@ pub(crate) fn rename_extension(address:u32,path:&[u8],extension:&[u8])->Result<R
 mod tests {
     use super::*;
     #[test]
+    fn rollback_ascii_rename_matches_native_path_semantics() {
+        use rbo_runtime::services::rename_ascii_path_extension;
+        let long = vec![b'x'; 259];
+        let max_replace = [vec![b'x'; 255], b".old".to_vec()].concat();
+        for (path, extension) in [
+            (b"Data\\synthetic.dat".as_slice(), b".fob".as_slice()),
+            (b"Data\\synthetic".as_slice(), b".dat".as_slice()),
+            (b"Data.old\\synthetic".as_slice(), b".fob".as_slice()),
+            (b"Data.old/synthetic".as_slice(), b".fob".as_slice()),
+            (b"dir/name.a.b".as_slice(), b".dat".as_slice()),
+            (b"foo.jpg bar".as_slice(), b".fob".as_slice()),
+            (b"foo.bar ".as_slice(), b".fob".as_slice()),
+            (b".foo".as_slice(), b".fob".as_slice()),
+            (b"foo.".as_slice(), b".fob".as_slice()),
+            (b"foo".as_slice(), b"fob".as_slice()),
+            (b"".as_slice(), b".fob".as_slice()),
+            (b"foo.jpg".as_slice(), b"".as_slice()),
+            (long.as_slice(), b".dat".as_slice()),
+            (max_replace.as_slice(), b".new".as_slice()),
+        ] {
+            let native = rename_extension(0x72000000, path, extension).unwrap();
+            let rollback = rename_ascii_path_extension(0x72000000, path, extension).unwrap();
+            assert_eq!(native.value, rollback.value, "{path:?} {extension:?}");
+            assert_eq!(native.writes.len(), rollback.writes.len());
+            for (expected, actual) in native.writes.iter().zip(&rollback.writes) {
+                assert_eq!(expected.address, actual.address);
+                assert_eq!(expected.bytes, actual.bytes);
+            }
+        }
+        assert!(rename_ascii_path_extension(0, &[0x82, 0x5c], b".fob").is_err());
+    }
+
+    #[test]
     fn extension_replacement_uses_owned_buffers_without_files_or_windows() {
         for (path,extension,expected) in [
             (b"Data\\synthetic.dat".as_slice(),b".fob".as_slice(),b"Data\\synthetic.fob".as_slice()),

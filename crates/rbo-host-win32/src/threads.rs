@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     ffi::c_void,
     ptr,
-    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicU8, Ordering}, Arc, Mutex},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -29,6 +29,12 @@ pub struct ThreadTrace {
     pub error: Option<String>,
 }
 type DiagnosticTrace = Arc<Mutex<ThreadTrace>>;
+use rbo_runtime::threads::rollback::{ParkedContext,ThreadHandoff};
+const RUNNING:u8=0;
+const PARK_REQUESTED:u8=1;
+const HANDOFF_COMMITTED:u8=2;
+type ParkedState=Arc<Mutex<Option<ParkedContext>>>;
+
 fn record(
     trace: &Option<DiagnosticTrace>,
     request: &rbo_runtime::Request,
@@ -60,9 +66,13 @@ struct Entry {
     stopping: Arc<AtomicBool>,
     host: Box<dyn Host + Send>,
     outcome: Arc<Mutex<Option<Result<u32>>>>,
+    gate: Arc<AtomicU8>,
+    parked: ParkedState,
+    transferred: bool,
 }
 impl Drop for Entry {
     fn drop(&mut self) {
+        if self.transferred { return; }
         if let Err(error) = self.process.retire_context_slot(self.slot) {
             if let Ok(mut result) = self.outcome.lock() {
                 *result = Some(Err(error));
@@ -74,6 +84,7 @@ struct Thread {
     trace: Option<DiagnosticTrace>,
     pointer: usize,
     outcome: Arc<Mutex<Option<Result<u32>>>>,
+    parked: ParkedState,
 }
 pub enum CreateOutcome {
     Created { token: u32, id: u32 },
@@ -87,40 +98,43 @@ pub struct NativeThreads {
     completed: Vec<DiagnosticTrace>,
     retired: Vec<usize>,
     stopping: Arc<AtomicBool>,
+    gate: Arc<AtomicU8>,
 }
 // Preserve the guest timeout and wait-all behavior while letting shutdown
 // interrupt a worker blocked in an infinite Win32 wait.
-fn invoke_worker(entry: &mut Entry, request: &rbo_runtime::Request)
-    -> Result<Option<rbo_runtime::services::Reply>>
-{
+enum WorkerCall { Reply(rbo_runtime::services::Reply), Shutdown, ForwardWait(u32) }
+fn park_entry(entry: &mut Entry, pending: Option<rbo_runtime::machine::PendingService>, remaining: Option<u32>) -> Result<bool> {
+    if entry.gate.load(Ordering::Acquire) != PARK_REQUESTED { return Ok(false); }
+    *entry.parked.lock().map_err(|_| "Poisoned parked worker")? = Some(ParkedContext { context: entry.context.clone(), pending, remaining_wait_ms: remaining });
+    while entry.gate.load(Ordering::Acquire) == PARK_REQUESTED && !entry.stopping.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let committed = entry.gate.load(Ordering::Acquire) == HANDOFF_COMMITTED;
+    if committed { entry.transferred = true; }
+    else { entry.parked.lock().map_err(|_| "Poisoned parked worker")?.take(); }
+    Ok(committed)
+}
+
+fn invoke_worker(entry: &mut Entry, request: &rbo_runtime::Request, remaining: Option<u32>) -> Result<WorkerCall> {
     use rbo_runtime::Request;
     let timeout = match request {
-        Request::WaitForSingle { milliseconds, .. }
-        | Request::WaitForMultiple { milliseconds, .. } => *milliseconds,
-        _ => return entry.host.invoke(request).map(Some),
+        Request::WaitForSingle { milliseconds, .. } | Request::WaitForMultiple { milliseconds, .. } => remaining.unwrap_or(*milliseconds),
+        _ => return entry.host.invoke(request).map(WorkerCall::Reply),
     };
-    if timeout <= 25 {
-        return entry.host.invoke(request).map(Some);
-    }
+    if remaining.is_none() && timeout<=25 && entry.gate.load(Ordering::Acquire)==RUNNING {return entry.host.invoke(request).map(WorkerCall::Reply);}
     let deadline = (timeout != u32::MAX).then(|| Instant::now() + Duration::from_millis(timeout.into()));
     let mut request = request.clone();
     loop {
-        if entry.stopping.load(Ordering::Acquire) {
-            return Ok(None);
-        }
-        let milliseconds = deadline.map_or(25, |end| {
-            let ns = end.saturating_duration_since(Instant::now()).as_nanos();
-            ns.div_ceil(1_000_000).min(25) as u32
-        });
+        if entry.stopping.load(Ordering::Acquire) { return Ok(WorkerCall::Shutdown); }
+        let left = deadline.map_or(u32::MAX, |end| end.saturating_duration_since(Instant::now()).as_nanos().div_ceil(1_000_000).min(u32::MAX as u128) as u32);
+        if entry.gate.load(Ordering::Acquire) == PARK_REQUESTED { return Ok(WorkerCall::ForwardWait(left)); }
+        let milliseconds = left.min(25);
         match &mut request {
-            Request::WaitForSingle { milliseconds: limit, .. }
-            | Request::WaitForMultiple { milliseconds: limit, .. } => *limit = milliseconds,
+            Request::WaitForSingle { milliseconds: limit, .. } | Request::WaitForMultiple { milliseconds: limit, .. } => *limit = milliseconds,
             _ => unreachable!(),
         }
         let reply = entry.host.invoke(&request)?;
-        if reply.value != 258 || deadline.is_some_and(|end| Instant::now() >= end) {
-            return Ok(Some(reply));
-        }
+        if reply.value != 258 || deadline.is_some_and(|end| Instant::now() >= end) { return Ok(WorkerCall::Reply(reply)); }
     }
 }
 
@@ -129,6 +143,7 @@ unsafe extern "system" fn start(pointer: *mut c_void) -> u32 {
     let mut entry = unsafe { Box::from_raw(pointer as *mut Entry) };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u32> {
         while !entry.stopping.load(Ordering::Acquire) {
+            if park_entry(&mut entry,None,None)? { return Ok(0); }
             match entry.process.advance(&mut entry.context)? {
                 Suspension::Yielded => std::thread::yield_now(),
                 Suspension::Stopped => return Ok(entry.context.result()),
@@ -141,7 +156,18 @@ unsafe extern "system" fn start(pointer: *mut c_void) -> u32 {
                         )?;
                         return Ok(code);
                     }
-                    let Some(reply) = invoke_worker(&mut entry, &pending.request)? else { break };
+                    let mut remaining = None;
+                    let reply = loop {
+                        match invoke_worker(&mut entry, &pending.request, remaining)? {
+                            WorkerCall::Reply(reply) => break Some(reply),
+                            WorkerCall::Shutdown => break None,
+                            WorkerCall::ForwardWait(left) => {
+                                if park_entry(&mut entry,Some(pending.clone()),Some(left))? { return Ok(0); }
+                                remaining = Some(left);
+                            }
+                        }
+                    };
+                    let Some(reply) = reply else { break };
                     if entry.stopping.load(Ordering::Acquire) { break; }
                     record(&entry.trace, &pending.request, &reply)?;
                     entry.process.complete(&mut entry.context, pending, reply)?;
@@ -156,6 +182,7 @@ unsafe extern "system" fn start(pointer: *mut c_void) -> u32 {
         eprintln!("AOT worker failed: {message}");
         entry.host.worker_failed(message);
     }
+    if entry.transferred { return 0; }
     let code = result.as_ref().copied().unwrap_or(0xc0000001);
     if let Some(trace) = &entry.trace {
         if let Ok(mut trace) = trace.lock() {
@@ -169,6 +196,66 @@ unsafe extern "system" fn start(pointer: *mut c_void) -> u32 {
     code
 }
 impl NativeThreads {
+    pub(crate) fn has_native_contexts(&self) -> bool {
+        !self.threads.is_empty() || !self.retired.is_empty()
+    }
+    /// Pause native guest workers cooperatively. No SuspendThread or copied
+    /// OS stack is involved. A cancelled handoff resumes the same pending wait.
+    pub fn park_for_rollback(&mut self, timeout: Duration) -> Result<ThreadHandoff> {
+        self.reap_retired();
+        if !self.retired.is_empty() || self.stopping.load(Ordering::Acquire) || self.gate.load(Ordering::Acquire)!=RUNNING {
+            return Err("Native worker registry cannot enter rollback handoff".into());
+        }
+        let deadline=Instant::now()+timeout;
+        // Let every cancelled previous pause clear its published context.
+        loop {
+            let mut clear=true;
+            for thread in self.threads.values() { clear &= thread.parked.lock().map_err(|_|"Poisoned parked worker")?.is_none(); }
+            if clear { break; }
+            if Instant::now()>=deadline { return Err("Previous native worker pause has not resumed".into()); }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.gate.store(PARK_REQUESTED,Ordering::Release);
+        let result=(|| {
+            loop {
+                if let Some(handoff)=self.parked_snapshot()? { return Ok(handoff); }
+                if Instant::now()>=deadline { return Err("Native worker did not reach a transferable boundary".into()); }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })();
+        if result.is_err() { self.cancel_rollback_park(); }
+        result
+    }
+    fn parked_snapshot(&self)->Result<Option<ThreadHandoff>> {
+        let mut handoff=ThreadHandoff{next_thread:self.next,..Default::default()};
+        for (&token,thread) in &self.threads {
+            if let Some(context)=thread.parked.lock().map_err(|_|"Poisoned parked worker")?.as_ref() {
+                handoff.active.push((token,context.clone()));
+            } else if unsafe {WaitForSingleObject(thread.pointer as _,0)}==0 {
+                handoff.completed.push((token,self.exit_code(token)?));
+            } else { return Ok(None); }
+        }
+        Ok(Some(handoff))
+    }
+    pub(crate) fn is_parked_for_rollback(&self) -> bool { self.gate.load(Ordering::Acquire)==PARK_REQUESTED && self.parked_snapshot().ok().flatten().is_some() }
+    pub fn cancel_rollback_park(&self) {
+        let _=self.gate.compare_exchange(PARK_REQUESTED,RUNNING,Ordering::AcqRel,Ordering::Acquire);
+    }
+    /// Commit only after the caller has checked the parked guest/resource
+    /// boundary. OS entries exit without retiring the transferred VM slots.
+    pub fn commit_rollback_park(&mut self, timeout: Duration) -> Result<ThreadHandoff> {
+        if self.gate.load(Ordering::Acquire)!=PARK_REQUESTED { return Err("Native workers are not parked".into()); }
+        let handoff=self.parked_snapshot()?.ok_or("Native worker park incomplete")?;
+        self.gate.store(HANDOFF_COMMITTED,Ordering::Release);
+        let deadline=Instant::now()+timeout;
+        for thread in self.threads.values() {
+            let remaining=deadline.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128) as u32;
+            if unsafe {WaitForSingleObject(thread.pointer as _,remaining)}!=0 { return Err("Native worker handoff did not exit its OS entry".into()); }
+        }
+        for (_,thread) in std::mem::take(&mut self.threads) { unsafe {CloseHandle(thread.pointer as _); } }
+        Ok(handoff)
+    }
+
     pub fn enable_diagnostics(&mut self) -> Result<()> {
         if !self.threads.is_empty() {
             return Err("Enable thread diagnostics before creation".into());
@@ -209,6 +296,7 @@ impl NativeThreads {
     ) -> Result<CreateOutcome> {
         self.reap_retired();
         let slot = context.slot()?;
+        if self.gate.load(Ordering::Acquire) != RUNNING { process.retire_context_slot(slot)?; return Err("Native worker creation during rollback handoff".into()); }
         if self.threads.len() >= 16 || self.next >= 0x1000000 {
             process.retire_context_slot(slot)?;
             return Ok(CreateOutcome::Failed { error: 8 });
@@ -226,6 +314,7 @@ impl NativeThreads {
         } else {
             None
         };
+        let parked = Arc::new(Mutex::new(None));
         let entry = Box::new(Entry {
             trace: trace.clone(),
             slot,
@@ -234,6 +323,9 @@ impl NativeThreads {
             stopping: self.stopping.clone(),
             host,
             outcome: outcome.clone(),
+            gate:self.gate.clone(),
+            parked:parked.clone(),
+            transferred:false,
         });
         let pointer = Box::into_raw(entry);
         let mut id = 0;
@@ -254,6 +346,7 @@ impl NativeThreads {
                 trace,
                 pointer: handle as usize,
                 outcome,
+                parked,
             },
         );
         Ok(CreateOutcome::Created { token, id })
@@ -320,6 +413,7 @@ impl NativeThreads {
 
     pub(crate) fn shutdown(&mut self) -> Result<()> {
         self.stopping.store(true, Ordering::Release);
+        self.cancel_rollback_park();
         let deadline = Instant::now() + Duration::from_secs(2);
         for handle in self.threads.values().map(|thread| thread.pointer).chain(self.retired.iter().copied()) {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -333,6 +427,7 @@ impl NativeThreads {
 }
 impl Drop for NativeThreads {
     fn drop(&mut self) {
+        self.cancel_rollback_park();
         for handle in self.threads.values().map(|thread| thread.pointer).chain(self.retired.iter().copied()) {
             unsafe { CloseHandle(handle as _) };
         }
@@ -474,6 +569,39 @@ mod tests {
             _ => Err("Unknown wait worker".into()),
         }
     }
+    #[test]
+    fn native_waiting_worker_handoff_restores_original_context_and_event() {
+        use rbo_runtime::{image::Import,shared::SharedMachine,Request,threads::rollback::{RollbackExecution,ClockOrigin}};
+        fn dispatch(machine:&mut Machine)->Result<Flow>{
+            if matches!(machine.pc,0x401000|0x401004){machine.record_logic_update();return Ok(Flow::Jump(0x401004));}
+            waiting_worker(machine)
+        }
+        let mut host=crate::NativeHost::new(None).unwrap();
+        let event=host.invoke(&Request::CreateEvent{manual_reset:false,initial_state:false,name:None}).unwrap().value;
+        let imports=vec![Import{stub:0x20000000,slot:0,library:"KERNEL32.dll".into(),name:Some("WaitForSingleObject".into()),ordinal:None}];
+        let mut resident=Machine::from_image(Memory::default(),imports,b"",false).unwrap();resident.pc=0x401000;
+        let machine=SharedMachine::new(resident);
+        let process=Arc::new(Process::from_shared(machine.clone(),dispatch));let context=process.create_context(0,0x402000,event).unwrap();
+        let worker_host=host.experimental_thread_host().unwrap();
+        let mut threads=NativeThreads::default();
+        let (token,_)=threads.create(process,context,Box::new(worker_host)).unwrap();
+        // Wait until the native guest has reached its source wait call.
+        std::thread::sleep(Duration::from_millis(30));
+        let parked=threads.park_for_rollback(Duration::from_secs(2)).unwrap();assert_eq!(parked.active.len(),1);assert_eq!(parked.active[0].0,token);
+        assert!(parked.active[0].1.pending.is_some());
+        threads.cancel_rollback_park();
+        let parked=threads.park_for_rollback(Duration::from_secs(2)).unwrap();assert_eq!(parked.active.len(),1);
+        host.invoke(&Request::SetEvent{handle:event}).unwrap();
+        let events=host.snapshot_online_events().unwrap();assert!(events.events.iter().any(|e|e.0==event&&e.2));
+        let handoff=threads.commit_rollback_park(Duration::from_secs(2)).unwrap();
+        let mut execution=RollbackExecution::adopt_shared(machine,dispatch,handoff,events,ClockOrigin::default()).unwrap();
+        let checkpoint=execution.capture(128*1024*1024).unwrap();
+        execution.advance_tick(0x401004,32).unwrap();
+        let expected=execution.capture(128*1024*1024).unwrap().state_hash().unwrap();
+        execution.restore(&checkpoint).unwrap();execution.advance_tick(0x401004,32).unwrap();
+        assert_eq!(execution.capture(128*1024*1024).unwrap().state_hash().unwrap(),expected);
+    }
+
     #[test]
     fn shutdown_joins_blocked_worker_after_guest_closes_its_handle() {
         use rbo_runtime::{image::Import, shared::SharedMachine, Request};

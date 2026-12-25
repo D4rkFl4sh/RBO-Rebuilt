@@ -1,7 +1,12 @@
-param()
+param([switch]$Apply)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if (Get-Process -Name cargo,rustc,rbo-bounded-init -ErrorAction SilentlyContinue){throw 'Close the game and builders before rotating builds.'}
+if(-not $Apply){
+ & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' -B (Join-Path $PSScriptRoot 'prepare_build_retention.py') --dry-run
+ if($LASTEXITCODE){throw 'Retention dry run failed.'}
+ return
+}
 $lease=[IO.File]::Open((Join-Path $root 'out/.build-retention.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 try {
  $planPath=& 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' (Join-Path $PSScriptRoot 'prepare_build_retention.py') --keep 10
@@ -30,4 +35,8 @@ try {
  $result=@{kept=$plan.retained;retired_builds=$plan.retired.Count;loose_bytes_removed=($checked|Measure-Object bytes -Sum).Sum;archive_bytes=$plan.archive_bytes;plan=$planPath}
  $result|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $root 'out/launcher/build-retention.json') -Encoding utf8
  $result|ConvertTo-Json -Depth 5 -Compress
+ # Keep ten verified active developer builds. The archive journal remains;
+ # old personal executables and symbols no longer accumulate indefinitely.
+ & 'C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe' -B (Join-Path $PSScriptRoot 'prepare_build_retention.py') --prune-retired-personal
+ if($LASTEXITCODE){throw 'Retired personal archive pruning deferred.'}
 }finally{$lease.Dispose()}

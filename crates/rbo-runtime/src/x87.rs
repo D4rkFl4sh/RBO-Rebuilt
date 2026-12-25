@@ -40,6 +40,17 @@ impl Default for X87State {
     }
 }
 impl X87State {
+    pub(crate) fn update_snapshot_hash(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+        hash.update(self.control.to_le_bytes());
+        hash.update(self.status.to_le_bytes());
+        hash.update((self.stack.len() as u64).to_le_bytes());
+        for slot in self.stack.iter() {
+            hash.update(slot.bits.to_le_bytes());
+            hash.update([u8::from(slot.integer.is_some())]);
+            hash.update(slot.integer.unwrap_or_default().to_le_bytes());
+        }
+    }
     /// Graphics-table finite FMUL/FSIN/FCOS/FPTAN; fixed arithmetic in isolated
     /// helper, never original instructions or an f64 intermediate. Unsupported
     /// control/operands fail before modifying the logical guest stack.
@@ -122,7 +133,7 @@ impl X87State {
     pub(crate) fn try_matrix_product_rows32<const N: usize, const T: usize>(
         &mut self, input: &[u32; 32], plan: &impl MatrixPlan<N, T>,
     ) -> Option<[u32; N]> {
-        if !self.is_empty() || self.wait().is_err() { return None; }
+        if !self.is_empty() || self.control & 0x3f != 0x3f { return None; }
         let (output,status) = rbo_numeric_x87::matrix_product_rows32(
             self.control, self.status & 0x20 != 0, input, plan)?;
         self.status = (self.status & !0x200) | status;
@@ -146,7 +157,7 @@ impl X87State {
         threshold: u32,
     ) -> Option<[u32; 3]> {
         if !self.is_empty() || self.wait().is_err() { return None; }
-        let (output, status) = rbo_numeric_x87::vertex_rows32(self.control, rows, translation, threshold)?;
+        let (output, status) = rbo_numeric_x87::vertex_rows32(self.control, self.status & 0x20 != 0, rows, translation, threshold)?;
         self.status = (self.status & !0x4700) | status;
         Some(output)
     }
@@ -354,6 +365,18 @@ impl X87State {
         slot.integer = None;
         Ok(())
     }
+    /// The source FCOMP zero is exact for finite normal values and signed
+    /// zero. Preserve the FNSTSW observation before the optional reciprocal.
+    pub(crate) fn try_reciprocal_depth32(&self, depth: u32) -> Option<(u32, u16, u16)> {
+        if !self.is_empty() || self.wait().is_err() { return None; }
+        let zero = depth & 0x7fff_ffff == 0;
+        let condition = if zero { 0x4000 } else if depth >> 31 != 0 { 0x100 } else { 0 };
+        let compared = (self.status & !0x4700) | condition;
+        if zero { return Some((0x3f800000, compared, compared)); }
+        let (result, status) = rbo_numeric_x87::reciprocal_depth32(self.control, depth)?;
+        Some((result, compared, (compared & !0x200) | status))
+    }
+
     pub fn divide32(&mut self, value: u32) -> Result<()> {
         self.graphics_operation(rbo_numeric_x87::Operation::Divide32(value))
     }
@@ -583,9 +606,10 @@ impl X87State {
     /// CRT 0047010C forces round-toward-zero. For normal magnitudes below
     /// 2^63, discarded significand bits determine precision exactly. No host
     /// float conversion, stack clone or control-word change is necessary.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn try_truncate_pop(&mut self) -> Option<u64> {
-        let bits = self.stack.last()?.bits;
+        let index = self.stack.length.checked_sub(1)?;
+        let bits = self.stack.slots.get(index)?.bits;
         let exponent = ((bits >> 64) & 0x7fff) as i32;
         let significand = bits as u64;
         if self.status & !self.control & 0x3f != 0 { return None; }
@@ -598,23 +622,28 @@ impl X87State {
                 let shift = 16383 + 63 - exponent;
                 let magnitude = significand >> shift;
                 let value = if bits >> 79 != 0 { magnitude.wrapping_neg() } else { magnitude };
-                (value, magnitude << shift != significand)
+                (value, significand.trailing_zeros() < shift as u32)
             }
         } else {
-            // Keep the existing conversion for special encodings and limits.
-            // FISTP only pops after the last fallible operation.
-            let (control, status) = (self.control, self.status);
-            self.control |= 0x0c00;
-            let result = self.fistp64().ok();
-            self.control = control;
-            if result.is_none() { self.status = status; }
-            return result;
+            return self.truncate_pop_general();
         };
         if inexact && self.control & 0x20 == 0 { return None; }
         self.status = (self.status & !0x200) | if inexact { 0x20 } else { 0 };
-        self.stack.pop();
+        self.stack.length = index;
         self.set_top((self.status >> 11 & 7) + 1);
         Some(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn truncate_pop_general(&mut self) -> Option<u64> {
+        // Preserve the original conversion for special encodings and limits.
+        let (control, status) = (self.control, self.status);
+        self.control |= 0x0c00;
+        let result = self.fistp64().ok();
+        self.control = control;
+        if result.is_none() { self.status = status; }
+        result
     }
 
     /// Rounded signed 64-bit store. Masked invalid returns x87 integer indefinite.
@@ -940,6 +969,58 @@ mod truncate_tests {
     use super::*;
 
     #[test]
+    fn integer_truncation_matches_original() {
+        for value in [i32::MIN,-123456,-1,0,1,123456,i32::MAX] {
+            for control in [0x7f,0x27f,0x37f,0xc7f,0x35f] {
+                let mut actual=X87State::default();actual.control=control;
+                actual.fild32(value).unwrap();actual.status |= 0x220;
+                let mut expected=actual.clone();expected.control |= 0xc00;
+                assert_eq!(actual.try_truncate_pop(),expected.fistp64().ok());
+                assert_eq!((actual.status,actual.len()),(expected.status,expected.len()));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "isolated CPU timing"]
+    fn bench_truncation_paths() {
+        use std::hint::black_box;
+        // Previous normal finite path, including the prior stack access and pop.
+        #[inline]
+        fn previous(f: &mut X87State) -> Option<u64> {
+            let bits=f.stack.last()?.bits;
+            let exponent=((bits>>64)&0x7fff) as i32;
+            let significand=bits as u64;
+            if f.status & !f.control & 0x3f != 0 {return None;}
+            let (value,inexact)=if exponent==0 && significand==0 {(0,false)}
+            else if exponent>0 && exponent<16383+63 && significand>>63==1 {
+                if exponent<16383 {(0,true)} else {
+                    let shift=16383+63-exponent;let magnitude=significand>>shift;
+                    (if bits>>79!=0 {magnitude.wrapping_neg()}else{magnitude},significand.trailing_zeros()<shift as u32)
+                }
+            }else{
+                let (control,status)=(f.control,f.status);f.control|=0xc00;
+                let result=f.fistp64().ok();f.control=control;
+                if result.is_none(){f.status=status;}return result;
+            };
+            if inexact && f.control & 0x20==0{return None;}
+            f.status=(f.status&!0x200)|if inexact{0x20}else{0};
+            f.stack.pop();f.set_top((f.status>>11&7)+1);Some(value)
+        }
+        let slots:Vec<_>=(0..512).map(|i| {
+            let mut f=X87State::default();f.fld32(((i as f32-256.0)*101.37).to_bits()).unwrap();f.stack.slots[0]
+        }).collect();
+        for fast in [false,true,true,false] {
+            let mut f=X87State::default();let start=std::time::Instant::now();
+            for _ in 0..2000 {for &slot in &slots {
+                f.stack.slots[0]=black_box(slot);f.stack.length=1;f.status=0x3800;
+                black_box(if fast{f.try_truncate_pop()}else{previous(&mut f)}.unwrap());
+            }}
+            eprintln!("truncation fast={fast} ns={:.2}",start.elapsed().as_nanos() as f64/1_024_000.0);
+        }
+    }
+
+    #[test]
     fn truncation_matches_original_fistp_and_rolls_back_unmasked_faults() {
         let mut seed = 91u64;
         for control in [0x037f, 0x047f, 0x0a7f, 0x0f7f, 0x035f, 0x037e] {
@@ -1038,4 +1119,38 @@ mod truncate_tests {
    }
   }}}
  }
+}
+
+#[cfg(test)]
+mod reciprocal_depth_tests {
+    use super::*;
+    #[test]
+    fn reciprocal_depth_matches_original_stack_and_status() {
+        rbo_numeric_x87::compiled_slice(|| {
+            for pc in [0, 0x200, 0x300] {
+                for rc in [0, 0x400, 0x800, 0xc00] {
+                    for status in [0, 0x20, 0x7800, 0x7a20] {
+                        for depth in [0.0f32, -0.0, 1.0, -1.0, 3.0, -13.5, 0.003, 2048.25] {
+                            let mut reference = X87State::default();
+                            reference.control = 0x7f | pc | rc;
+                            reference.status = status;
+                            let optimized = reference.clone();
+                            let bits = depth.to_bits();
+                            reference.fld32(bits).unwrap();
+                            reference.compare32_pop(0).unwrap();
+                            let compared = reference.status;
+                            let result = if compared & 0x4000 != 0 { 0x3f800000 } else {
+                                reference.fld32(0x3f800000).unwrap();
+                                reference.divide32(bits).unwrap();
+                                reference.fstp32().unwrap()
+                            };
+                            assert_eq!(optimized.try_reciprocal_depth32(bits), Some((result, compared, reference.status)), "control={:04x} status={status:04x} depth={depth}", reference.control);
+                            assert!(reference.is_empty());
+                        }
+                    }
+                }
+            }
+            assert!(X87State::default().try_reciprocal_depth32(1).is_none());
+        });
+    }
 }

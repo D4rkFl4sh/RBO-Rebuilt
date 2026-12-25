@@ -62,17 +62,22 @@ function Confirm-RboVersion($Current,$Available,$Decision){
     return $false
 }
 
-function Install-RboUpdate([string]$Root,[Security.SecureString]$Credential,[string]$Origin,$Decision) {
+function Install-RboUpdate([string]$Root,[Security.SecureString]$Credential,[string]$Origin,$Decision,[switch]$CheckOnly) {
     $ErrorActionPreference='Stop'
     Add-Type -AssemblyName System.Net.Http
     if((Get-RboUpdateOrigin $Root) -cne $Origin){throw 'El origen cambio. Reabre el actualizador.'}
     $store=Join-Path $Root 'UserData'
     $tool=Join-Path $Root 'Updater/rbo-update.exe'
     $key=Join-Path $Root 'Updater/update-public.blob'
-    $lease=[IO.File]::Open((Join-Path $store '.session.lock'),'OpenOrCreate','ReadWrite','None')
+    if($CheckOnly -and $Origin -cne 'https://github.com/D4rkFl4sh/RBO-Native-Updates'){
+        throw 'Automatic checks require the configured GitHub channel.'
+    }
+    $lease=$null
+    if(!$CheckOnly){$lease=[IO.File]::Open((Join-Path $store '.session.lock'),'OpenOrCreate','ReadWrite','None')}
     $tmp=Join-Path $store ('update-'+[guid]::NewGuid().ToString('N'))
     $client=$null;$candidate=$null
     try {
+        if($Decision -and !$CheckOnly){$Decision.progress=@{percent=5;phase='Reading installed version'}}
         $pkg=Get-Content -LiteralPath (Join-Path $Root 'portable-package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $base=Join-Path $Root 'Runtime/rbo-bounded-init.exe'
         $id=(Get-FileHash -LiteralPath $base -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -85,14 +90,30 @@ function Install-RboUpdate([string]$Root,[Security.SecureString]$Credential,[str
         if($github){
             . (Join-Path $PSScriptRoot 'github_testing.ps1')
             $review={
+                param([bool]$HasLauncher)
                 $metadata=& $tool inspect $tmp $base $key 0 $launcherVersion
                 if($LASTEXITCODE -ne 0){throw 'Invalid signature'}
                 $remoteInfo=$metadata | ConvertFrom-Json
-                if([long]$remoteInfo.sequence -lt [long]$active.sequence){throw 'Invalid sequence'}
-                Confirm-RboVersion $active.version $remoteInfo.version $Decision
+                $localVersion=[version]$active.version
+                $channelVersion=[version]$remoteInfo.version
+                if([long]$remoteInfo.sequence -ge [long]$active.sequence -and $channelVersion -gt $localVersion){
+                    if($CheckOnly){
+                        $Decision.available=[string]$remoteInfo.version
+                        return
+                    }
+                    if(Confirm-RboVersion $active.version $remoteInfo.version $Decision){return 'core'}
+                }elseif($HasLauncher -and !$CheckOnly){
+                    if(!$Decision){throw 'Missing confirmation'}
+                    $Decision.ask=$true
+                    while($null -eq $Decision.answer){Start-Sleep -Milliseconds 100}
+                    if($Decision.answer){return 'launcher'}
+                }
             }
+        if($Decision -and !$CheckOnly){$Decision.progress=@{percent=10;phase='Checking signed update metadata'}}
             $revision=Get-RboGitHubPatch $tmp $id $active $review
-            if(-not $revision){if($Decision.ask){return 'Actualizacion cancelada'};return 'No hay actualizaciones'}
+            if($CheckOnly){return $Decision.available}
+            if(-not $revision){if($Decision.ask){return 'Update canceled.'};return 'No updates available.'}
+            if($revision -eq 'launcher-only'){return 'Launcher updated. Restart RBO-Rebuilt.'}
         }else{
             $handler=[Net.Http.HttpClientHandler]::new()
             $handler.AllowAutoRedirect=$false
@@ -112,18 +133,21 @@ function Install-RboUpdate([string]$Root,[Security.SecureString]$Credential,[str
         $info=$info | ConvertFrom-Json
         if([long]$info.sequence -lt [long]$active.sequence){throw 'Version anterior rechazada.'}
         if([long]$info.sequence -eq [long]$active.sequence -and (Test-Path -LiteralPath $active.path) -and
-           (Get-FileHash -LiteralPath $active.path -Algorithm SHA256).Hash -eq $active.hash){return 'No hay actualizaciones'}
+           (Get-FileHash -LiteralPath $active.path -Algorithm SHA256).Hash -eq $active.hash){return 'No updates available.'}
         if(-not $github -and -not (Confirm-RboVersion $active.version $info.version $Decision)){
-            if($Decision.ask){return 'Actualizacion cancelada'}
-            return 'No hay actualizaciones'
+            if($Decision.ask){return 'Update canceled.'}
+            return 'No updates available.'
         }
+        if($Decision -and !$CheckOnly){$Decision.progress=@{percent=45;phase='Preparing the core patch'}}
         if(-not $github){Receive-RboFile $client "$url/core.patch" (Join-Path $tmp 'core.patch') $info.size}
         $candidate=Join-Path $Root ('Runtime/check-'+[guid]::NewGuid().ToString('N')+'.exe')
+        if($Decision -and !$CheckOnly){$Decision.progress=@{percent=60;phase='Rebuilding the game executable'}}
         $hash=& $tool rebuild $tmp $base $key ([long]$info.sequence-1) $launcherVersion $candidate
         if($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{64}$'){throw 'Error verificando el parche o la base.'}
         if((Get-FileHash -LiteralPath (Join-Path $tmp 'manifest.json') -Algorithm SHA256).Hash -ne $manifestHash){throw 'El manifiesto cambio durante la descarga.'}
         if((Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne $hash){throw 'Error verificando el ejecutable.'}
         if([long]$info.sequence -eq [long]$active.sequence -and $hash -ne $active.hash){throw 'Secuencia reutilizada para otra build.'}
+        if($Decision -and !$CheckOnly){$Decision.progress=@{percent=82;phase='Checking game compatibility'}}
         $check=& $candidate --check-artifact
         if($LASTEXITCODE -ne 0){throw 'El nuevo ejecutable no supero la verificacion.'}
         $check=$check | ConvertFrom-Json
@@ -132,16 +156,17 @@ function Install-RboUpdate([string]$Root,[Security.SecureString]$Credential,[str
         if(Test-Path -LiteralPath $dest){
             if((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne $hash){throw 'Copia previa alterada.'}
         }else{[IO.File]::Move($candidate,$dest)}
+        if($Decision -and !$CheckOnly){$Decision.progress=@{percent=95;phase='Activating verified version'}}
         $next=Join-Path $tmp 'next.json'
         $pointer=Join-Path $store 'active-core.json'
         $record=@{base=$id;hash=$hash;sequence=$info.sequence;version=$info.version;commit=$info.commit;revision=$revision}
         [IO.File]::WriteAllText($next,($record|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         if(Test-Path -LiteralPath $pointer){[IO.File]::Replace($next,$pointer,(Join-Path $store 'previous-core.json'))}
         else{[IO.File]::Move($next,$pointer)}
-        return "Actualizado a $($info.version) (Testing $($info.sequence))."
+        return "Updated to $($info.version) (Testing $($info.sequence))."
     } finally {
         if($client){$client.Dispose()}
-        $lease.Dispose()
+        if($lease){$lease.Dispose()}
         if($candidate -and (Test-Path -LiteralPath $candidate)){[IO.File]::Delete($candidate)}
         if(Test-Path -LiteralPath $tmp){
             foreach($name in 'manifest.json','manifest.sig','core.patch','next.json'){[IO.File]::Delete((Join-Path $tmp $name))}

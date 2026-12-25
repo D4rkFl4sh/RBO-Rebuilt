@@ -4928,6 +4928,13 @@ fn dot_expression(block:&[&Instruction])->Result<Option<(usize,String)>>{
 // The only back edge is the node scan, emitted as a loop, never recursion.
 fn hot_successors(pc: u32) -> &'static [u32] {
     match pc {
+        // Signed angle normalization. Link both correction and skip branches.
+        0x410890 => &[0x4108b7, 0x4108b9],
+        0x4108b7 => &[0x4108b9],
+        0x4108b9 => &[0x4108bd, 0x4108c3],
+        0x4108bd => &[0x4108c3],
+        0x4108c3 => &[0x4108c7, 0x4108cd],
+        0x4108c7 => &[0x4108cd],
         0x43be90 => &[0x43be9b, 0x43be9c],
         0x43be9c => &[0x43bea4, 0x43bec0],
         0x43bea4 => &[0x43beae, 0x43bec6],
@@ -4943,6 +4950,18 @@ fn hot_successors(pc: u32) -> &'static [u32] {
         0x428aec => &[0x428af0],
         0x428af0 => &[0x428af3],
         0x428af3 => &[0x428af9],
+        0x428b00 => &[0x428b03],
+        0x428b03 => &[0x428b05],
+        0x428b0a => &[0x428b0c],
+        0x428b2e => &[0x428b31],
+        0x428b31 => &[0x428b33],
+        0x428b33 => &[0x428b37],
+        0x428b37 => &[0x428b38],
+        0x428b17 => &[0x428b1a],
+        0x428b1a => &[0x428b1c],
+        0x428b1c => &[0x428b21],
+        0x428b21 => &[0x428b23],
+        0x428b23 => &[0x428b29],
         0x427b60 => &[0x427b65],
         0x427b65 => &[0x427b6b],
         0x427b6b => &[0x427b6d],
@@ -4958,7 +4977,7 @@ fn hot_successors(pc: u32) -> &'static [u32] {
 }
 
 #[test]
-#[ignore = "requires RBO_TEST_EXE pointing to the read-only reference executable and rustfmt"]
+#[ignore = "requires RBO_TEST_EXE and either RBO_TEST_RUNTIME or rustfmt"]
 fn reviewed_dispatch_paths() -> Result<()> {
     use std::{io::Write, process::{Command, Stdio}};
     let bytes = read_exe(Path::new(&std::env::var("RBO_TEST_EXE")?))?;
@@ -4968,14 +4987,37 @@ fn reviewed_dispatch_paths() -> Result<()> {
     functions.extend_from_slice(START_SCRIPT_ADDITIONS);
     let entries = functions.iter().map(|f| f.start).collect();
     let mut edges = 0;
-    for pc in [0x4342a0, 0x4341f0, 0x43be90, 0x428aa0, 0x427b60, 0x40f7a0, 0x4101d0, 0x410590, 0x47010c] {
+    for pc in [0x410890, 0x40f680, 0x434480, 0x4342a0, 0x4341f0, 0x43be90, 0x428aa0, 0x427b60, 0x40f7a0, 0x4101d0, 0x410590, 0x47010c, 0x411588, 0x405aa0, 0x405c10, 0x44e960, 0x44eaa0, 0x44ebc0] {
         let function = functions.iter().find(|f| f.start == pc).unwrap();
         let (body, blocks) = generate_function(&bytes, function, &entries)?;
+        if pc == 0x410890 { assert!(body.contains("m.try_rotation_finish()")); }
+        if pc == 0x40f680 { assert!(body.contains("m.try_identity_copy()")); }
+        if pc == 0x434480 {
+            let call = executable_bytes(&bytes, 0x43449e, 5)?;
+            assert_eq!(call[0], 0xe8);
+            assert_eq!(0x4344a3u32.wrapping_add(u32::from_le_bytes(call[1..].try_into()?)), 0x4342a0);
+        }
         if pc == 0x4342a0 {
             assert!(body.contains("m.inc("));
             assert!(body.contains(&format!("Flow::Jump({})", 0x4341f0)));
         }
-        if pc == 0x428aa0 { assert!(body.contains("stop_destroyed_fob_context")); }
+        if pc == 0x428aa0 {
+            assert!(body.contains("stop_destroyed_fob_context"));
+            assert!(body.contains("pub fn b_00428ada(m:&mut Machine)->Result<Flow>{\nif let Some(next) = m.try_fob_opcode::<false>() { return Ok(Flow::Jump(next)); }\n"));
+            assert!(body.contains("if m.link_block(4360986) { return b_00428b1a(m); }"));
+        }
+        if pc == 0x43be90 {
+            assert!(body.contains("m.try_entity_link_walk()"));
+            assert!(body.contains("let mut linked_backedge = false;"));
+            assert!(body.contains("linked_backedge = true; continue;"));
+        }
+        if pc == 0x427b60 { assert!(body.contains("pub fn b_00427b60(m:&mut Machine)->Result<Flow>{\nif let Some(next) = m.try_fob_opcode::<true>() { return Ok(Flow::Jump(next)); }\n")); }
+        if pc == 0x411588 { assert!(body.contains("m.try_truncate_call(")); }
+        if matches!(pc, 0x405aa0 | 0x405c10) { assert!(body.contains("m.resolve_character_slot_conflict();")); }
+        if pc == 0x40f7a0 {
+            assert!(body.contains("try_vertex_depth32("));
+            assert!(body.contains("impl rbo_runtime::x87::MatrixPlan<3,3> for FixedOrder"));
+        }
         for &address in &blocks {
             for &next in hot_successors(address) {
                 assert!(blocks.contains(&next));
@@ -4985,21 +5027,138 @@ fn reviewed_dispatch_paths() -> Result<()> {
         }
         if let Ok(runtime) = std::env::var("RBO_TEST_RUNTIME") {
             let mut check = Command::new("rustc");
-            check.args(["--crate-type=lib", "--edition=2021", "--emit=metadata", "-o", "-", "--extern"])
-                .arg(format!("rbo_runtime={runtime}"));
+            let mut input = body.clone();
+            let executable = if matches!(pc, 0x427b60 | 0x428aa0) {
+                let (head, low, high, first_next, limit, dst) = if pc == 0x427b60 {
+                    (0x427b60, 0x427b7e, 0x427c11, 0x427b65, 27, 0)
+                } else {
+                    (0x428ada, 0x428af9, 0x428dd5, 0x428ae0, 25, 2)
+                };
+                // Execute generated entry points with synthetic guest memory.
+                // More than eight actions leaves the erroneous scalar edge
+                // available if the fused return is ever swallowed again.
+                input.push_str(&format!(r#"
+fn main() {{
+    use rbo_runtime::{{Memory,Permission}};
+    for opcode in [0u16,{limit},{limit}+1,65535] {{
+        let mut memory=Memory::default();
+        memory.map(0xab0000,0x10000,Permission::ReadWrite,"synthetic FOB slots",&[]).unwrap();
+        memory.map(0x10000,0x10000,Permission::ReadWrite,"synthetic FOB record",&[]).unwrap();
+        let mut m=Machine::from_image(memory,vec![],b"",false).unwrap();
+        m.memory.write32(0xab6b64,0x10000).unwrap();
+        m.memory.write32(0xab2244,0x10004).unwrap();
+        m.memory.write32(0x10000,0x10100).unwrap();
+        m.memory.write32(0x10004,6).unwrap();
+        m.memory.write16(0x10106,opcode).unwrap();
+        m.pc={head};m.budget=8;
+        let stop=if opcode>{limit} {{{high}}}else{{{low}}};
+        assert!(matches!(m.advance_slice(b_{head:08x},stop,64).unwrap(),rbo_runtime::machine::Suspension::Stopped));
+        assert_eq!((m.pc,m.steps,m.regs[{dst}]),(stop,8,u32::from(opcode)));
+        m.pc={head};m.steps=0;
+        assert!(matches!(m.advance_slice(b_{head:08x},stop,1).unwrap(),rbo_runtime::machine::Suspension::Yielded));
+        assert_eq!((m.pc,m.steps),({first_next},1));
+    }}
+}}
+"#));
+                let path = std::env::temp_dir().join(format!("rbo-fob-check-{}-{pc:08x}.exe", std::process::id()));
+                check.args(["--crate-type=bin", "--edition=2021", "-o"]).arg(&path);
+                Some(path)
+            } else if matches!(pc, 0x44e960 | 0x44eaa0 | 0x44ebc0) {
+                let mut cases = String::new();
+                for address in &blocks { cases.push_str(&format!("{address} => b_{address:08x}(m),\n")); }
+                // Execute the real generated source prologues up to the
+                // original CRT filename service. The three numerical helper
+                // calls in the writer are inert fixture returns; they leave
+                // the original cdecl arguments and source stack unchanged.
+                input.push_str(&format!(r#"
+fn check_dispatch(m:&mut Machine)->Result<Flow> {{
+    match m.pc {{
+        {cases}
+        4584992 | 4588032 | 4584912 => {{ m.regs[0]=0; Ok(Flow::Return(0)) }},
+        other => Err(format!("Unexpected fixture address {{other:08x}}")),
+    }}
+}}
+fn main() {{
+    use rbo_runtime::{{Memory,Permission,Request,image::Import,machine::Suspension}};
+    for owner in 0..3u32 {{ for index in [0u32,14] {{
+        let mut memory=Memory::default();
+        memory.map(0x48c000,4096,Permission::ReadWrite,"format literal",&[]).unwrap();
+        memory.write(4767924,b".\\Data\\SaveData\\chr_data%02d.sav\0").unwrap();
+        memory.map(0x2657c88,0x598*3,Permission::ReadWrite,"character records",&[]).unwrap();
+        let imports=vec![Import{{stub:0x46fed7,slot:0,library:"RBOCRT".into(),name:Some("FormatTitleBackground".into()),ordinal:None}}];
+        let mut m=Machine::from_image(memory,imports,b"",false).unwrap();
+        m.pc={pc};
+        match {pc} {{
+            0x44e960 => {{m.push32(0x2657c88+owner*0x598).unwrap();m.push32(index).unwrap();m.push32(0x44ea91).unwrap();}},
+            0x44eaa0 => {{m.push32(index).unwrap();m.push32(owner).unwrap();m.push32(0x40605e).unwrap();}},
+            _ => {{m.push32(index).unwrap();m.push32(0x4075c7).unwrap();m.regs[6]=0x494200+owner*0x1018;}},
+        }}
+        let Suspension::Service(service)=m.advance_slice(check_dispatch,0xdeadbeef,256).unwrap() else {{panic!("Missing formatter")}};
+        assert!(matches!(service.request,Request::FormatCharacterDataPath{{index:slot,..}} if slot==index+1));
+        let sp=m.regs[4];let read=|o|m.memory.read32(sp+o).unwrap();
+        match {pc} {{
+            0x44e960 => {{assert_eq!(read(0),0x44e980);assert_eq!(read(1732),0x44ea91);assert_eq!(read(1736),index);assert_eq!(read(1740),0x2657c88+owner*0x598);}},
+            0x44eaa0 => {{assert_eq!(read(0),0x44eb2c);assert_eq!(read(1760),owner);assert_eq!(read(1764),index);}},
+            _ => {{assert_eq!(read(0),0x44ebdb);assert_eq!(read(276),0x4075c7);assert_eq!(read(280),index);assert_eq!(m.regs[6],0x494200+owner*0x1018);}},
+        }}
+    }} }}
+}}
+"#));
+                let path=std::env::temp_dir().join(format!("rbo-character-frame-{}-{pc:08x}.exe",std::process::id()));
+                check.args(["--crate-type=bin","--edition=2021","-o"]).arg(&path);
+                Some(path)
+            } else {
+                check.args(["--crate-type=lib", "--edition=2021", "--emit=metadata", "-o", "-"]);
+                None
+            };
+            check.arg("--extern").arg(format!("rbo_runtime={runtime}"));
             for dep in std::env::split_paths(&std::env::var_os("RBO_TEST_DEPS").unwrap()) {
                 check.arg("-L").arg(dep);
             }
             let mut child = check.arg("-").stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
-            child.stdin.take().unwrap().write_all(body.as_bytes())?;
+            child.stdin.take().unwrap().write_all(input.as_bytes())?;
             assert!(child.wait()?.success(), "types at {pc:08x}");
+            if let Some(path) = executable {
+                let result = Command::new(&path).status();
+                std::fs::remove_file(&path)?;
+                assert!(result?.success(), "generated fixture execution at {pc:08x}");
+            }
+        } else {
+            let mut parser = Command::new("rustfmt").args(["--emit", "stdout"])
+                .stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
+            parser.stdin.take().unwrap().write_all(body.as_bytes())?;
+            assert!(parser.wait()?.success(), "syntax at {pc:08x}");
         }
-        let mut parser = Command::new("rustfmt").args(["--emit", "stdout"])
-            .stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
-        parser.stdin.take().unwrap().write_all(body.as_bytes())?;
-        assert!(parser.wait()?.success(), "syntax at {pc:08x}");
     }
-    assert_eq!(edges, 31);
+    assert_eq!(edges, 52);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires RBO_TEST_EXE pointing to the read-only reference executable"]
+fn title_settings_hooks_are_emitted_at_reviewed_boundaries() -> Result<()> {
+    let bytes = read_exe(Path::new(&std::env::var("RBO_TEST_EXE")?))?;
+    assert_eq!(sha256(&bytes), BASE_SHA256);
+    let functions = InitProfile::TitleFrame.functions();
+    let entries = functions.iter().map(|function| function.start).collect();
+    let cases: &[(u32, &[u32], &[u32])] = &[
+        (0x40e850, &[0x40ec1b], &[]),
+        (0x46b900, &[0x46ba09, 0x46ba89, 0x46ba8e], &[]),
+        (0x46bb90, &[0x46bd29, 0x46bd4a, 0x46becb, 0x46bf47], &[0x46bc84, 0x46c021]),
+        (0x46c040, &[0x46c046], &[0x46c074]),
+        (0x46c080, &[0x46c0a5], &[0x46c13b]),
+        (0x46c170, &[0x46c175], &[0x46c179]),
+    ];
+    for &(entry, hooks, targets) in cases {
+        let function = functions.iter().find(|function| function.start == entry).unwrap();
+        let (body, blocks) = generate_function(&bytes, function, &entries)?;
+        for hook in hooks {
+            assert!(body.contains(&format!("m.title_settings_hook({hook})")));
+        }
+        for target in targets {
+            assert!(blocks.contains(target), "uncompiled jump target {target:#x}");
+        }
+    }
     Ok(())
 }
 
@@ -5058,6 +5217,23 @@ fn generate_function(
             heads.insert(i.next_ip32());
         }
     }
+    // Native Settings hooks share the original title's font, texture lifecycle
+    // and input handlers. Their stack/register contracts depend on these bodies.
+    let settings_contract = match function.start {
+        0x40e850 => Some(("7642328c7834a88567e7c266971ab0412d914884ddcbc0b118bf096a1375d8c5", &[][..])),
+        0x46b900 => Some(("a04e93bade62787179c828e73beae6b01eff58eeeadebeeef76482bfe4f5d606", &[][..])),
+        0x46bb90 => Some(("38931f7e0abcc20f611bfb36748cf80404ead4fb7241e043bc638293fe821e95", &[0x46bc84][..])),
+        0x46c040 => Some(("5ecfe4afe5bfaa09ca419bbd11ecb8cd4026256f1242714f0d52fcce3535ca2d", &[0x46c074][..])),
+        0x46c080 => Some(("bf2ddfd4e5a559bdc7d0064ae234338aeff4c2b42e5404fcc3f0bba21a8bfea2", &[0x46c13b][..])),
+        0x46c170 => Some(("148d0580702bb45c906a7f9e3c4c8b07d8201bff3b0bb21c8a1c17c4acf86893", &[0x46c179][..])),
+        _ => None,
+    };
+    if let Some((expected, extra_heads)) = settings_contract {
+        if sha256(raw) != expected {
+            return Err("Reviewed title Settings routine changed".into());
+        }
+        heads.extend(extra_heads.iter().copied());
+    }
     let mut blocks: BTreeMap<u32, Vec<&Instruction>> = BTreeMap::new();
     let mut head = function.start;
     for i in &instructions {
@@ -5068,16 +5244,72 @@ fn generate_function(
     }
     let mut source=format!("// Group: {}. {}. Source start {:08x}.\n// Inputs: guest registers/flags, stack and mapped memory. Effects: explicit CPU/data changes and Flow.\n// Certainty: decoded source interval; semantic group/name is our descriptive label, not an original symbol.\n// Verification is bounded to documented differential cases; unsupported effects fail.\n// LOCAL GAME-DERIVED AOT CODE. DO NOT DISTRIBUTE.\n#![allow(unused_parens)]\nuse rbo_runtime::{{Machine,Flow,Result}};\n",function.group,function.name,function.start);
     for (address, block) in &blocks {
+        // Inline the small list-scan and opcode-fetch successors into the
+        // generated direct edges. Keep the loop and indirect dispatch intact.
+        if block.len() <= 8 && matches!(*address,
+            0x43be9c | 0x43bea4 | 0x43beae | 0x428b1a | 0x428b1c | 0x428b21 | 0x428b23
+                | 0x428d2f | 0x428ada..=0x428b38 | 0x427b65..=0x427b7e
+                | 0x4108b7..=0x4108c7
+        ) {
+            source.push_str("#[inline(always)]\n");
+        }
         source.push_str(&format!("/// Compiled block at guest {:08x}; no decoder or original instructions at runtime.\npub fn b_{address:08x}(m:&mut Machine)->Result<Flow>{{\n",address));
         let links = hot_successors(*address);
+        let forward_node = function.start == 0x43be90 && *address == 0x43beae
+            && sha256(executable_bytes(bytes, 0x43beae, 16)?)
+                == "8794aad7d7363a2d6bd433b109e8c033a40807b9b2f0089e03ced69d25133428";
+        if matches!((function.start, *address), (0x428aa0, 0x428ada) | (0x427b60, 0x427b60)) {
+            let (length, expected, stack) = if *address == 0x427b60 {
+                (30, "50bd5c387a51960297b28bc1411d205b25b3b900e696693693b7950ca140ce2c", true)
+            } else {
+                (31, "c04f1d05ecef9c9dc4f666a3b75163c9378fb396a118538d638a8cd6eb70ecc3", false)
+            };
+            if sha256(executable_bytes(bytes, u64::from(*address), length)?) != expected {
+                return Err("Reviewed FOB opcode prefix changed".into());
+            }
+            source.push_str(&format!("if let Some(next) = m.try_fob_opcode::<{stack}>() {{ return Ok(Flow::Jump(next)); }}\n"));
+        }
         if !links.is_empty() {
-            source.push_str("#[inline(always)]\nfn step(m:&mut Machine)->Result<Flow>{\n");
+            let extra = if forward_node { ", linked_backedge: bool" } else { "" };
+            source.push_str(&format!("#[inline(always)]\nfn step(m:&mut Machine{extra})->Result<Flow>{{\n"));
+        }
+        if forward_node {
+            source.push_str("if let Some(next) = m.try_entity_link_walk() { return Ok(Flow::Jump(next)); }\n");
+        }
+        if *address == 0x4342a0 && sha256(raw) != "a9974a01068f68630a7131205160fd9cab96c9b2c3a654e46be9d180ebbc6d41" {
+            return Err("Stage 7 counter tail changed at 004342A0".into());
+        }
+        if *address == 0x40f680 && block.len() == 9
+            && sha256(raw) == "d526293a918ba9810a64aaef15be6067507dcaf0d14b0b6a8053f8fb7b8b9958" {
+            source.push_str("if m.try_identity_copy() {return Ok(Flow::Return(0));}\n");
+        }
+        if *address == 0x4109a6 && block.len() == 15
+            && sha256(executable_bytes(bytes, 0x4109a6, 58)?) == "e1cac27219273cc28e78ff7f0212d4ea697c2cafb82d2762e96b37414316bc15" {
+            source.push_str("if m.try_rotation_finish() {return Ok(Flow::Return(0));}\n");
         }
         if function.start==0x47010c&&*address==0x47010c{
             if block.len()!=16||block[15].next_ip32()!=0x470133||sha256(executable_bytes(bytes,0x47010c,0x27)?)!="d0a2aca68648a0ae9d5cbfae1b276d4a64d4f797fc0c60f28b64096cdfa3148c"{return Err("Reviewed truncate conversion frame changed".into());}
             source.push_str("if let Some(next) = m.try_truncate_return() { return Ok(Flow::Jump(next)); }\n");
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
             source.push_str(&format!("// Checked source conversion frame; same FISTP64 arithmetic and scalar fallback.\nif m.try_truncate_i64_frame(&[{pcs}])? {{return Ok(Flow::Return(0));}}\n"));
+        }
+        if function.start == 0x449080 && *address == 0x44908f {
+            if sha256(executable_bytes(bytes, 0x44908f, 0x29)?) != "2c8914c8c2a9e93104a978024019b4ad61b8fa90496da4adb248500de95a1509" {
+                return Err("Reviewed reciprocal-depth loop changed".into());
+            }
+            source.push_str("if let Some(next) = m.try_render_reciprocal_depth() { return Ok(Flow::Jump(next)); }\n");
+        }
+        if function.start == 0x4461d0 && *address == 0x4461f6 {
+            if sha256(executable_bytes(bytes, 0x4461f6, 0x54)?) != "1addc3f5cfa6f4617c933e0281e8ba70afd7debd08e4666aa6e41bbe7437ee3e" {
+                return Err("Reviewed render-record collection changed".into());
+            }
+            source.push_str("if let Some(next) = m.try_collect_render_records() { return Ok(Flow::Jump(next)); }\n");
+        }
+        if function.start == 0x4461d0 && *address == 0x446260 {
+            if sha256(executable_bytes(bytes, 0x446257, 0x8e)?) != "31f7d5a2581b74186de296d4c1fa7cc3e23d91907ec7f6770d9f26f6eaaaa40f" {
+                return Err("Reviewed render-record sort changed".into());
+            }
+            source.push_str("if let Some(next) = m.try_sort_render_records() { return Ok(Flow::Jump(next)); }\n");
         }
         if function.start == 0x446740 && *address == 0x44690b {
             if block.len() != 9 || block[8].next_ip32() != 0x446928
@@ -5099,10 +5331,11 @@ fn generate_function(
                 expressions.push(format!("[{}]",pairs.join(",")));
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
-            source.push_str(&format!("// Checked ordered vertex depth batch; complete source fallback retained.\nif m.try_vertex_depth32(&[{pcs}],&[{}],10695488,4694656)? {{return Ok(Flow::Jump(if m.flags&64!=0 {{0x40f822}}else{{0x40f81a}}));}}\n",expressions.join(",")));
+            source.push_str(&fixed_matrix_plan(3, 3, &expressions));
+            source.push_str(&format!("// Checked ordered vertex depth batch; complete source fallback retained.\nif m.try_vertex_depth32(&[{pcs}],&FixedOrder,10695488,4694656)? {{return Ok(Flow::Jump(if m.flags&64!=0 {{0x40f822}}else{{0x40f81a}}));}}\n"));
         }
         // Generate a local type so the numeric kernel can use constant offsets.
-        // Only the three byte-checked matrix routines below call this helper.
+        // The vertex and matrix routines derive their plans from checked bytes.
         fn fixed_matrix_plan(rows: usize, terms: usize, expressions: &[String]) -> String {
             let ty = format!("[[[u8;2];{terms}];{rows}]");
             format!("const ORDER: {ty} = [{}];\nstruct FixedOrder;\nimpl rbo_runtime::x87::MatrixPlan<{rows},{terms}> for FixedOrder {{\nconst FIXED: Option<{ty}> = Some(ORDER);\n#[inline(always)] fn indices(&self) -> &{ty} {{ &ORDER }}\n}}\n", expressions.join(","))
@@ -5126,7 +5359,7 @@ fn generate_function(
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
             source.push_str(&fixed_matrix_plan(9, 3, &expressions));
-            source.push_str(&format!("// Checked disjoint affine batch; complete ordered source fallback retained.\nif m.try_affine3x3_products32(&[{pcs}],&FixedOrder)? {{return Ok(Flow::Return(0));}}\n"));
+            source.push_str(&format!("// Checked disjoint affine batch; complete ordered source fallback retained.\nif let Some(next)=m.try_affine3x3_return(&[{pcs}],&FixedOrder)? {{return Ok(Flow::Jump(next));}}\n"));
         }
         if function.start==0x4101d0&&*address==0x4101d0{
             // Protect the complete reviewed matrix routine, including all
@@ -5147,7 +5380,7 @@ fn generate_function(
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
             source.push_str(&fixed_matrix_plan(16, 4, &expressions));
-            source.push_str(&format!("// Checked disjoint matrix batch; complete ordered source fallback retained.\nif m.try_matrix4x4_products32(&[{pcs}],&FixedOrder)? {{return Ok(Flow::Return(0));}}\n"));
+            source.push_str(&format!("// Checked disjoint matrix batch; complete ordered source fallback retained.\nif let Some(next)=m.try_matrix4x4_return(&[{pcs}],&FixedOrder)? {{return Ok(Flow::Jump(next));}}\n"));
         }
         if function.start==0x4370d0&&*address==0x43721a {
             // Group: configurable keyboard scan. Guard BOTH the complete loop
@@ -5392,6 +5625,24 @@ fn generate_function(
                 // Host-only metadata for complete HUD command groups, not guest bytes.
                 source.push_str(&format!("m.visual_event({})?;\n",i.ip32()));
             }
+            if settings_contract.is_some() && matches!(i.ip32(),
+                0x40ec1b | 0x46ba09 | 0x46ba89 | 0x46ba8e | 0x46bd29 | 0x46bd4a |
+                0x46becb | 0x46bf47 | 0x46c046 | 0x46c0a5 | 0x46c175
+            ) {
+                source.push_str(&format!(
+                    "if let Some(target) = m.title_settings_hook({})? {{ return Ok(Flow::Jump(target)); }}\n",
+                    i.ip32()
+                ));
+            }
+            if i.ip32() == 0x439e39 {
+                if i.mnemonic() != Mnemonic::Call || i.near_branch32() != 0x4370d0
+                    || executable_bytes(bytes, 0x439e3e, 5)? != [0xe8, 0x9d, 0xf6, 0xff, 0xff]
+                    || sha256(executable_bytes(bytes, 0x4370d0, 0x17d)?) != "a70f945d0e53d638af98f4a0005e84890c0dc045a6a3620cfd94ca6a811733b0"
+                {
+                    return Err("Reviewed source input poll changed".into());
+                }
+                source.push_str("if m.source_input_poll()? { return Ok(Flow::Jump(0x439e3e)); }\n");
+            }
             if i.ip32() == 0x43253a {
                 // Only the reviewed wrapper and scene timer call sites have this stack contract.
                 if sha256(executable_bytes(bytes, 0x432520, 30)?) != "a8d19632bc62bcbc0d79ff644fd31999062d7b9e437a99da75a3f3e58c924926"
@@ -5408,9 +5659,54 @@ fn generate_function(
                 source.push_str("// Host-only observation of the original gated scene update.\nm.record_logic_update();\n");
             }
 
+            if i.mnemonic() == Mnemonic::Call && i.near_branch32() == 0x47010c && entries.contains(&0x47010c) {
+                if sha256(executable_bytes(bytes,0x47010c,0x27)?) != "d0a2aca68648a0ae9d5cbfae1b276d4a64d4f797fc0c60f28b64096cdfa3148c" {
+                    return Err("Reviewed direct conversion call target changed".into());
+                }
+                let next = i.next_ip32();
+                source.push_str(&format!("if m.try_truncate_call({next}) {{ return Ok(Flow::Jump({next})); }}\n"));
+            }
             let (statement, end) = lower(i)?;
-            source.push_str(&statement);
+            // The previous iteration stored EDX in the head slot, then read
+            // the next link into ESI. No write occurs before the back edge.
+            // Cold entry and resumed slices still perform both original reads.
+            if forward_node && matches!(i.ip32(), 0x43beae | 0x43beb1) {
+                source.push_str("if !linked_backedge {\n");
+                source.push_str(&statement);
+                if i.ip32() == 0x43beb1 {
+                    source.push_str("\n} else { m.regs[2] = m.regs[6]; }\n");
+                } else {
+                    source.push_str("\n}\n");
+                }
+            } else {
+                source.push_str(&statement);
+            }
             source.push('\n');
+            if i.ip32() == 0x405ac7 {
+                if executable_bytes(bytes, i.ip(), 4)? != [0x3b, 0xc1, 0x74, 0x0b] {
+                    return Err("Reviewed character slot conflict comparison changed".into());
+                }
+                source.push_str("m.resolve_character_slot_conflict();\n");
+            }
+            if i.ip32() == 0x405c2e {
+                if executable_bytes(bytes, i.ip(), 4)? != [0x39, 0x1e, 0x75, 0x0e] {
+                    return Err("Reviewed cross-player character refresh comparison changed".into());
+                }
+                source.push_str("m.resolve_character_slot_conflict();\n");
+            }
+            if i.ip32() == 0x430814 {
+                if executable_bytes(bytes, i.ip(), 7)? != [0x89, 0x04, 0x95, 0x34, 0x31, 0x48, 0]
+                    || i.next_ip32() != 0x43081b
+                {
+                    return Err("Reviewed best time store changed".into());
+                }
+                source.push_str(
+                    "m.push32(m.flags)?; m.push32(m.regs[0])?; m.push32(m.regs[1])?; m.push32(m.regs[2])?;\n\
+                     return Ok(Flow::Call { target: 0x4306a0, return_to: 0x430838 });\n",
+                );
+                terminated = true;
+                break;
+            }
             if matches!(i.ip32(),0x45e02c|0x45e031|0x45e1b2){
                 let expected:&[u8]=if i.ip32()==0x45e031{&[0x83,0xcf,0xff]}else{&[0xb8,0x80,0x02,0,0]};
                 if executable_bytes(bytes,i.ip(),expected.len())?!=expected{return Err("Reviewed StageSelect visual tile iterator changed".into());}
@@ -5430,14 +5726,36 @@ fn generate_function(
         }
         if !links.is_empty() {
             source.push_str("}\n");
-            let scan = links.contains(address);
+            // A vertex returns from the axis block to depth for the next
+            // vertex. Consume that jump in this loop without growing the stack.
+            let vertices = *address == 0x40f7b5;
+            let scan = vertices || links.contains(address);
+            if forward_node { source.push_str("let mut linked_backedge = false;\n"); }
             if scan { source.push_str("loop {\n"); }
-            source.push_str("let flow=step(m)?;\nmatch flow {\n");
+            if !terminated && block.len() == 1
+                && matches!(*address, 0x428ada..=0x428b38 | 0x428d2c | 0x427b60..=0x427b78)
+                && links == [block.last().unwrap().next_ip32()]
+                && blocks.contains_key(&links[0]) {
+                let next = links[0];
+                source.push_str(&format!("let flow=step(m)?;\nif m.link_block({next}) {{ return b_{next:08x}(m); }}\nOk(flow)\n}}\n"));
+                continue;
+            }
+            if forward_node {
+                source.push_str("let flow=step(m, linked_backedge)?;\nmatch flow {\n");
+            } else {
+                source.push_str("let flow=step(m)?;\nmatch flow {\n");
+            }
             for &next in links {
                 if !blocks.contains_key(&next) { continue; }
                 source.push_str(&format!("Flow::Jump({next}) if m.link_block({next}) => "));
                 if next == *address {
-                    source.push_str("continue,\n");
+                    if forward_node {
+                        source.push_str("{ linked_backedge = true; continue; },\n");
+                    } else {
+                        source.push_str("continue,\n");
+                    }
+                } else if vertices {
+                    source.push_str(&format!("match b_{next:08x}(m)? {{ Flow::Jump({address}) if m.link_block({address}) => continue, other => return Ok(other) }},\n"));
                 } else {
                     source.push_str(&format!("return b_{next:08x}(m),\n"));
                 }
@@ -5447,7 +5765,56 @@ fn generate_function(
         }
         source.push_str("}\n");
     }
-    Ok((source, blocks.keys().copied().collect()))
+    let mut routes: Vec<_> = blocks.keys().copied().collect();
+    if function.start == 0x430740 {
+        // Use verified padding as the return address of the injected call.
+        if executable_bytes(bytes, 0x430838, 8)? != [0x90; 8] {
+            return Err("Best Times continuation address is no longer padding".into());
+        }
+        source.push_str(
+            "pub fn b_00430838(m: &mut Machine) -> Result<Flow> {
+             m.regs[2] = m.pop32()?;
+             m.regs[1] = m.pop32()?;
+             m.regs[0] = m.pop32()?;
+             m.flags = m.pop32()?;
+             Ok(Flow::Jump(0x43081b))
+             }
+",
+        );
+        routes.push(0x430838);
+    }
+    Ok((source, routes))
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires RBO_TEST_AREA_RECORD_EXE pointing to the user's base game executable"]
+fn generate_render_optimization_hooks() {
+    let path = std::env::var_os("RBO_TEST_AREA_RECORD_EXE").expect("Set RBO_TEST_AREA_RECORD_EXE");
+    let bytes = std::fs::read(path).unwrap();
+    for (start, end, hook) in [(0x4461d0, 0x4462ea, "try_sort_render_records"), (0x4461d0, 0x4462ea, "try_collect_render_records"), (0x449080, 0x4490b9, "try_render_reciprocal_depth")] {
+        let function = Function { start, end, group: "test", name: "render" };
+        let (source, _) = generate_function(&bytes, &function, &BTreeSet::from([start])).unwrap();
+        assert!(source.contains(hook));
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires RBO_TEST_AREA_RECORD_EXE pointing to the user's base game executable"]
+fn generate_area_record_save_call() {
+    let path = std::env::var_os("RBO_TEST_AREA_RECORD_EXE").expect("Set RBO_TEST_AREA_RECORD_EXE");
+    let bytes = std::fs::read(path).unwrap();
+    let functions = START_SCRIPT_ADDITIONS;
+    let entries = functions.iter().map(|f| f.start).collect();
+    let writer = functions.iter().find(|f| f.start == 0x4306a0).unwrap();
+    let update = functions.iter().find(|f| f.start == 0x430740).unwrap();
+    let (_, writer_routes) = generate_function(&bytes, writer, &entries).unwrap();
+    assert!(writer_routes.contains(&0x4306a0));
+    let (source, update_routes) = generate_function(&bytes, update, &entries).unwrap();
+    assert!(update_routes.contains(&0x43081b));
+    assert!(update_routes.contains(&0x430838));
+    assert!(source.contains("target: 0x4306a0, return_to: 0x430838"));
 }
 
 fn image_parts(bytes: &[u8]) -> Result<(ImageManifest, Vec<(String, Vec<u8>)>)> {

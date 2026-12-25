@@ -97,6 +97,9 @@ impl ConfigHost {
             next: 0xf2000001,
         })
     }
+    pub(crate) fn persist_online_character(&self, preferred: u8, previous: Option<[u8;32]>, bytes: &[u8]) -> Result<Option<u8>> {
+        self.characters.persist_online(preferred, previous, bytes)
+    }
     pub(crate) fn flush_open(&self) -> Result<()> {
         self.ranking.flush_open()
     }

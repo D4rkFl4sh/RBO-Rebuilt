@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 rbo-diagnostics = { path = "../rbo-diagnostics" }
-rbo-runtime = { path = "../rbo-runtime" }
+rbo-runtime = { path = "../rbo-runtime", features = ["online-experiment"] }
 rbo-render-vulkan = {path="../rbo-render-vulkan"}
 
 [target.'cfg(windows)'.dependencies]

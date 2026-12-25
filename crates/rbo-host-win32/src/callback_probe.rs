@@ -30,6 +30,8 @@ use windows_sys::Win32::{
 
 #[path = "ddraw_session.rs"]
 mod ddraw_session;
+#[path = "online_diagnostics.rs"]
+mod online_diagnostics;
 #[path = "dinput_session.rs"]
 mod dinput_session;
 #[path = "dsound_session.rs"]
@@ -168,6 +170,7 @@ struct Session {
     manual_menu: bool,
     manual_closed: Cell<bool>,
     focused:Cell<bool>,
+    windowed_placement: Cell<Option<(i32, WINDOWPLACEMENT)>>,
     callback_messages: RefCell<Vec<u32>>,
     records: RefCell<Vec<CallbackRecord>>,
 }
@@ -178,7 +181,358 @@ fn callback_sequence(session: &Session) -> usize {
         + objects.graphics.records.len()
         + objects.graphics.device_records.len()
 }
-thread_local! {static CURRENT:RefCell<Option<Rc<Session>>>=const{RefCell::new(None)};}
+thread_local! {
+    static CURRENT:RefCell<Option<Rc<Session>>>=const{RefCell::new(None)};
+    static ONLINE_NATIVE_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+struct OnlineWindowGuard;
+impl OnlineWindowGuard {
+    fn enter() -> Self { ONLINE_NATIVE_ONLY.with(|value| value.set(true)); Self }
+}
+impl Drop for OnlineWindowGuard {
+    fn drop(&mut self) { ONLINE_NATIVE_ONLY.with(|value| value.set(false)); }
+}
+
+/// Read the local fifteen slots for the shared session. Remote records remain in memory.
+pub fn online_character_catalog() -> Result<Vec<rbo_runtime::online::connection::CharacterOffer>> {
+    use rbo_runtime::online::connection::CharacterOffer;
+    let session = CURRENT.with(|current| current.borrow().clone()).ok_or("No owning native session")?;
+    let mut host = session.host.borrow_mut();
+    let mut files = Vec::new();
+    for slot in 1..=15 {
+        match CharacterOffer::read_selected(&mut *host, slot) {
+            Ok(offer) => files.push(offer),
+            Err(error) if error == "Selected character file is unavailable" => (),
+            Err(_) => rbo_diagnostics::line(format_args!("RBO_ONLINE catalog_skipped slot={slot} reason=unreadable_or_invalid")),
+        }
+    }
+    Ok(files)
+}
+
+/// Registry for a confirmed-only media session. The native handles remain in
+/// the existing Windows session. An active stream cannot be adopted yet.
+pub fn online_media_objects() -> Result<BTreeMap<u32, rbo_runtime::online::media::MediaObject>> {
+    let session = CURRENT.with(|slot| slot.borrow().clone()).ok_or("No owning native session")?;
+    let state = session.objects.borrow();
+    if state.threads.has_native_contexts() && !state.threads.is_parked_for_rollback() {
+        return Err("Native worker contexts must be parked before online media adoption".into());
+    }
+    let mut objects = BTreeMap::new();
+    state.graphics.append_online_media(&mut objects)?;
+    state.sound.append_online_media(&mut objects)?;
+    Ok(objects)
+}
+
+/// Native title/scene driver can prepare this package while the resident
+/// guest is suspended. If any capture fails, the same workers resume.
+struct OnlineHandoffData {
+    threads: rbo_runtime::threads::rollback::ThreadHandoff,
+    events: rbo_runtime::threads::rollback::EventHandoff,
+    media_objects: BTreeMap<u32,rbo_runtime::online::media::MediaObject>,
+    resources: rbo_runtime::online::resources::MediaResources,
+    files: Option<rbo_runtime::files::ReadOnlyFiles>,
+}
+pub struct PreparedOnlineHandoff { session: Rc<Session>, data: Option<OnlineHandoffData> }
+impl Drop for PreparedOnlineHandoff {
+    fn drop(&mut self) { self.session.objects.borrow().threads.cancel_rollback_park(); }
+}
+pub fn prepare_online_handoff() -> Result<PreparedOnlineHandoff> {
+    let session=CURRENT.with(|slot|slot.borrow().clone()).ok_or("No owning native session")?;
+    let threads=session.objects.borrow_mut().threads.park_for_rollback(std::time::Duration::from_secs(2))?;
+    let mut prepared=PreparedOnlineHandoff{session:session.clone(),data:None};
+    let media_objects=online_media_objects()?;
+    let resources=online_media_resources()?;
+    let events=session.host.borrow().snapshot_online_events()?;
+    let files=session.host.borrow().fork_online_files()?;
+    prepared.data=Some(OnlineHandoffData{threads,events,media_objects,resources,files});
+    Ok(prepared)
+}
+/// The live dispatcher must exclusively drive the returned execution afterwards.
+/// Failed preflight releases the park guard and resumes the original workers.
+impl PreparedOnlineHandoff {
+    fn execution(&mut self, clock: rbo_runtime::threads::rollback::ClockOrigin) -> Result<rbo_runtime::threads::rollback::RollbackExecution> {
+        let session = CURRENT.with(|slot| slot.borrow().clone()).ok_or("No owning native session")?;
+        if !Rc::ptr_eq(&session, &self.session) { return Err("Native handoff belongs to another session".into()); }
+        let data = self.data.take().ok_or("Native handoff data missing")?;
+        let mut execution = rbo_runtime::threads::rollback::RollbackExecution::adopt_shared(
+            session.machine.clone(), session.dispatch, data.threads, data.events, clock,
+        )?.with_media(data.media_objects)?.with_media_resources(data.resources)?;
+        if let Some(files) = data.files { execution = execution.with_resources(files)?; }
+        Ok(execution)
+    }
+
+    fn commit(self) -> Result<()> {
+        self.session.objects.borrow_mut().threads.commit_rollback_park(std::time::Duration::from_secs(2)).map(|_| ())
+    }
+}
+
+pub fn commit_online_handoff(mut prepared: PreparedOnlineHandoff, clock: rbo_runtime::threads::rollback::ClockOrigin) -> Result<rbo_runtime::threads::rollback::RollbackExecution> {
+    let execution = prepared.execution(clock)?;
+    prepared.commit()?;
+    Ok(execution)
+}
+
+/// Export reversible CPU shadows after the native workers have left the
+/// resource boundary. Native resources remain owned by the Windows session.
+pub fn online_media_resources() -> Result<rbo_runtime::online::resources::MediaResources> {
+    let session = CURRENT.with(|slot| slot.borrow().clone()).ok_or("No owning native session")?;
+    let state = session.objects.borrow();
+    if state.threads.has_native_contexts() && !state.threads.is_parked_for_rollback() { return Err("Native workers must reach the handoff boundary before media capture".into()); }
+    let mut resources = rbo_runtime::online::resources::MediaResources::default();
+    resources.set_identity_pool(state.next_com,state.free_com.clone())?;
+    state.graphics.append_rollback_resources(&mut resources)?;
+    state.sound.append_rollback_resources(&mut resources)?;
+    Ok(resources)
+}
+
+/// Called on the original native owner thread, only after peer input has
+/// been confirmed. Allocation, release, lock and callback requests are not
+/// accepted by this presentation boundary.
+pub fn invoke_confirmed_online_media(request: &Request, context: rbo_runtime::online::media::MediaContext) -> Result<Reply> {
+    let session = CURRENT.with(|slot| slot.borrow().clone()).ok_or("No owning native session")?;
+    match request {
+        Request::OnlineSoundCreate{..}|Request::OnlineSoundDuplicate{..}|Request::OnlineSoundRelease{..}|Request::OnlineNotifyCreate{..}|Request::OnlineNotifyRelease{..}=>dsound_session::invoke_confirmed_sound_lifecycle(&session,request),
+        Request::OnlineAudioWrite { object, offset, bytes } => dsound_session::write_confirmed_pcm(&session, *object, *offset, &bytes.0),
+        Request::SetSoundPosition { .. } | Request::SetSoundVolume { .. }
+        | Request::PlaySoundBuffer { .. } | Request::PlaySoundBufferOnce { .. }
+        | Request::StopSoundBuffer { .. } => dsound_session::invoke(&session, request),
+        Request::Direct3DSetTransform { .. } | Request::Direct3DSetViewport { .. }
+        | Request::Direct3DDisableStencil { .. } | Request::Direct3DRenderState { .. }
+        | Request::Direct3DTextureState { .. } | Request::Direct3DScene { .. }
+        | Request::Direct3DClear { .. } | Request::Direct3DIndexedQuad { .. }
+        | Request::Direct3DIndexedTriangle { .. } | Request::Direct3DClearTexture { .. }
+        | Request::Direct3DBindTexture { .. } | Request::Direct3DBindRenderTarget { .. }
+        | Request::OnlineSurfaceCreate { .. } | Request::OnlineSurfaceRelease { .. }
+        | Request::OnlineTextureCreate { .. } | Request::OnlineTextureRelease { .. } | Request::OnlineTextureUpload { .. } | Request::DrawSurfaceClearBlack { .. } | Request::DrawSurfaceCopy { .. }
+        | Request::DrawSurfacePresent { .. } => ddraw_session::invoke_confirmed(&session, request, context),
+        _ => Err("Request does not belong to confirmed native media".into()),
+    }
+}
+
+fn online_fingerprint() -> Result<[u8; 32]> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let bytes = std::fs::read(exe).map_err(|error| error.to_string())?;
+    let hex = rbo_runtime::image::digest(&bytes);
+    let mut fingerprint = [0; 32];
+    for (index, byte) in fingerprint.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).map_err(|error| error.to_string())?;
+    }
+    Ok(fingerprint)
+}
+
+fn online_error(parent: HWND, error: &str) {
+    rbo_diagnostics::line(format_args!("RBO_ONLINE error={error}"));
+    let message = format!("Online session could not continue.\r\n{error}").encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let caption = "RBO-Rebuilt | Online".encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    unsafe { MessageBoxW(parent, message.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONERROR); }
+}
+
+/// Return false only when the original suspended title can safely resume.
+fn start_online_game(
+    session: &Session,
+    pending: &rbo_runtime::machine::PendingService,
+    hosting: bool,
+) -> Result<bool> {
+    use rbo_runtime::online::pacing::OnlinePacer;
+    use std::{sync::atomic::AtomicBool, time::{Duration, Instant}};
+    const SNAPSHOT_BUDGET: usize = u32::MAX as usize;
+    const SLICE_BUDGET: usize = 2_000_000;
+    let parent = session.objects.borrow().windows.first().copied().ok_or("Online menu window missing")?;
+    let _window = OnlineWindowGuard::enter();
+    let fingerprint = match online_fingerprint() {
+        Ok(fingerprint) => fingerprint,
+        Err(error) => { online_error(parent, &error); return Ok(false); }
+    };
+    let Some((mut lobby, permit)) = crate::online_dialog::show(parent, hosting, fingerprint) else {
+        return Ok(false);
+    };
+    let cancelled = AtomicBool::new(false);
+    let preflight = (|| {
+        if hosting {
+            lobby.authorize_start(&cancelled)?;
+        }
+        let input = dinput_session::OnlineInput::prepare(session)?;
+        let local_clock = session.host.borrow().online_clock_origin()?;
+        let clock = lobby.synchronize_clock(local_clock, &cancelled)?;
+        let mut local_system = [0u32; 12];
+        {
+            let machine = session.machine.borrow();
+            for (index, word) in local_system.iter_mut().enumerate() {
+                *word = machine.memory.read32(0xae2ed8 + index as u32 * 4)?;
+            }
+        }
+        let character_system = lobby.synchronize_character_system(local_system, &cancelled)?;
+        let mut prepared = prepare_online_handoff()?;
+        let roster = lobby.roster().clone();
+        let execution = prepared.execution(clock)?
+            .with_characters(lobby.session_characters()?)?
+            .with_source_roster(roster)?;
+        Ok::<_, String>((input, prepared, execution, character_system))
+    })();
+    let (input, prepared, mut execution, character_system) = match preflight {
+        Ok(value) => value,
+        Err(error) => { online_error(parent, &error); return Ok(false); }
+    };
+    // No native resource commands are confirmed and no native worker is
+    // committed until the actual first source checkpoint agrees.
+    let baseline = match execution.capture(SNAPSHOT_BUDGET) {
+        Ok(snapshot) => snapshot,
+        Err(error) => { online_error(parent, &error); return Ok(false); }
+    };
+    let multiplayer = lobby.roster().player_count() > 1;
+    let start = (|| {
+        if multiplayer {
+            execution.initialize_online_title_seed()?;
+            execution.apply_online_character_system(character_system)?;
+        }
+        execution.begin_tavern(pending.clone(), permit)?;
+        execution.finish_title_start(SLICE_BUDGET)?;
+        if multiplayer { execution.finish_online_title_prelude(SLICE_BUDGET)?; }
+        lobby.start_source(&mut execution, SNAPSHOT_BUDGET, &cancelled)
+    })();
+    let mut connection = match start {
+        Ok(connection) => connection,
+        Err(error) => {
+            if let Err(restore_error) = execution.restore(&baseline) {
+                // Never resume a native source process whose preflight state
+                // could not be recovered.
+                session.manual_closed.set(true);
+                drop(prepared);
+                online_error(parent, &format!("{error}; title restore failed: {restore_error}"));
+                return Ok(true);
+            }
+            drop(prepared);
+            online_error(parent, &error);
+            return Ok(false);
+        }
+    };
+    drop(baseline);
+    // From here onward the offline resident loop must never resume.
+    let committed = prepared.commit();
+    let agreement = connection.confirm_native_handoff(committed.is_ok(), &cancelled);
+    if let Err(error) = committed.and(agreement) {
+        session.manual_closed.set(true);
+        online_error(parent, &error);
+        return Ok(true);
+    }
+    if multiplayer {
+        if let Err(error) = execution.confirm_media(0, invoke_confirmed_online_media) {
+            session.manual_closed.set(true);
+            online_error(parent, &error);
+            return Ok(true);
+        }
+    }
+    // Local remapping is host-only, so a concurrent profile conflict never
+    // changes the synchronized guest catalog or another player's save file.
+    let mut local_save_slots: [u8; 15] = std::array::from_fn(|index| index as u8 + 1);
+    let mut pacer = OnlinePacer::default();
+    let started = Instant::now();
+    let mut trace = online_diagnostics::OnlineTrace::new(session.machine.borrow().logic_updates);
+    let mut last_present_cost = Duration::ZERO;
+    let independent = ddraw_session::has_independent_online_presentation(session);
+    let solo = connection.roster.player_count() == 1;
+    let initial_present_count = session.objects.borrow().graphics.present_count;
+    let captured_frames = || if independent {
+        ddraw_session::online_captured_frames(session)
+    } else {
+        session.objects.borrow().graphics.present_count - initial_present_count
+    };
+    let presentation = if independent { "confirmed_frame" } else { "legacy_confirmed_copy" };
+    rbo_diagnostics::line(format_args!("RBO_ONLINE started players={} simulation_hz=120 source_draw_max_hz=120 fps_cap=none wall_deadline_policy=rebase presentation={presentation} independent={independent} prediction_frames={} input_delay_frames={}", connection.roster.player_count(), connection.timing.prediction, connection.timing.input_delay));
+    let outcome = (|| {
+        while !session.manual_closed.get() {
+            let mut message = MSG::default();
+            while unsafe { PeekMessageA(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                if message.message == WM_QUIT { session.manual_closed.set(true); break; }
+                unsafe { TranslateMessage(&message); DispatchMessageA(&message); }
+            }
+            if session.manual_closed.get() { break; }
+            let elapsed = started.elapsed();
+            let tick_due = pacer.tick_due(elapsed);
+            let buttons = if tick_due { input.sample(session)? } else { 0 };
+            let completed_before = pacer.stats().completed;
+            let mut legacy_presents = Vec::new();
+            // Solo ticks are confirmed immediately, with no incoming
+            // network events to poll between deadlines.
+            if tick_due || !solo {
+                connection.pump_source(
+                    &mut pacer, &mut execution, elapsed, i32::MAX as u64,
+                    SLICE_BUDGET, SNAPSHOT_BUDGET, |_| buttons, |request, context| {
+                        if independent || !matches!(request, Request::DrawSurfacePresent { .. }) {
+                            return invoke_confirmed_online_media(request, context);
+                        }
+                        let before = session.objects.borrow().graphics.present_count;
+                        let present_started = Instant::now();
+                        let reply = invoke_confirmed_online_media(request, context)?;
+                        if session.objects.borrow().graphics.present_count > before {
+                            legacy_presents.push((present_started.elapsed(), started.elapsed()));
+                        }
+                        Ok(reply)
+                    },
+                    |batch| trace.observe(batch, started.elapsed()),
+                )?;
+            }
+            for update in execution.take_confirmed_character_saves(pacer.stats().applied_confirmed)? {
+                let mapped = &mut local_save_slots[usize::from(update.slot - 1)];
+                let written = session.host.borrow().persist_online_character(*mapped, update.previous, &update.bytes)?;
+                if let Some(slot) = written {
+                    *mapped = slot;
+                    rbo_diagnostics::line(format_args!("RBO_ONLINE character_progress_saved owner={} source_slot={} local_slot={slot} frame={}", update.owner + 1, update.slot, update.frame));
+                } else {
+                    rbo_diagnostics::line(format_args!("RBO_ONLINE character_progress_recovered owner={} source_slot={} reason=local_slot_unavailable frame={}", update.owner + 1, update.slot, update.frame));
+                }
+            }
+            for (cost, elapsed) in legacy_presents {
+                trace.presented(true, cost, elapsed);
+            }
+            if execution.source_exit_confirmed(pacer.stats().applied_confirmed) {
+                break;
+            }
+            let present_started = Instant::now();
+            // Repeats are optional. Do not start one if its last measured
+            // cost would consume the next simulation deadline.
+            let allow_repeat = !pacer.tick_due(started.elapsed().saturating_add(last_present_cost));
+            if independent && !allow_repeat {
+                trace.repeat_deferred();
+            }
+            let presented = ddraw_session::present_online_latest(session, allow_repeat)?;
+            if let Some(unique) = presented {
+                last_present_cost = present_started.elapsed();
+                trace.presented(unique, last_present_cost, started.elapsed());
+            }
+            if trace.report_due(started.elapsed()) {
+                let machine = session.machine.borrow();
+                trace.report(started.elapsed(), pacer.stats(), &connection,
+                    machine.logic_updates, machine.memory.read32(crate::session_metrics::SCENE).ok(),
+                    crate::gameplay_metrics::location(&machine.memory), machine.source_timer_sample(),
+                    captured_frames(), false);
+            }
+            if presented.is_none() &&
+                (!pacer.tick_due(started.elapsed()) || pacer.stats().completed == completed_before) {
+                if !pacer.tick_due(started.elapsed()) &&
+                    pacer.tick_due(started.elapsed().saturating_add(Duration::from_millis(1))) {
+                    std::thread::yield_now();
+                } else {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        Ok::<(), String>(())
+    })();
+    {
+        let machine = session.machine.borrow();
+        trace.report(started.elapsed(), pacer.stats(), &connection,
+            machine.logic_updates, machine.memory.read32(crate::session_metrics::SCENE).ok(),
+            crate::gameplay_metrics::location(&machine.memory), machine.source_timer_sample(),
+            captured_frames(), true);
+    }
+    session.manual_closed.set(true);
+    if execution.source_exit_confirmed(pacer.stats().applied_confirmed) {
+        rbo_diagnostics::line(format_args!("RBO_ONLINE stop reason=confirmed_source_exit"));
+    } else if let Err(error) = outcome { online_error(parent, &error); }
+    Ok(true)
+}
+
 thread_local! {
     static PREVIEW_MS:Cell<Option<u32>>=const{Cell::new(None)};
     static PREVIEW_SIZE:Cell<[u32;2]>=const{Cell::new([640,480])};
@@ -215,15 +569,15 @@ pub fn with_startup_preview_size<T>(milliseconds: u32, size: [u32; 2], run: impl
     let _guard = Guard;
     run()
 }
-/// Resize only the frozen host viewer, preserving its center and window frame.
+/// Resize the owned window, preserving its center and window frame.
 /// Query current client/outer rectangles in the same DPI context; no source state
 /// or D3D backbuffer is changed. Native calls run without live guest/COM borrows.
-fn resize_frozen_preview(hwnd: HWND, size: [u32; 2]) -> Result<()> {
+fn resize_window_client(hwnd: HWND, size: [u32; 2]) -> Result<[u32; 2]> {
     use windows_sys::Win32::Foundation::RECT;
     let mut client = RECT::default();
     let mut outer = RECT::default();
     if unsafe { GetClientRect(hwnd, &mut client) } == 0 || unsafe { GetWindowRect(hwnd, &mut outer) } == 0 {
-        return Err("Cannot query diagnostic preview geometry".into());
+        return Err("Cannot query window geometry".into());
     }
     let width = outer.right.checked_sub(outer.left).ok_or("Preview width overflow")?;
     let height = outer.bottom.checked_sub(outer.top).ok_or("Preview height overflow")?;
@@ -234,10 +588,17 @@ fn resize_frozen_preview(hwnd: HWND, size: [u32; 2]) -> Result<()> {
     let left = outer.left.checked_sub(dx / 2).ok_or("Preview X overflow")?;
     let top = outer.top.checked_sub(dy / 2).ok_or("Preview Y overflow")?;
     if unsafe { SetWindowPos(hwnd, ptr::null_mut(), left, top, new_width, new_height, SWP_NOZORDER | SWP_NOACTIVATE) } == 0 {
-        return Err("Cannot resize diagnostic preview".into());
+        return Err("Cannot resize owned window".into());
     }
-    if unsafe { GetClientRect(hwnd, &mut client) } == 0
-        || [client.left, client.top, client.right, client.bottom] != [0, 0, size[0] as i32, size[1] as i32] {
+    if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+        return Err("Cannot read resized client geometry".into());
+    }
+    Ok([client.right.max(0) as u32, client.bottom.max(0) as u32])
+}
+
+/// The frozen diagnostic capture requires the exact requested dimensions.
+fn resize_frozen_preview(hwnd: HWND, size: [u32; 2]) -> Result<()> {
+    if resize_window_client(hwnd, size)? != size {
         return Err("Diagnostic client size did not match the requested dimensions".into());
     }
     Ok(())
@@ -485,10 +846,47 @@ struct DriveDepth<'a>(&'a Session);
 impl Drop for DriveDepth<'_> {
     fn drop(&mut self) {self.0.objects.borrow_mut().drive_depth-=1;}
 }
+#[derive(Default)]
+struct AudioServiceProfile {
+    timings: BTreeMap<(&'static str, u32), (u64, std::time::Duration, std::time::Duration)>,
+}
+
+impl Drop for AudioServiceProfile {
+    fn drop(&mut self) {
+        for (&(phase, pc), &(calls, total, peak)) in &self.timings {
+            rbo_diagnostics::line(format_args!(
+                "RBO_PROFILE audio_service phase={phase} pc={pc:08x} calls={calls} total_ms={:.3} peak_ms={:.3}",
+                total.as_secs_f64() * 1000.0, peak.as_secs_f64() * 1000.0
+            ));
+        }
+    }
+}
+
+fn is_audio_service(request: &Request) -> bool {
+    matches!(request,
+        Request::CreatePrimarySoundBuffer { .. } | Request::CreateSecondarySoundBuffer { .. }
+        | Request::SetSoundPosition { .. } | Request::SetSoundVolume { .. }
+        | Request::PlaySoundBuffer { .. } | Request::PlaySoundBufferOnce { .. }
+        | Request::LockSoundBuffer { .. } | Request::UnlockSoundBuffer { .. }
+        | Request::QuerySoundNotify { .. } | Request::SoundNotifyRelease { .. }
+        | Request::SetSoundNotifications { .. } | Request::StopSoundBuffer { .. }
+        | Request::SoundBufferStatus { .. } | Request::SoundBufferRelease { .. }
+        | Request::DirectSoundCreate8 { .. } | Request::DirectSoundRelease { .. }
+        | Request::DuplicateSoundBuffer { .. } | Request::SetSoundCooperativeLevel { .. }
+    )
+}
+
 fn drive(session: &Session, stop: u32) -> Result<()> {
     let observed={let mut o=session.objects.borrow_mut();let observed=session.manual_menu&&o.drive_depth==0&&o.metrics.enabled();o.drive_depth+=1;observed};
     let _depth=DriveDepth(session);
     let mut checkpoint=if observed {session.objects.borrow().metrics.next_boundary()} else {stop};
+    // Measure only the outer driver before the first scene. Service time
+    // includes nested callbacks and is separate from guest slices and yields.
+    let mut boot = (observed && checkpoint == crate::session_metrics::INIT)
+        .then(std::time::Instant::now);
+    let mut audio_services = AudioServiceProfile::default();
+    let mut boot_services = std::time::Duration::ZERO;
+    let mut boot_max = (std::time::Duration::ZERO, 0u32);
     let mut load_scene = None;
     let mut execution = std::time::Duration::ZERO;
     let mut yielding = std::time::Duration::ZERO;
@@ -507,7 +905,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
             // Catch while the guard remains outside the unwind boundary. A
             // callback panic must not poison the VM lock before end_callback
             // restores its saved CPU/FPU context.
-            let slice_start = load_scene.map(|_| std::time::Instant::now());
+            let slice_start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
             let advanced =
                 catch_unwind(AssertUnwindSafe(|| if observed {machine.advance_slice_to_checkpoint(session.dispatch,stop,checkpoint,256)} else {advance_drive_slice(&mut machine,session.dispatch,stop)}))
                     .unwrap_or_else(|_| Err("Panic in AOT drive; shared VM lock retained".into()));
@@ -535,7 +933,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
         };
         match suspended {
             Suspension::Yielded => {
-                let start = load_scene.map(|_| std::time::Instant::now());
+                let start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
                 std::thread::yield_now();
                 if let Some(start) = start {
                     yielding += start.elapsed();
@@ -552,6 +950,13 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 o.metrics.boundary(m.pc,if m.pc==crate::session_metrics::INIT {m.regs[0]} else {scene},next,std::time::Instant::now());
                 checkpoint=o.metrics.next_boundary();
                 if m.pc == crate::session_metrics::INIT {
+                    if let Some(begin) = boot.take() {
+                        rbo_diagnostics::line(format_args!(
+                            "RBO_PROFILE pre_scene wall_ms={:.3} guest_ms={:.3} steps={} yields={} yield_ms={:.3} services_ms={:.3} slowest_service_pc={:08x} slowest_service_ms={:.3}",
+                            begin.elapsed().as_secs_f64()*1000.0, execution.as_secs_f64()*1000.0,
+                            m.steps, yields, yielding.as_secs_f64()*1000.0, boot_services.as_secs_f64()*1000.0,
+                            boot_max.1, boot_max.0.as_secs_f64()*1000.0));
+                    }
                     let id = m.regs[0];
                     load_scene = Some(id);
                     execution = std::time::Duration::ZERO;
@@ -572,6 +977,13 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 continue;
             },
             Suspension::Service(pending) => {
+                let boot_call = boot.map(|_| (std::time::Instant::now(), session.machine.borrow().pc));
+                let audio_call = (observed && is_audio_service(&pending.request)).then(|| {
+                    let phase = if boot.is_some() { "startup" }
+                        else if load_scene.is_some() { "initialization" }
+                        else { "scene" };
+                    (phase, session.machine.borrow().pc, std::time::Instant::now())
+                });
                 let call_id = session.next_call.get();
                 session.next_call.set(
                     call_id
@@ -607,12 +1019,18 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     });
                 let injected_audio = audio_fault::reply(&pending.request);
                 let reply = match &pending.request {
+                    Request::OnlineProbe { hosting } if session.manual_menu => {
+                        // No RefCell borrow may cross a modal message loop.
+                        if start_online_game(session, &pending, *hosting)? {
+                            return Ok(());
+                        }
+                        Reply::value(1)
+                    }
                     Request::StartOpening { window, .. } if session.application => {
-                        ddraw_session::GraphicsObjects::pause_frame_rate(session);
                         session.objects.borrow_mut().metrics.set_movie(true,std::time::Instant::now());
                         if *window != 0x10004 { return Err("Unknown movie window token".into()); }
                         let path = session.host.borrow().opening_path()?;
-                        let volume=session.host.borrow().master_volume_percent();
+                        let volume=session.host.borrow().channel_volume_percent(true);
                         // Own PCM clock + existing Vulkan surface; no video HWND.
                         let mut movie = std::mem::take(&mut session.objects.borrow_mut().movie);
                         let result=(||{movie.start(&path,volume)?;ddraw_session::movie_present(session,movie.pixels()?)?;movie.play()})();
@@ -635,7 +1053,6 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                         Reply::with_bytes(finished, 0x26528a0, finished.to_le_bytes().to_vec())
                     }
                     Request::StopOpening if session.application => {
-                        ddraw_session::GraphicsObjects::pause_frame_rate(session);
                         session.objects.borrow_mut().metrics.set_movie(false,std::time::Instant::now());
                         let mut movie = std::mem::take(&mut session.objects.borrow_mut().movie);
                         let result = movie.close();
@@ -898,14 +1315,22 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                                 if native.hwnd.is_null() && native.message == WM_QUIT {
                                     (0, native.wParam as u32, native.lParam as u32)
                                 } else if own == Some(native.hwnd) {
-                                    let (w, l) = marshal_creation_message(
-                                        native.hwnd,
-                                        native.message,
-                                        native.wParam,
-                                        native.lParam,
-                                        0,
-                                    )?;
-                                    (0x10004, w, l)
+                                    if session.manual_menu && host_system_notification(native.message) {
+                                        // The guest pump forwards this MSG unchanged. Dispatch
+                                        // uses the captured native MSG, including its LPARAM.
+                                        let w = u32::try_from(native.wParam)
+                                            .map_err(|_| "System notification WPARAM exceeds guest32")?;
+                                        (0x10004, w, 0)
+                                    } else {
+                                        let (w, l) = marshal_creation_message(
+                                            native.hwnd,
+                                            native.message,
+                                            native.wParam,
+                                            native.lParam,
+                                            0,
+                                        )?;
+                                        (0x10004, w, l)
+                                    }
                                 } else {
                                     // The observed pump only tests message ID and forwards
                                     // MSG unchanged. Other native windows (e.g. IME/DWM)
@@ -1188,7 +1613,12 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                                 .window_resources(window.module, 0, 0, 0)?[0];
                         let class =
                             CString::new(window.class.clone()).map_err(|_| "Class contains NUL")?;
-                        let title = CString::new("RBO-Native").unwrap();
+                        let api = match std::env::var("RBO_RENDER_API").as_deref() {
+                            Ok("d3d9") => "Direct3D 9",
+                            Ok("d3d11") => "Direct3D 11",
+                            _ => "Vulkan",
+                        };
+                        let title = CString::new(format!("RBO-Rebuilt | {api}")).unwrap();
                         if !session
                             .objects
                             .borrow()
@@ -1199,7 +1629,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                             return Err("CreateWindow class not registered by this runtime".into());
                         }
                         let (style,width,height)=if session.manual_menu {
-                            window_geometry::initial_fixed_geometry(window.style,window.extended_style)?
+                            window_geometry::initial_window_geometry(window.style,window.extended_style)?
                         } else {(window.style,window.width,window.height)};
                         // SAFETY: owned C strings and checked module, no guest pointer.
                         // All guest/host RefCell borrows are dropped before callbacks.
@@ -1251,6 +1681,18 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     .try_borrow_mut()
                     .map_err(|_| "Guest borrowed during service completion")?
                     .complete_service(pending, reply)?;
+                if let Some((phase, pc, started)) = audio_call {
+                    let elapsed = started.elapsed();
+                    let (calls, total, peak) = audio_services.timings.entry((phase, pc)).or_default();
+                    *calls += 1;
+                    *total += elapsed;
+                    *peak = (*peak).max(elapsed);
+                }
+                if let Some((started, pc)) = boot_call {
+                    let elapsed = started.elapsed();
+                    boot_services += elapsed;
+                    if elapsed > boot_max.0 { boot_max = (elapsed, pc); }
+                }
                 if let Some((category, started)) = timing {
                     let elapsed = started.elapsed();
                     let mut o = session.objects.borrow_mut();
@@ -1273,7 +1715,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
 fn wait_for_focus(session:&Session)->Result<()>{
     if !session.host.borrow().pause_on_focus_loss(){return Ok(());}
     session.host.borrow_mut().set_source_paused(true)?;
-    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(true,std::time::Instant::now());o.graphics.reset_frame_rate();}
+    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(true,std::time::Instant::now());}
     let result=(||->Result<()>{
         while !session.focused.get()&&!session.manual_closed.get(){
             let mut message:MSG=unsafe{std::mem::zeroed()};
@@ -1287,7 +1729,7 @@ fn wait_for_focus(session:&Session)->Result<()>{
         Ok(())
     })();
     let resumed=session.host.borrow_mut().set_source_paused(false);
-    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(false,std::time::Instant::now());o.graphics.reset_frame_rate();}
+    {let mut o=session.objects.borrow_mut();o.metrics.set_paused(false,std::time::Instant::now());}
     resumed?;result
 }
 
@@ -1301,6 +1743,71 @@ fn ignore_live_input(msg: u32, w: WPARAM) -> bool {
 
 fn native_show_command(msg: u32, w: WPARAM) -> bool {
     msg == WM_SYSCOMMAND && matches!(w & !15, v if v == SC_MINIMIZE as usize || v == SC_RESTORE as usize)
+}
+
+#[cfg(test)]
+#[test]
+fn modal_idle_notification_stays_in_the_native_window() {
+    assert!(host_system_notification(WM_ENTERIDLE));
+    assert!(!host_system_notification(WM_KEYDOWN));
+}
+
+fn host_system_notification(message: u32) -> bool {
+    matches!(message, WM_POWERBROADCAST | WM_DPICHANGED | WM_ENTERIDLE)
+}
+
+const TOGGLE_BORDERLESS: u32 = WM_APP + 0x52;
+
+fn alt_enter(msg: u32, key: WPARAM, flags: LPARAM) -> bool {
+    matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP | WM_SYSCHAR)
+        && key == 0x0d && flags & (1 << 29) != 0
+}
+
+#[cfg(test)]
+#[test]
+fn alt_enter_is_handled_without_capturing_standard_enter_or_alt_f4() {
+    assert!(alt_enter(WM_SYSKEYDOWN, 0x0d, 1 << 29));
+    assert!(alt_enter(WM_SYSCHAR, 0x0d, 1 << 29));
+    assert!(!alt_enter(WM_KEYDOWN, 0x0d, 0));
+    assert!(!alt_enter(WM_SYSKEYDOWN, 0x73, 1 << 29));
+}
+
+fn toggle_borderless(session: &Session, hwnd: HWND) -> Result<()> {
+    use crate::display_mode::Mode;
+    let mode = session.host.borrow().window_mode();
+    if mode == Mode::Windowed {
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
+            return Err("Cannot read window placement".into());
+        }
+        let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+        let display = match crate::display_mode::apply(hwnd, Mode::Borderless, [640, 480]) {
+            Ok(display) => display,
+            Err(error) => {
+                unsafe {
+                    SetWindowLongW(hwnd, GWL_STYLE, style);
+                    SetWindowPlacement(hwnd, &placement);
+                }
+                return Err(error);
+            }
+        };
+        session.objects.borrow_mut().display = Some(display);
+        session.host.borrow_mut().set_window_mode(Mode::Borderless);
+        session.windowed_placement.set(Some((style, placement)));
+    } else if let Some((style, placement)) = session.windowed_placement.take() {
+        session.host.borrow_mut().set_window_mode(Mode::Windowed);
+        session.objects.borrow_mut().display = None;
+        unsafe {
+            SetWindowLongW(hwnd, GWL_STYLE, style);
+            SetWindowPlacement(hwnd, &placement);
+            SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+    Ok(())
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1319,6 +1826,36 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         // SAFETY: OS supplies the live native arguments. Probe setup/cleanup is host-only.
         return unsafe { DefWindowProcA(hwnd, msg, w, l) };
     };
+    if session.manual_menu && alt_enter(msg, w, l) {
+        if msg == WM_SYSKEYDOWN && l & (1 << 30) == 0 {
+            unsafe { PostMessageW(hwnd, TOGGLE_BORDERLESS, 0, 0); }
+        }
+        return 0;
+    }
+    if session.manual_menu && msg == TOGGLE_BORDERLESS {
+        let ready = session.objects.try_borrow().is_ok_and(|objects|
+            objects.fixed_client_ready && objects.windows.first().copied() == Some(hwnd));
+        if ready && session.host.try_borrow_mut().is_ok() {
+            if let Err(error) = toggle_borderless(&session, hwnd) {
+                eprintln!("RBO_DISPLAY toggle_failed={error}");
+            }
+        }
+        return 0;
+    }
+    if ONLINE_NATIVE_ONLY.with(|value| value.get()) {
+        if msg == WM_ACTIVATEAPP { session.focused.set(w != 0); }
+        if msg == WM_CLOSE || (msg == WM_SYSCOMMAND && w & 0xfff0 == SC_CLOSE as usize) {
+            session.manual_closed.set(true);
+            return 0;
+        }
+        return unsafe { DefWindowProcA(hwnd, msg, w, l) };
+    }
+    if session.manual_menu && host_system_notification(msg) {
+        // Keep native notification payloads out of the guest callback. In
+        // particular, the DPI suggestion is a native RECT. The selected
+        // client geometry still belongs to the existing display-mode code.
+        return unsafe { DefWindowProcA(hwnd, msg, w, l) };
+    }
     if session.manual_menu && ignore_live_input(msg, w) {
         return 0;
     }
@@ -1334,23 +1871,31 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         session.manual_closed.set(true);
         return 0;
     }
-    // Manual title probe supports moving, not live backbuffer resizing yet.
-    // Ignore resize/maximize requests instead of changing the640x480 contract.
     if session.manual_menu && msg == WM_SYSCOMMAND
         && matches!(w & 0xfff0, v if v == SC_SIZE as usize || v == SC_MAXIMIZE as usize) {
-        return 0;
+        let windowed = session.host.borrow().window_mode() == crate::display_mode::Mode::Windowed;
+        return if windowed { unsafe { DefWindowProcA(hwnd, msg, w, l) } } else { 0 };
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
-        if session.manual_menu&&matches!(msg,WM_DISPLAYCHANGE|WM_STYLECHANGING|WM_STYLECHANGED|WM_POWERBROADCAST){return Ok(unsafe{DefWindowProcA(hwnd,msg,w,l)}as u32);}
+        if session.manual_menu&&matches!(msg,WM_DISPLAYCHANGE|WM_STYLECHANGING|WM_STYLECHANGED){return Ok(unsafe{DefWindowProcA(hwnd,msg,w,l)}as u32);}
         if session.manual_menu && msg==WM_SIZE {
             let mut o=session.objects.borrow_mut();
             if o.windows.first().copied()==Some(hwnd) {
                 o.metrics.set_minimized(w==SIZE_MINIMIZED as usize,std::time::Instant::now());
-                o.graphics.reset_frame_rate();
             }
+            drop(o);
+            return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
+        }
+        if session.manual_menu && matches!(msg, WM_SIZING | WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE) {
+            return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
         }
         if session.manual_menu && window_geometry::lock_selected_client(&session,hwnd,msg,l)? {
             return Ok(0);
+        }
+        // Native resize and hit testing use actual HWND dimensions. Keep
+        // those messages separate from the source's logical client geometry.
+        if session.manual_menu && matches!(msg, WM_GETMINMAXINFO | WM_WINDOWPOSCHANGED | WM_NCHITTEST) {
+            return Ok(unsafe { DefWindowProcA(hwnd, msg, w, l) } as u32);
         }
         if !scalar_message(msg) && !session.application {
             return Err(format!("Unmarshalled native message {msg:04x}"));
@@ -1565,6 +2110,7 @@ pub fn probe_window_procedure_shared(
         manual_menu: false,
         manual_closed: Cell::new(false),
         focused:Cell::new(true),
+        windowed_placement: Cell::new(None),
         objects: RefCell::new(NativeObjects::default()),
         callback_messages: RefCell::new(vec![]),
         records: RefCell::new(vec![]),
@@ -1725,7 +2271,7 @@ fn marshal_creation_message(
     if matches!(msg, 0x164 | 0x33f) && w == 0 && l != 0 {
         return Ok((0, 0x75000004 + depth * 0x1000));
     }
-    // WM_SETTEXT from the optional FPS caption. The source default branch
+    // WM_SETTEXT for host caption changes. The source default branch
     // forwards it unchanged; NativeFrame retains the real native string.
     // Guest handlers receive an unmapped identity, never a host text pointer.
     if msg == 0x0c && w == 0 && l != 0 {
@@ -1778,7 +2324,7 @@ fn marshal_creation_message(
     let nonclient_scalar = (msg == 0x84 && w == 0) || matches!(msg, 0xa0..=0xa9 | 0xab..=0xad);
     // Posted commands pass through PeekMessage before the window procedure.
     let move_size_command = msg == WM_SYSCOMMAND
-        && matches!(w & 0xfff0, v if v == SC_MOVE as usize || v == SC_SIZE as usize);
+        && matches!(w & 0xfff0, v if v == SC_MOVE as usize || v == SC_SIZE as usize || v == SC_MAXIMIZE as usize);
     if (0x100..=0x107).contains(&msg) || matches!(msg, WM_MOVE | WM_SIZE) || nonclient_scalar || move_size_command
         || native_show_command(msg, w) || (msg == WM_SYSCOMMAND && w & !15 == SC_CLOSE as usize)
         || matches!(msg, WM_RBUTTONDBLCLK | WM_CLOSE) {
@@ -2087,6 +2633,7 @@ fn run_application_core(
         manual_menu: stop == 0xfffffff0,
         manual_closed: Cell::new(false),
         focused:Cell::new(true),
+        windowed_placement: Cell::new(None),
         objects: RefCell::new(NativeObjects::default()),
         callback_messages: RefCell::new(vec![]),
         records: RefCell::new(vec![]),

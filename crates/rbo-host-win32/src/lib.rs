@@ -21,7 +21,7 @@ mod path_names;
 #[cfg(windows)]
 mod master_volume;
 #[cfg(windows)]
-mod frame_rate;
+mod boolean_setting;
 #[cfg(windows)]
 mod session_metrics;
 #[cfg(windows)]
@@ -29,6 +29,8 @@ mod gameplay_metrics;
 mod low_rate;
 #[cfg(windows)]
 mod focus_pause;
+#[cfg(windows)]
+mod online_dialog;
 #[cfg(windows)]
 mod display_mode;
 #[cfg(windows)]
@@ -84,7 +86,9 @@ mod platform {
         source_clock:crate::focus_pause::Clock,
         window_mode:crate::display_mode::Mode,
         master_volume: u8,
-        show_fps: bool,
+        sfx_volume: u8,
+        music_volume: u8,
+        keep_aspect_ratio: bool,
         diagnostic_pcm: Option<std::sync::Arc<std::sync::Mutex<ReadOnlyFiles>>>,
         thread_audio: Option<crate::callback_probe::ThreadAudioHost>,
         config: Option<std::sync::Arc<std::sync::Mutex<super::configuration::ConfigHost>>>,
@@ -98,6 +102,30 @@ mod platform {
         owned_icons: Vec<usize>,
     }
     impl NativeHost {
+        pub(crate) fn persist_online_character(&self, preferred: u8, previous: Option<[u8;32]>, bytes: &[u8]) -> Result<Option<u8>> {
+            self.config.as_ref().ok_or("Local character profile unavailable")?.lock()
+                .map_err(|_| "Poisoned local character profile")?.persist_online_character(preferred, previous, bytes)
+        }
+        pub(crate) fn online_clock_origin(&self) -> Result<rbo_runtime::threads::rollback::ClockOrigin> {
+            let (mut counter, mut frequency) = (0i64, 0i64);
+            let old = unsafe { GetLastError() };
+            let ok = unsafe { QueryPerformanceCounter(&mut counter) != 0 && QueryPerformanceFrequency(&mut frequency) != 0 };
+            let ticks = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
+            let media = unsafe { timeGetTime() };
+            let (local_calendar, utc_calendar) = crate::calendar::online_calendar_origins();
+            let timezone_status = crate::calendar::online_timezone_status();
+            unsafe { windows_sys::Win32::Foundation::SetLastError(old); }
+            if !ok || frequency <= 0 { return Err("Cannot capture native source clock".into()); }
+            Ok(rbo_runtime::threads::rollback::ClockOrigin {
+                milliseconds: self.source_clock.ticks(ticks),
+                media_milliseconds: self.source_clock.media(media),
+                counter: self.source_clock.counter(counter) as u64,
+                frequency: frequency as u64,
+                local_calendar,
+                utc_calendar,
+                timezone_status,
+            })
+        }
         pub(crate) fn display_size(&self) -> Option<[u32; 2]> { self.display_size }
         pub(crate) fn native_widescreen(&self)->bool{self.native_widescreen}
         pub(crate) fn pause_on_focus_loss(&self)->bool{self.pause_on_focus_loss}
@@ -111,7 +139,8 @@ mod platform {
             self.source_clock.set(paused,counter,ticks,media);Ok(())
         }
         pub(crate) fn window_mode(&self)->crate::display_mode::Mode{self.window_mode}
-        pub(crate) fn show_fps(&self) -> bool { self.show_fps }
+        pub(crate) fn set_window_mode(&mut self, mode: crate::display_mode::Mode) { self.window_mode = mode; }
+        pub(crate) fn keep_aspect_ratio(&self) -> bool { self.keep_aspect_ratio }
         pub(crate) fn bezel(&self)->Result<Option<(u32,u32,Vec<u8>)>>{
             let Some((path,expected))=&self.bezel_asset else{return Ok(None)};
             let len=std::fs::metadata(path).map_err(|e|e.to_string())?.len();if !(12..=64*1024*1024+12).contains(&len){return Err("Local bezel size outside limits".into());}
@@ -152,7 +181,16 @@ mod platform {
         ) {
             self.thread_audio = audio;
         }
-        pub(crate) fn master_volume_percent(&self)->u8 {self.master_volume}
+        pub(crate) fn channel_volume_percent(&self, music: bool) -> u8 {
+            let channel = if music { self.music_volume } else { self.sfx_volume };
+            crate::master_volume::combined_percent(self.master_volume, channel)
+        }
+        pub(crate) fn fork_online_files(&self) -> Result<Option<ReadOnlyFiles>> {
+            self.files.as_ref().map(|files| files.lock().map_err(|_|"Poisoned source file registry".to_string())?.fork_for_rollback()).transpose()
+        }
+        pub(crate) fn snapshot_online_events(&self) -> Result<rbo_runtime::threads::rollback::EventHandoff> {
+            self.events.snapshot_for_rollback()
+        }
         pub(crate) fn audio_events(&self, tokens: &[u32]) -> Result<super::sync::AudioEvents> {
             self.events.duplicate_for_audio(tokens)
         }
@@ -187,6 +225,8 @@ mod platform {
             // Streaming audio continues on its own real clock while the optional
             // main-program focus pause is active. Do not clone source_clock.
             host.master_volume=self.master_volume;
+            host.sfx_volume=self.sfx_volume;
+            host.music_volume=self.music_volume;
             host.events = self.events.clone();
             host.files = self.files.clone();
             host.diagnostic_pcm = self.diagnostic_pcm.clone();
@@ -206,6 +246,20 @@ mod platform {
             self.config = Some(std::sync::Arc::new(std::sync::Mutex::new(
                 super::configuration::ConfigHost::new(root, source)?,
             )));
+            let language_policy = root.join("resource-language.txt");
+            let original_language = if language_policy.exists() {
+                if std::fs::metadata(&language_policy).map_err(|e| e.to_string())?.len() > 32 {
+                    return Err("Resource language setting too large".into());
+                }
+                match std::fs::read_to_string(language_policy).map_err(|e| e.to_string())?.trim() {
+                    "original" => true,
+                    "loose-overrides" => false,
+                    _ => return Err("Unknown resource language setting".into()),
+                }
+            } else { true };
+            self.files.as_ref().ok_or("Original source root missing")?
+                .lock().map_err(|_| "Source file registry poisoned")?
+                .prefer_original_language_assets(original_language);
             // Base profiles choose reviewed original archive members instead
             // of incompatible loose overrides. Each choice is explicit/local.
             for(flag,resources)in[
@@ -217,22 +271,25 @@ mod platform {
                 let packed=root.join(flag);
                 if packed.exists(){
                     if std::fs::metadata(&packed).map_err(|e|e.to_string())?.len()>8{return Err("Resource preference setting too large".into());}
-                    if crate::frame_rate::parse_enabled(&std::fs::read_to_string(packed).map_err(|e|e.to_string())?)? {
+                    if crate::boolean_setting::parse_enabled(&std::fs::read_to_string(packed).map_err(|e|e.to_string())?)? {
                         let mut files=self.files.as_ref().ok_or("Original source root missing")?.lock().map_err(|_|"Source file registry poisoned")?;
                         for resource in resources {files.prefer_packed_resource(resource)?;}
                     }
                 }
             }
             let volume=root.join("audio-volume-percent.txt");
-            let fps=root.join("show-fps.txt");
-            self.show_fps=if fps.exists() {
-                if std::fs::metadata(&fps).map_err(|e|e.to_string())?.len()>8 {return Err("FPS setting too large".into());}
-                crate::frame_rate::parse_enabled(&std::fs::read_to_string(fps).map_err(|e|e.to_string())?)?
-            } else {false};
-            self.master_volume=if volume.exists() {
-                if std::fs::metadata(&volume).map_err(|e|e.to_string())?.len()>8 {return Err("Launcher volume setting too large".into());}
-                crate::master_volume::parse_percent(&std::fs::read_to_string(volume).map_err(|e|e.to_string())?)?
-            } else {100};
+            let aspect = root.join("keep-aspect-ratio.txt");
+            self.keep_aspect_ratio = if aspect.exists() {
+                if std::fs::metadata(&aspect).map_err(|e| e.to_string())?.len() > 8 {
+                    return Err("Aspect ratio setting too large".into());
+                }
+                crate::boolean_setting::parse_enabled(&std::fs::read_to_string(aspect).map_err(|e| e.to_string())?)?
+            } else {
+                true
+            };
+            self.master_volume=crate::master_volume::read_percent(&volume)?;
+            self.sfx_volume=crate::master_volume::read_percent(&root.join("audio-sfx-percent.txt"))?;
+            self.music_volume=crate::master_volume::read_percent(&root.join("audio-music-percent.txt"))?;
             let display = root.join("display-size.txt");
             self.display_size = if display.exists() {
                 let text = std::fs::read_to_string(display).map_err(|e| e.to_string())?;
@@ -243,8 +300,8 @@ mod platform {
             } else { None };
             let wide=root.join("native-widescreen.txt");let mode=root.join("window-mode.txt");
             let pause=root.join("pause-on-focus-loss.txt");
-            self.pause_on_focus_loss=if pause.exists(){if std::fs::metadata(&pause).map_err(|e|e.to_string())?.len()>8{return Err("Pause setting too large".into());}crate::frame_rate::parse_enabled(&std::fs::read_to_string(pause).map_err(|e|e.to_string())?)?}else{false};
-            self.native_widescreen=if wide.exists(){if std::fs::metadata(&wide).map_err(|e|e.to_string())?.len()>8{return Err("Wide setting too large".into());}crate::frame_rate::parse_enabled(&std::fs::read_to_string(wide).map_err(|e|e.to_string())?)?}else{false};
+            self.pause_on_focus_loss=if pause.exists(){if std::fs::metadata(&pause).map_err(|e|e.to_string())?.len()>8{return Err("Pause setting too large".into());}crate::boolean_setting::parse_enabled(&std::fs::read_to_string(pause).map_err(|e|e.to_string())?)?}else{false};
+            self.native_widescreen=if wide.exists(){if std::fs::metadata(&wide).map_err(|e|e.to_string())?.len()>8{return Err("Wide setting too large".into());}crate::boolean_setting::parse_enabled(&std::fs::read_to_string(wide).map_err(|e|e.to_string())?)?}else{false};
             self.window_mode=if mode.exists(){if std::fs::metadata(&mode).map_err(|e|e.to_string())?.len()>32{return Err("Window mode setting too large".into());}crate::display_mode::Mode::parse(&std::fs::read_to_string(mode).map_err(|e|e.to_string())?)?}else{Default::default()};
             rbo_render_vulkan::presentation::Presentation::new(self.native_widescreen,self.display_size.unwrap_or([640,480]))?;
             // Explicit experimental prepared asset; wrapper verifies source/asset SHA.
@@ -295,7 +352,9 @@ mod platform {
                 display_size: None,
                 native_widescreen:false,window_mode:Default::default(),pause_on_focus_loss:false,source_clock:Default::default(),
                 master_volume:100,
-                show_fps:false,
+                sfx_volume:100,
+                music_volume:100,
+                keep_aspect_ratio:true,
                 diagnostic_pcm: None,
                 thread_audio: None,
                 config: None,

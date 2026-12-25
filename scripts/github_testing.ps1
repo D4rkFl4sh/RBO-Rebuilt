@@ -138,7 +138,7 @@ function Install-RboSignedLauncher($Root,$Source,$Revision) {
         [IO.File]::Replace($ui,$target,$backup)
         try { [IO.File]::Replace($next,$packagePath,(Join-Path $Source 'previous-package.json')) }
         catch { [IO.File]::Replace($backup,$target,(Join-Path $Source 'rejected-launcher.ps1')); throw }
-        Write-Information 'Launcher actualizado. Cierra y vuelve a abrir RBO-Native.' -InformationAction Continue
+        Write-Information 'Launcher actualizado. Cierra y vuelve a abrir RBO-Rebuilt.' -InformationAction Continue
     } finally {
         foreach($folder in @(Get-ChildItem -LiteralPath $store -Directory -ErrorAction SilentlyContinue)){
             foreach($name in 'rbo_launcher.ps1','manifest.json','manifest.sig'){
@@ -176,21 +176,37 @@ function Get-RboGitHubPatch($Directory,$BaseId,$Active,$Review) {
             $limit=if($name -eq 'manifest.sig'){64}else{65536}
             Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:$name" (Join-Path $Directory $name) $limit
         }
-        if(-not (& $Review)){return $null}
+        $hasLauncher=$false
         if($revision -ne $package.launcher_revision -and
             (Invoke-RboChannelGit $identity $repo "ls-tree --name-only $revision launcher-manifest.json")){
+            $manifestPath=Join-Path $Directory 'launcher-review.json'
+            try {
+                Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:launcher-manifest.json" $manifestPath 65536
+                $launcherInfo=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                # This is a candidate check. Install-RboSignedLauncher verifies
+                # the signature, sequence and file hash before replacing anything.
+                $hasLauncher=[long]$launcherInfo.sequence -gt [long]$package.launcher_sequence
+            } finally {[IO.File]::Delete($manifestPath)}
+        }
+        $mode=& $Review $hasLauncher
+        if($mode -and $Decision){$Decision.progress=@{percent=20;phase='Preparing update files'}}
+        if(-not $mode){return $null}
+        if($hasLauncher){
             $launcher=Join-Path $Directory 'launcher'
             [void][IO.Directory]::CreateDirectory($launcher)
             try {
                 Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:launcher-manifest.json" (Join-Path $launcher 'manifest.json') 65536
                 Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:launcher-manifest.sig" (Join-Path $launcher 'manifest.sig') 64
                 Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:rbo_launcher.ps1" (Join-Path $launcher 'rbo_launcher.ps1') 1048576
+        if($mode -and $Decision){$Decision.progress=@{percent=35;phase='Verifying and installing launcher'}}
                 Install-RboSignedLauncher $root $launcher $revision
             } finally {
                 foreach($name in 'manifest.json','manifest.sig','rbo_launcher.ps1'){[IO.File]::Delete((Join-Path $launcher $name))}
                 [IO.Directory]::Delete($launcher)
             }
         }
+        if($mode -eq 'launcher'){return 'launcher-only'}
+        if($mode -and $Decision){$Decision.progress=@{percent=40;phase='Extracting signed core patch'}}
         Invoke-RboChannelGit $identity $repo "cat-file blob ${revision}:core.patch" (Join-Path $Directory 'core.patch') 104857600
         return $revision
     }finally{

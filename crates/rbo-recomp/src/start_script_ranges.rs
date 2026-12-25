@@ -180,6 +180,7 @@
     Function { start: 0x004302c0, end: 0x004302c7, group: "start_script", name: "dependency_004302c0" },
     Function { start: 0x004305d0, end: 0x004305de, group: "start_script", name: "dependency_004305d0" },
     Function { start: 0x004305e0, end: 0x004305e6, group: "start_script", name: "dependency_004305e0" },
+    Function { start: 0x004306a0, end: 0x00430703, group: "startup_persistence", name: "write_area_record_times" },
     Function { start: 0x00430730, end: 0x00430740, group: "start_script", name: "dependency_00430730" },
     Function { start: 0x00430740, end: 0x00430838, group: "start_script", name: "dependency_00432920" },
     Function { start: 0x00430840, end: 0x00430846, group: "start_script", name: "dependency_00430840" },

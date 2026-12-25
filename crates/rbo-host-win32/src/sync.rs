@@ -12,6 +12,7 @@ use windows_sys::Win32::{
 #[derive(Default)]
 pub(super) struct EventState {
     handles: BTreeMap<u32, usize>,
+    modes: BTreeMap<u32,(bool,bool)>,
     next: u32,
 }
 impl Drop for EventState {
@@ -87,6 +88,22 @@ pub(super) struct Events {
     inner: Arc<Mutex<EventState>>,
 }
 impl Events {
+    /// Call only while the guest workers are parked. Preserve auto-reset
+    /// signals while sampling them; named/external events are outside the
+    /// owned deterministic event namespace.
+    pub(crate) fn snapshot_for_rollback(&self)->Result<rbo_runtime::threads::rollback::EventHandoff> {
+        let state=self.inner.lock().map_err(|_|"Poisoned event registry")?;
+        let mut handoff=rbo_runtime::threads::rollback::EventHandoff{next_event:state.next,events:Vec::with_capacity(state.handles.len())};
+        for (&token,&pointer) in &state.handles {
+            let &(manual,named)=state.modes.get(&token).ok_or("Missing event mode")?;
+            if named { return Err("Named native event cannot be transferred".into()); }
+            let result=unsafe{WaitForSingleObject(pointer as _,0)};
+            let signaled=match result {0=>true,258=>false,_=>return Err("Cannot sample native event".into())};
+            if signaled&&!manual&&unsafe{SetEvent(pointer as _)}==0 {return Err("Cannot restore sampled auto-reset event".into());}
+            handoff.events.push((token,manual,signaled));
+        }
+        Ok(handoff)
+    }
     // Retained by a sound buffer until its notifications are replaced or the
     // buffer is released; a guest CloseHandle cannot invalidate native callbacks.
     pub(crate) fn duplicate_for_audio(&self, tokens: &[u32]) -> Result<AudioEvents> {
@@ -149,6 +166,7 @@ impl Events {
                 let token = 0x18000000 + state.next;
                 state.next = state.next.checked_add(1).ok_or("Event identity overflow")?;
                 state.handles.insert(token, handle as usize);
+                state.modes.insert(token, (*manual_reset,name.is_some()));
                 Ok(failure(token, error))
             }
             Request::SetEvent { handle } => {
@@ -218,6 +236,7 @@ impl Events {
                     state.handles.insert(*handle, pointer);
                     Ok(failure(0, unsafe { GetLastError() }))
                 } else {
+                    state.modes.remove(handle);
                     Ok(Reply::value(value as u32))
                 }
             }

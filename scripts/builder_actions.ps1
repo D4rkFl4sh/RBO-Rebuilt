@@ -28,3 +28,21 @@ function Test-DevBuildCurrent([string]$Root,[string]$GameExecutable) {
   return (Test-Path -LiteralPath $exe -PathType Leaf) -and (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ieq $manifest.compilation_storage.executable_sha256
  }catch{return $false}
 }
+
+function Get-RboBuildParent([string]$Project, [string]$Directory, [string]$Executable) {
+ $out=(Get-Item -LiteralPath (Join-Path $Project 'out')).FullName
+ $parent=Get-Item -LiteralPath $Directory
+ if($parent -isnot [IO.DirectoryInfo] -or
+    !$parent.FullName.StartsWith($out+'\',[StringComparison]::OrdinalIgnoreCase)){
+  throw 'Elige una carpeta existente bajo out del proyecto.'
+ }
+ $original=(Get-Item -LiteralPath $Executable).Directory.FullName
+ if($parent.FullName -ieq $original -or $parent.FullName.StartsWith($original+'\',[StringComparison]::OrdinalIgnoreCase)){
+  throw 'El destino debe quedar fuera de la copia original.'
+ }
+ for($node=$parent; $node; $node=$node.Parent){
+  if($node.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'El destino contiene una ruta enlazada.'}
+  if($node.FullName -ieq $Project){break}
+ }
+ return $parent.FullName
+}

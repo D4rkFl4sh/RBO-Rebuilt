@@ -20,7 +20,7 @@ def payload(root, include_git):
     yield 'Updater/update-policy.json', 'update_policy', json.dumps(policy).encode()
     yield 'Updater/update-public.blob', 'update_public_key', signing.read_bytes()
     yield 'Updater/rbo-update.exe', 'updater', (root/'out/update-tools/release/rbo-update.exe').read_bytes()
-    yield 'scripts/rbo_launcher.ps1', 'launcher_script', portable_ui(root).encode('utf-8-sig')
+    yield 'scripts/rbo_launcher.ps1', 'launcher_script', portable_ui(root, include_tester_media=True).encode('utf-8-sig')
     for name in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1'):
         yield 'scripts/'+name, 'launcher_script', (root/'scripts'/name).read_bytes()
     if include_git:
@@ -47,7 +47,7 @@ def main():
     folder = root/'out/updater-patches'
     folder.mkdir(parents=True, exist_ok=True)
     kind = 'Git' if args.include_git else 'Lite'
-    output = folder / f'RBO-Native-Updater-{kind}-{datetime.now():%Y%m%d-%H%M%S}.zip'
+    output = folder / f'RBO-Rebuilt-Updater-{kind}-{datetime.now():%Y%m%d-%H%M%S}.zip'
     temp = output.with_suffix('.partial')
     entries = []
     with temp.open('xb') as stream:

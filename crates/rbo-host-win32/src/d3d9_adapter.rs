@@ -101,7 +101,8 @@ impl Adapter {
             depth_format: if depth16 { 80 } else { 0 },
             flags: 0,
             refresh: 0,
-            interval: 0,
+            // D3DPRESENT_INTERVAL_IMMEDIATE, if advertised by the HAL.
+            interval: if self.caps[5] & 0x80000000 != 0 { 0x80000000 } else { 0 },
         };
         type Create = unsafe extern "system" fn(
             *mut c_void,
@@ -169,16 +170,23 @@ impl Adapter {
         Ok(Some(bytes))
     }
     pub(super) fn new() -> Result<Self> {
+        let started = std::time::Instant::now();
         let selected=std::env::var("RBO_RENDER_API").unwrap_or_else(|_|"vulkan".into());
         if !use_vulkan(&selected)? {
             let adapter=Self::legacy_d3d9_reference()?;
             eprintln!("RBO renderer backend: Direct3D9 HAL; experimental legacy640x480 windowed rendering");
+            eprintln!("RBO_METRIC startup renderer_init_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
             return Ok(adapter);
         }
         let renderer=rbo_render_vulkan::modern::Renderer::new(&selected)?;
         if !renderer.supports_depth16(){return Err("Native graphics D16 attachment unavailable".into());}
         let max=renderer.maximum_texture_size();let mut caps=[0;76];caps[7]=0x90000;caps[15]=1;caps[22]=max;caps[23]=max;
-        eprintln!("RBO renderer backend: {}; GPU={}; D3D9 rendering disabled",renderer.api_label(),renderer.name);
+        if std::env::var_os("RBO_PRIVATE_DIAGNOSTICS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            eprintln!("RBO renderer backend: {}", renderer.api_label());
+        } else {
+            eprintln!("RBO renderer backend: {}; GPU={}; D3D9 rendering disabled",renderer.api_label(),renderer.name);
+        }
+        eprintln!("RBO_METRIC startup renderer_init_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
         Ok(Self{module:0,object:0,caps,vulkan:Some(std::rc::Rc::new(std::cell::RefCell::new(renderer)))})
     }
     #[allow(dead_code)]

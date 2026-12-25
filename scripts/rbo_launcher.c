@@ -22,7 +22,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,LPWSTR args,int show) {
  /* No console, but do not hide the user's first GUI window through STARTUPINFO. */
  STARTUPINFOW s={0};PROCESS_INFORMATION p={0};s.cb=sizeof(s);
  if(!CreateProcessW(program,command,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,root,&s,&p)){
-  MessageBoxW(NULL,L"No se pudo iniciar el launcher.",L"RBO-Native",MB_OK|MB_ICONERROR);return 1;
+  MessageBoxW(NULL,L"No se pudo iniciar el launcher.",L"RBO-Rebuilt",MB_OK|MB_ICONERROR);return 1;
  }
  CloseHandle(p.hThread);CloseHandle(p.hProcess);return 0;
 }

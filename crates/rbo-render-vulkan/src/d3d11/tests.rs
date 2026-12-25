@@ -191,3 +191,21 @@ fn presenter_keeps_movie_orientation_aspect_and_black_margins() {
         .chunks_exact(4)
         .all(|p| p == [0, 255, 0, 255]));
 }
+
+
+#[test]
+fn cached_online_frame_is_immutable_until_next_confirmed_capture() {
+    let mut renderer = Renderer::new().unwrap();
+    renderer.target(1, 32, 32).unwrap();
+    renderer.clear(3, 0xff123456).unwrap();
+    renderer.capture_online_frame(1).unwrap();
+    let cached = renderer.online_frame.as_ref().unwrap().0.clone();
+    renderer.clear(3, 0xffabcdef).unwrap();
+    renderer.flush().unwrap();
+    assert!(renderer.gpu.readback(&cached.image).unwrap().chunks_exact(4)
+        .all(|pixel| pixel == [0x12, 0x34, 0x56, 255]));
+    renderer.capture_online_frame(1).unwrap();
+    assert!(Arc::ptr_eq(&cached, &renderer.online_frame.as_ref().unwrap().0));
+    assert!(renderer.gpu.readback(&cached.image).unwrap().chunks_exact(4)
+        .all(|pixel| pixel == [0xab, 0xcd, 0xef, 255]));
+}

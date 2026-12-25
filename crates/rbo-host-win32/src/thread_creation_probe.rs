@@ -110,6 +110,7 @@ fn probe_source_audio_mode(
             manual_menu: false,
             manual_closed: std::cell::Cell::new(false),
             focused: std::cell::Cell::new(true),
+            windowed_placement: std::cell::Cell::new(None),
         callback_messages: RefCell::new(vec![]),
         records: RefCell::new(vec![]),
     });

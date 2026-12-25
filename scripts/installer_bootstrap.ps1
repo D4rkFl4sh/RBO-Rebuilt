@@ -1,0 +1,82 @@
+﻿$ErrorActionPreference='Stop'
+$stage=Join-Path ([IO.Path]::GetTempPath()) ('RBO-Setup-'+[guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($stage)|Out-Null
+$zip=Join-Path $stage 'payload.zip'
+$payload=Join-Path $stage 'app'
+$exitCode=0
+try{
+ Add-Type -AssemblyName System.Windows.Forms
+ Add-Type -AssemblyName System.Drawing
+ Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $self=[IO.File]::OpenRead($env:RBO_INSTALLER_FILE)
+ try{
+  [void]$self.Seek(-16,[IO.SeekOrigin]::End)
+  $footer=New-Object byte[] 16
+  if($self.Read($footer,0,16) -ne 16 -or [Text.Encoding]::ASCII.GetString($footer,8,8) -cne 'RBOSET01'){throw 'Invalid setup package.'}
+  $size=[BitConverter]::ToInt64($footer,0)
+  if($size -le 0 -or $size -ge ($self.Length-16)){throw 'Invalid setup payload size.'}
+  [void]$self.Seek(-16-$size,[IO.SeekOrigin]::End)
+  $out=[IO.File]::Create($zip)
+  try{
+   $buffer=New-Object byte[] (1024*1024)
+   while($size -gt 0){
+    $read=$self.Read($buffer,0,[int][Math]::Min($buffer.Length,$size))
+    if($read -le 0){throw 'The setup package is incomplete.'}
+    $out.Write($buffer,0,$read)
+    $size-=$read
+   }
+  }finally{$out.Dispose()}
+ }finally{$self.Dispose()}
+ [IO.Compression.ZipFile]::ExtractToDirectory($zip,$payload)
+ [IO.File]::Delete($zip)
+ $env:RBO_STANDALONE_SETUP='1'
+ $env:RBO_INSTALLER_RELEASE='1'
+ if($env:RBO_INSTALLER_VALIDATE -eq '1'){
+  $cargo=Join-Path $payload 'Tools/Rust/bin/cargo.exe'
+  $rust=Join-Path $payload 'Tools/Rust/bin/rustc.exe'
+  $gcc=Join-Path $payload 'Tools/Rust/lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained/x86_64-w64-mingw32-gcc.exe'
+  $ffmpeg=Join-Path $payload 'Tools/ffmpeg.exe'
+  $binutils=Join-Path $payload 'Tools/Binutils'
+  $env:Path=$binutils+';'+(Split-Path -Parent $rust)+';'+$env:SystemRoot+'\System32'
+  foreach($tool in @($cargo,$rust,$gcc,(Join-Path $binutils 'dlltool.exe'),(Join-Path $binutils 'as.exe'))){
+   & $tool --version | Out-Null
+   if($LASTEXITCODE){throw 'Could not start a bundled tool.'}
+  }
+  $smoke=Join-Path $stage 'verify-import.exe'
+  $source=@(
+   '#[link(name = "kernel32", kind = "raw-dylib")]',
+   'unsafe extern "system" { fn GetCurrentProcessId() -> u32; }',
+   'fn main() { assert_ne!(unsafe { GetCurrentProcessId() }, 0); }'
+  ) -join [Environment]::NewLine
+  $source | & $rust --edition 2024 -C link-self-contained=yes -o $smoke -
+  if($LASTEXITCODE){throw 'The bundled compiler failed its DLL linkage test.'}
+  & $smoke
+  if($LASTEXITCODE){throw 'The bundled compiler test executable failed.'}
+  & $ffmpeg -version | Out-Null
+  if($LASTEXITCODE){throw 'Could not start the bundled converter.'}
+ }
+ if($env:RBO_INSTALLER_VALIDATE -eq '1' -and $env:RBO_TEST_ORIGINAL -and $env:RBO_TEST_DESTINATION){
+  & (Join-Path $payload 'scripts/portable_recompile.ps1') -PrepareOnly -GameExecutable $env:RBO_TEST_ORIGINAL -BuildParent $env:RBO_TEST_DESTINATION -JobDirectory $stage
+ }
+ if($env:RBO_INSTALLER_VALIDATE -eq '1'){
+  & (Join-Path $payload 'scripts/recompile_dialog.ps1')
+ }else{
+  & (Join-Path $payload 'scripts/rbo_launcher.ps1')
+ }
+}catch{
+ $exitCode=1
+ if($env:RBO_INSTALLER_VALIDATE -eq '1'){
+  if($env:RBO_INSTALLER_VALIDATION_LOG){
+   ($_|Out-String)|Set-Content -LiteralPath $env:RBO_INSTALLER_VALIDATION_LOG -Encoding UTF8
+  }
+  [Console]::Error.WriteLine($_.ToString())
+ }
+ else{[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt')}
+}finally{
+ if((Split-Path -Leaf $stage) -cmatch '^RBO-Setup-[0-9a-f]{32}$' -and
+    (Split-Path -Parent $stage).TrimEnd('\') -ieq [IO.Path]::GetTempPath().TrimEnd('\')){
+  Remove-Item -LiteralPath $stage -Force -Recurse -ErrorAction SilentlyContinue
+ }
+}
+exit $exitCode
+

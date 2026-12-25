@@ -27,11 +27,13 @@ $origin='https://github.com/D4rkFl4sh/RBO-Native-Updates'
 foreach($name in 'one','two'){
     $dir=Join-Path $Root "$name/testing/$($pkg.runtime_sha256.ToLowerInvariant())"
     & "$scripts/publish_testing_channel.ps1" -Base $base -Candidate $dir -Publish -Confirm:$false
-    Install-RboUpdate $Root $null $origin
+    $decision=@{answer=$true}
+    Install-RboUpdate $Root $null $origin $decision
+    if($decision.progress.percent -ne 95){throw 'Missing activation progress'}
     $selected=Get-RboActiveCore $Root $pkg
     if(-not $selected.revision -or $selected.sequence -ne $(if($name -eq 'one'){1}else{2})){throw 'Wrong Git selection'}
 }
-if((Install-RboUpdate $Root $null $origin) -notlike 'GitHub: no hay*'){throw 'Repeated update was not skipped'}
+if((Install-RboUpdate $Root $null $origin) -ne 'No updates available.'){throw 'Repeated update was not skipped'}
 'Local Git channel publication, binary transfer, selection and repeat check passed.'
 . "$scripts/sync_portable_channel.ps1"
 $null=New-Item -ItemType Directory -Path "$Root/Portable/Runtime/image"
@@ -51,12 +53,26 @@ try{
  [IO.File]::WriteAllBytes("$Root/Updater/update-public.blob",$pub)
  foreach($i in 1,2){
   $bytes=[byte[]]([IO.File]::ReadAllBytes($target)+[byte]$i)
-  [IO.File]::WriteAllBytes("$Root/Portable/Runtime/rbo-bounded-init.exe",$bytes)
-  $expected=(Get-FileHash "$Root/Portable/Runtime/rbo-bounded-init.exe").Hash
-  @{runtime_sha256=$expected}|ConvertTo-Json|Set-Content "$Root/Portable/portable-package.json"
-  $newBase=Save-TestingBase $Root
-  Sync-TestingBases $Root $newBase $signer ('a'*40) $pkg.product_version
-  Install-RboUpdate $Root $null $origin
+  # Publish directly from a selected development build. The existing local
+  # Portable must retain its original executable and package manifest.
+  $localHash=(Get-FileHash "$Root/Portable/Runtime/rbo-bounded-init.exe").Hash
+  $localPackageHash=(Get-FileHash "$Root/Portable/portable-package.json").Hash
+  $relative="out/dev-$i"
+  $dev=Join-Path $Root $relative
+  $null=New-Item -ItemType Directory -Path "$dev/target/debug","$dev/image" -Force
+  $null=New-Item -ItemType Directory -Path "$Root/out/launcher" -Force
+  [IO.File]::WriteAllBytes("$dev/target/debug/rbo-bounded-init.exe",$bytes)
+  Copy-Item "$Root/Portable/Runtime/image/image-manifest.json" "$dev/image/image-manifest.json"
+  $expected=(Get-FileHash "$dev/target/debug/rbo-bounded-init.exe").Hash
+  $image=(Get-FileHash "$dev/image/image-manifest.json").Hash
+  @{activation_ready=$true;product_version="1.1.$i";image_manifest_sha256=$image;compilation_storage=@{executable_sha256=$expected}}|ConvertTo-Json -Depth 3|Set-Content "$dev/build-manifest.json"
+  @{build=$relative;product_version="1.1.$i";executable_sha256=$expected}|ConvertTo-Json|Set-Content "$Root/out/launcher/current-build.json"
+  $selected=Get-SelectedTestingTarget $Root
+  $newBase=Save-TestingExecutable $Root $selected.exe $selected.hash $selected.image
+  Sync-TestingBases $Root $newBase $signer ('a'*40) $selected.version "$Root/Portable/scripts/rbo_launcher.ps1"
+  if((Get-FileHash "$Root/Portable/Runtime/rbo-bounded-init.exe").Hash -ne $localHash -or
+      (Get-FileHash "$Root/Portable/portable-package.json").Hash -ne $localPackageHash){throw 'Publication modified the local Portable'}
+  Install-RboUpdate $Root $null $origin @{answer=$true}
   if((Get-RboActiveCore $Root $pkg).hash -ne $expected){throw 'Wrong updated Portable'}
   $actual=Get-Content -LiteralPath "$Root/portable-package.json" -Raw | ConvertFrom-Json
   if([IO.File]::ReadAllText("$Root/scripts/rbo_launcher.ps1") -cne 'updated launcher' -or
@@ -66,8 +82,8 @@ try{
   }
  }
  $before=git -C $remote show-ref
- Sync-TestingBases $Root $newBase $signer ('a'*40) $pkg.product_version
+ Sync-TestingBases $Root $newBase $signer ('a'*40) "1.1.$i"
  if(Compare-Object $before (git -C $remote show-ref)){throw 'Duplicate push'}
  if(@($before).Count -ne 3 -or ($before -match 'refs/tags/')){throw 'Unexpected refs'}
- 'Two Portable revisions, multiple bases, no tags and repeat sync passed.'
+ 'Two selected development revisions, unchanged local Portable, multiple bases, no tags and repeat sync passed.'
 }finally{$signer.Dispose()}

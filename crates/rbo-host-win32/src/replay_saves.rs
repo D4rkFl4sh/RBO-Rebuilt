@@ -12,7 +12,20 @@ use std::{
 const FIRST: u32 = 0xf7000001;
 const END: u32 = 0xf8000000;
 const LIMIT: usize = 2 * 1024 * 1024;
-fn local_name(path:&str)->Option<String>{rbo_runtime::replay_saves::name(path).or_else(||rbo_runtime::gallery_saves::name(path))}
+use rbo_runtime::replay_saves::{is_area_record_path, AREA_RECORD_NAME};
+
+const AREA_RECORD_SIZE: usize = 0xd9c;
+
+fn valid_area_records(bytes: &[u8]) -> bool {
+    bytes.len() == AREA_RECORD_SIZE && bytes.starts_with(&1u32.to_le_bytes())
+}
+
+fn local_name(path: &str) -> Option<String> {
+    if is_area_record_path(path.as_bytes()) {
+        return Some(AREA_RECORD_NAME.into());
+    }
+    rbo_runtime::replay_saves::name(path).or_else(|| rbo_runtime::gallery_saves::name(path))
+}
 struct File {
     name: String,
     bytes: Vec<u8>,
@@ -80,10 +93,24 @@ impl Replays {
         result
     }
     pub(crate) fn invoke(&mut self, r: &Request) -> Result<Option<Reply>> {
-        if let Request::OpenReplayWrite { name } | Request::OpenGalleryWrite {name} = r {
-            let recognized=match r{Request::OpenReplayWrite{..}=>rbo_runtime::replay_saves::name(&format!(".\\Data\\SaveData\\{name}")),_=>rbo_runtime::gallery_saves::name(&format!(".\\Data\\SaveData\\{name}"))};
-            if recognized.as_deref()!=Some(name){return Err("Invalid local save family/name".into());}
-            self.path(name)?;
+        let write_name = match r {
+            Request::OpenReplayWrite { name }
+                if rbo_runtime::replay_saves::name(&format!(".\\Data\\SaveData\\{name}")).as_ref() == Some(name) => Some(name.as_str()),
+            Request::OpenGalleryWrite { name }
+                if rbo_runtime::gallery_saves::name(&format!(".\\Data\\SaveData\\{name}")).as_ref() == Some(name) => Some(name.as_str()),
+            Request::OpenReplayWrite { .. } | Request::OpenGalleryWrite { .. } =>
+                return Err("Invalid local save family/name".into()),
+            Request::OpenAreaRecordWrite => Some(AREA_RECORD_NAME),
+            _ => None,
+        };
+        if let Some(name) = write_name {
+            if let Err(error) = self.path(name) {
+                if name != AREA_RECORD_NAME {
+                    return Err(error);
+                }
+                eprintln!("RBO_BEST_TIMES operation=save status=error reason={error:?}");
+                return Ok(Some(Reply::failure(u32::MAX, 5)));
+            }
             if self.open.len() >= 8 || self.open.values().any(|f| f.name == *name) {
                 return Ok(Some(Reply::failure(u32::MAX, 32)));
             }
@@ -96,7 +123,7 @@ impl Replays {
             self.open.insert(
                 h,
                 File {
-                    name:name.clone(),
+                    name: name.into(),
                     bytes: vec![],
                     position: 0,
                     writable: true,
@@ -107,6 +134,49 @@ impl Replays {
         // Prefer committed local saves; otherwise the normal read-only source resolver runs.
         if let Request::OpenRead { path, share, flags } = r {
             if let Some(name) = local_name(path) {
+                if name == AREA_RECORD_NAME {
+                    if (*share, *flags) != (1, 0x80) {
+                        return Ok(Some(Reply::failure(u32::MAX, 87)));
+                    }
+                    if self.open.len() >= 8 {
+                        return Ok(Some(Reply::failure(u32::MAX, 4)));
+                    }
+                    let data = self.path(&name).and_then(|path| {
+                        let mut input = match std::fs::File::open(path) {
+                            Ok(file) => file,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                            Err(error) => return Err(error.to_string()),
+                        };
+                        let mut bytes = Vec::new();
+                        use std::io::Read;
+                        (&mut input).take((AREA_RECORD_SIZE + 1) as u64)
+                            .read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+                        if !valid_area_records(&bytes) {
+                            return Err("Invalid Best Times format".into());
+                        }
+                        Ok(Some(bytes))
+                    });
+                    match data {
+                        Ok(Some(bytes)) => {
+                            let handle = self.next;
+                            self.next = handle.checked_add(1).filter(|h| *h < END)
+                                .ok_or("Local save handles exhausted")?;
+                            self.open.insert(handle, File {
+                                name, bytes, position: 0, writable: false,
+                            });
+                            eprintln!("RBO_BEST_TIMES operation=load status=ok bytes={AREA_RECORD_SIZE}");
+                            return Ok(Some(Reply::value(handle)));
+                        }
+                        Ok(None) => {
+                            eprintln!("RBO_BEST_TIMES operation=load status=missing");
+                            return Ok(Some(Reply::failure(u32::MAX, 2)));
+                        }
+                        Err(error) => {
+                            eprintln!("RBO_BEST_TIMES operation=load status=error reason={error:?}");
+                            return Ok(Some(Reply::failure(u32::MAX, 13)));
+                        }
+                    }
+                }
                 let p = self.path(&name)?;
                 if !p.exists() {
                     return Ok(None);
@@ -165,6 +235,11 @@ impl Replays {
             Request::WriteFile { bytes, written, .. } => {
                 if !file.writable {
                     return Ok(Some(Reply::failure(0, 5)));
+                }
+                if file.name == AREA_RECORD_NAME
+                    && bytes.len() > AREA_RECORD_SIZE.saturating_sub(file.position)
+                {
+                    return Ok(Some(Reply::failure(0, 87)));
                 }
                 let end = file
                     .position
@@ -239,6 +314,24 @@ impl Replays {
             }
             Request::CloseHandle { .. } => {
                 let f = self.open.get(&h).unwrap();
+                if f.writable && f.name == AREA_RECORD_NAME {
+                    let result = if valid_area_records(&f.bytes) {
+                        self.commit(f)
+                    } else {
+                        Err("Incomplete or incompatible Best Times file".into())
+                    };
+                    self.open.remove(&h);
+                    return Ok(Some(match result {
+                        Ok(()) => {
+                            eprintln!("RBO_BEST_TIMES operation=save status=ok bytes={AREA_RECORD_SIZE}");
+                            Reply::value(1)
+                        }
+                        Err(error) => {
+                            eprintln!("RBO_BEST_TIMES operation=save status=error reason={error:?}");
+                            Reply::failure(0, 5)
+                        }
+                    }));
+                }
                 if f.writable {
                     self.commit(f)?;
                 }
@@ -261,6 +354,45 @@ impl Replays {
   let f=Fixture::new();std::fs::write(f.source.join("GameCG00_02.cg"),b"source").unwrap();let mut c=Replays::new(&f.root,&f.source).unwrap();let bytes=vec![0x5a;138240];
   let h=call(&mut c,Request::OpenGalleryWrite{name:"GameCG00_02.cg".into()}).value;call(&mut c,Request::WriteFile{handle:h,bytes:bytes.clone(),written:0x1234});call(&mut c,Request::CloseHandle{handle:h});assert_eq!(std::fs::read(f.root.join("GameCG00_02.cg")).unwrap(),bytes);assert_eq!(std::fs::read(f.source.join("GameCG00_02.cg")).unwrap(),b"source");
   let h=call(&mut c,Request::OpenRead{path:".\\Data\\SaveData\\GameCG00_02.cg".into(),share:2,flags:0x10000080&!0x10000000}).value;assert_eq!(call(&mut c,Request::FileSize{handle:h,high:0}).value,138240);call(&mut c,Request::CloseHandle{handle:h});assert!(c.invoke(&Request::OpenGalleryWrite{name:"Replay.rep".into()}).is_err());assert!(c.invoke(&Request::OpenReplayWrite{name:"GameCG00_02.cg".into()}).is_err());
+ }
+ #[test]
+ fn area_records_survive_reopen_and_reject_partial_writes() {
+     let fixture = Fixture::new();
+     let mut saves = Replays::new(&fixture.root, &fixture.source).unwrap();
+     let read = Request::OpenRead {
+         path: r".\Data\SaveData\AreaRecordTime.sav".into(),
+         share: 1,
+         flags: 0x80,
+     };
+     assert_eq!(call(&mut saves, read.clone()).value, u32::MAX);
+
+     let mut data = vec![0xff; AREA_RECORD_SIZE];
+     data[..4].copy_from_slice(&1u32.to_le_bytes());
+     for time in [3000u32, 2400] {
+         data[4..8].copy_from_slice(&time.to_le_bytes());
+         let handle = call(&mut saves, Request::OpenAreaRecordWrite).value;
+         for bytes in [&data[..4], &data[4..]] {
+             assert_eq!(call(&mut saves, Request::WriteFile {
+                 handle, bytes: bytes.to_vec(), written: 0x100,
+             }).value, 1);
+         }
+         assert_eq!(call(&mut saves, Request::CloseHandle { handle }).value, 1);
+     }
+     let handle = call(&mut saves, Request::OpenAreaRecordWrite).value;
+     call(&mut saves, Request::WriteFile {
+         handle, bytes: 1u32.to_le_bytes().to_vec(), written: 0x100,
+     });
+     assert_eq!(call(&mut saves, Request::CloseHandle { handle }).value, 0);
+     drop(saves);
+
+     let mut saves = Replays::new(&fixture.root, &fixture.source).unwrap();
+     let handle = call(&mut saves, read).value;
+     assert_eq!(call(&mut saves, Request::FileSize { handle, high: 0 }).value, AREA_RECORD_SIZE as u32);
+     let reply = call(&mut saves, Request::ReadFile {
+         handle, destination: 0x200, count: AREA_RECORD_SIZE as u32, read_count: 0x100,
+     });
+     assert_eq!(reply.writes[1].bytes, data);
+     assert!(!fixture.source.join(AREA_RECORD_NAME).exists());
  }
  #[test]
  fn ranking_top_export_roundtrip_preserves_source_and_main_table() {

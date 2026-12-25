@@ -482,3 +482,1705 @@ The linked archive contains entries 1–273 covering the reference audit, transl
 ## 2026-12-12 — Private repository refresh
 
 Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision and development documentation. English summaries link to the original records. Preserved checkpoint scores. Verified private visibility and inspected tracked paths. View Ranking and replay checks remain pending. No release or game build was created.
+
+## 2026-12-12 — Stage 7 coverage and combat CPU paths
+
+- Confirmed the failing 0.2.0 executable lacks 004342A0. The source already registers that interval. Added source signature and caller checks in crates/rbo-recomp/src/aot.rs and a nonblocking stale-package warning in scripts/build_portable.py.
+- Linked angle normalization and vertex loop continuations. Added checked matrix template copy and rotation completion in crates/rbo-runtime/src/rotation.rs. In crates/rbo-runtime/src/machine.rs, combined matrix arguments and return reads and simplified x87 conversion flags. Retained scalar fallbacks and slice boundaries.
+- Passed 210 runtime, 17 numeric and 9 recompiler unit tests plus a separate reference code generation and metadata check. Checked the warning against the old manifest and an in-memory corrected list. No new game build. Retest Stage 7 Area 10 and compare Area 7 lows on the affected laptop after recompilation.
+
+## 2026-12-12 — Gallery refresh and startup checks
+
+- README.md and docs/media now show the supplied 1080p gallery and leave language and contributor statistics to GitHub.
+- scripts/run_current_test.ps1 and scripts/verify_opening.py reuse the original movie digest within a launch and cache the prepared AVI check against file identity, timestamps, size and expected digest. Executable checks remain unchanged.
+- scripts/session_process.ps1 and scripts/portable_runner.ps1 collect hardware diagnostics concurrently with the process. Verified redirected output, successful exit and the hardware report with a synthetic Windows PowerShell session.
+- Local prepared video check including interpreter startup measured 1833 ms on first verification and 82 ms on repeat. A same-size edit with restored modification time was rejected. README media links checked. End-to-end startup remains unmeasured.
+
+## 2026-12-12 — Development launcher startup and first-frame timing
+
+- The development runner prepares controls and profiles in one hidden Python process while copying and verifying ranking data. It waits for the worker before launch and before releasing the session lock. Up to four workers write independent gallery session copies. History selection, backups, checksums and durable writes remain in place.
+- With logging enabled, startup-timing.json separates launcher preparation and the remaining wait. Native startup metrics measure graphics adapter initialization and elapsed session time through the first scene presentation. These intervals overlap.
+- Local isolated comparison with copied profiles, existing history and ranking copy plus both SHA-256 checks measured 1324/1275/1448 ms before and 640/668/941 ms after. All 39 session output hashes matched. Six profile tests passed and Windows PowerShell parsed the runner. No game build or live launch. Full click-to-visible timing and portable performance remain unverified.
+
+## 2026-12-13 — Development launcher exit code 1
+
+- Restored the UTF-8 header of scripts/run_current_test.ps1. Its corrupted prefix prevented Windows PowerShell from binding SettingsFile before diagnostics started. Added a parameter-block regression check to scripts/rbo_launcher.ps1 -ValidateOnly.
+- Windows PowerShell recognized SettingsFile after the fix and launcher validation passed. An isolated preflight using the selected 0.2.12 manifest and copied profiles reached the launch boundary with exit code 0 using the standard Windows PowerShell module path. An initial Python-spawned test lacked Get-FileHash on its inherited module path. No build, game execution or gameplay validation.
+
+## 2026-12-13 — First presentation and ranking reads
+
+- The 0.2.12 development session at 00:02:43 recorded 1173 ms in the runner and 5132.996 ms from native session start to the first presentation. The latter includes 5067.762 ms before scene initialization, including 181.572 ms in renderer setup. Presentation does not prove visibility during a fade.
+- scripts/prepare_session.py overlaps independent character, gallery and replay groups. Three isolated comparisons per variant (copied profiles, actual read-only history, ranking copy and checks) measured median 599 vs 508 ms with 39 matching output hashes. Six profile tests passed. Windows PowerShell preflight reached the launch boundary in 920 ms using isolated profiles.
+- crates/rbo-host-win32/src/ranking.rs now retains a read-only handle and reads requested ranges until the first edit. Valid startup at 00430E70 requests only 2788 of 146696852 bytes. A separate warm Python I/O comparison measured median 50.315 vs 0.247 ms with identical index bytes. This is not a measurement of the new native runtime. Added a first-edit preservation test.
+- crates/rbo-host-win32/src/callback_probe.rs and crates/rbo-runtime/src/profiling.rs separate pre-scene guest, yield and host-service timings and snapshot sampled blocks. The main pre-scene delay still needs attribution. Diff checks passed. Rustfmt was unavailable. No compilation, native tests or game launch performed.
+
+## 2026-12-13 — Experimental in-game Settings menu
+
+- The live title now inserts Settings between View Ranking and Exit. Confirm opens a page with Back to Title as its sole action. It returns to the title with Settings selected. The title's attract timer is held while the page is open.
+- crates/rbo-runtime/src/title_settings.rs adds the labels to the existing title text texture through the original font rasterizer. It reuses the current title background, selection tint, input handling and confirmation sound.
+- crates/rbo-recomp/src/aot.rs checks the five reviewed source routines before emitting the title hooks. The original executable and assets are read-only inputs.
+- Cargo check passed for rbo-runtime and rbo-recomp. Focused tests passed for cursor order, entering and leaving the page, and emission of hooks and branch targets against the reference executable. The game executable was not rebuilt or run. Visual validation remains pending.
+
+## 2026-12-13 — Black screen in the Settings title build
+
+- The 0.2.2 session at 14:05:14 initialized the title twice without reaching a successful title presentation. The demonstration between those attempts was presented and the session exited normally.
+- The extra Settings label reused the footer drawing instructions with the wrong guest stack depth. The shared cleanup removed two arguments from the earlier background draw on both passes. crates/rbo-runtime/src/title_settings.rs now reserves those eight bytes before reentering the footer draw so that the second pass preserves the original stack layout.
+- The focused runtime test passed with a regression assertion for both cleanup passes. Diff validation passed. No game build was generated. The title still needs visual validation after rebuilding.
+
+## 2026-12-13 — Settings title label styling
+
+- The Settings label now uses a bilingual layout with the existing game font and the same fourth-row spacing as the title menu. The Settings and Back to Title labels are drawn with condensed italic lettering, a dark navy outline, and the title selection fade.
+- The focused runtime test verifies that all outline and fill passes restore the original guest stack, and that cursor and confirmation behavior still work. No game build was generated. The artwork match remains subject to visual validation.
+
+## 2026-12-13 — Precomposed Settings label sprites
+
+- The original font rasterizer supplies glyphs during title initialization. Reviewed hook 0040EC1B shades each new label and bakes its navy outline into the existing alpha-capable title texture before the original Unlock. The version row and texture padding remain intact.
+- Settings and Back to Title now issue one textured quad each. The previous multiple draw passes for the outline were removed. The labels retain bilingual layout, condensed dimensions, italic slant and title selection tint.
+- Runtime tests passed for pixel output, transparency, pitch padding and menu navigation. The source verification test checks the raster hook and its title callers. No game build was generated. Exact visual matching is pending an in-game comparison.
+
+## 2026-12-13 — Settings proportions against View Ranking
+
+- Adjusted the precomposed Settings sprite using the supplied title screenshot. Its English portion now uses three quarters of the glyph row height and shares the Japanese label baseline. Reduced horizontal scale and slant. Rounded the two-pixel outline and shifted the colors toward the title's blue and white palette.
+- The same English styling applies to Back to Title. Runtime sprite and navigation tests passed. No game build was produced. The updated sprite still needs an in-game visual comparison.
+
+## 2026-12-13 — Title text slant
+
+- Increased the Settings and Back to Title sprite shear to a top-to-bottom displacement of 26 percent of the glyph height, keeping the sprite centered. The angle is estimated from the title screenshot. Font identity across the name-entry and title artwork has not been established.
+- Diff validation passed. No game build was generated.
+
+## 2026-12-13 — Settings title sprite spacing
+
+- Packed the original name-entry glyphs into a taller region of the existing title texture with proportional spacing and a two-texel outline. Kept the previous layout for other atlas sizes.
+- Checked a selected-state preview against View Ranking using the original font data. Runtime sampling and alignment still need in-game verification. No build generated.
+
+## 2026-12-13 — Settings title scale
+
+- Increased the compact Settings quad from 89 by 17 to 97 by 19 logical pixels around the same center. Compared the preview with View Ranking and Exit. No build or in-game test.
+
+## 2026-12-13 — In-game Settings follow-up
+
+- Recorded the prototype, screenshot comparison and open design decisions for editable options in [In-game Settings](IN_GAME_SETTINGS.md). The latest screenshots show both selection states and remaining visual differences.
+- Documentation only. Relative links and whitespace checked. No build or game test performed.
+
+## 2026-12-13 — Planned in-game Settings options
+
+- Updated [In-game Settings](IN_GAME_SETTINGS.md) with the approved options. Volume has separate Master, SFX and Music controls. Input configuration covers three players. Graphics API changes require restarting the game.
+- Documentation only. Checked the option list and diff whitespace.
+
+## 2026-12-13 — Laptop power and DPI notifications
+
+- The 0.2.13 laptop sessions at 13:09:51 and 13:11:34 stopped on WM_POWERBROADCAST (PBT_APMPOWERSTATUSCHANGE). The 02:45:12 fullscreen session stopped on WM_DPICHANGED.
+- crates/rbo-host-win32/src/callback_probe.rs now keeps those live notifications on the native path. The queued message keeps its ID and scalar WPARAM with a placeholder LPARAM for the guest. Dispatch uses the captured native MSG. The native window procedure delegates both messages to Windows without entering the x86 callback or applying a DPI-suggested resize.
+- The 13:12:49 battery run recorded Stage 6 Area 4 at 42.07 FPS and 93.46 APS on average. The 1% lows were 9.69 FPS and 14.64 APS. A slow ten-second interval averaged 13.55 FPS and 52.50 APS, while D3D11 CPU encoding and submission took 61.03 ms in a nearby 10.06-second profile window. The sampled AOT hotspots include 00428D2C, 00427B60, 0043BE90 and matrix operations. These samples do not measure GPU time or establish the complete CPU time distribution.
+- The battery run spent 18.38 of 23.38 seconds in pre-scene host services. The slowest individual service recorded was DirectSoundBuffer::Play at 812.80 ms. This is a separate startup finding.
+- Checked diff whitespace. No build generated. Power transitions and fullscreen device geometry still need in-game verification.
+
+## 2026-12-13 — Battery gameplay hot paths and audio service timing
+
+- crates/rbo-recomp/src/aot.rs adds guarded forward links for the FOB dispatch blocks at 00428B17 through 00428B29. Small opcode-fetch and 0043BE90 list-scan successors can inline into their callers. The original Flow target, slice boundaries and node access order remain authoritative.
+- crates/rbo-runtime/src/compatibility.rs inlines the live FOB context check and outlines the destroyed-context case. crates/rbo-runtime/src/x87.rs uses the matrix kernel's existing all-exceptions-masked requirement to avoid constructing a pending-exception error in its fast path. The integer conversion detects discarded significand bits with a trailing-zero count.
+- crates/rbo-host-win32/src/callback_probe.rs aggregates outer-driver DirectSound calls by phase and service PC, including count, cumulative wall time and peak. These diagnostics measure completed synchronous services. Audio worker CPU time and service request decoding before suspension are outside this measurement.
+- Checked diff whitespace and verified the equivalent x87 bit predicates with independent checks. No build or gameplay profile was generated. Measure the new audio totals and rerun the battery benchmark before changing the Fixed Timestep recovery policy.
+
+## Session diagnostics ZIP archives
+
+- The development and portable launchers save each completed logging session as a separate versioned ZIP, including sessions with a nonzero game exit code. The Results button points to the archive. Portable logs remain under UserData/Logs.
+- The runners publish the completed archive before removing archived source files. A packaging failure preserves the session folder and exit status. Development configuration and its completion marker remain available for save recovery. Existing logs stay in their original format.
+- The performance summarizer reads either native-errors.log or the session ZIP directly.
+- Synthetic tests with Windows PowerShell verified archive integrity, preservation of development saves, collision fallback, script parsing and ZIP versus raw performance output. Game and portable builds were not generated.
+
+## Signed launcher log archives
+
+- The portable launcher generated by scripts/build_portable.py embeds the shared ZIP writer in the signed launcher payload. On runner exit it archives the new folder even when an installed older runner still writes directory logs. Legacy unversioned names recover the version from the session manifest. An unchanged Results pointer is left alone.
+- The archive contains one session directory named after the ZIP. The performance summarizer reads both the new nested form and the previous flat form.
+- Tested the actual generated launcher functions with Windows PowerShell using synthetic legacy and versioned sessions. Checked ZIP contents, the Results pointer, historical log preservation and summary reading. The GitHub channel and installed packages were not changed by this check.
+
+## Consolidated local logs.zip
+
+- The session archive writer now adds each finished session to one local logs.zip. Portable uses UserData/Logs/logs.zip and development uses out/manual-tests/logs.zip. Each session retains its own versioned directory and original diagnostic filenames inside the archive.
+- Updating an archive uses a temporary copy and publishes the result only after the ZIP writer closes. A failed append retains the previous ZIP and the current session files. The signed launcher helper can still archive folders written by older runners.
+- The performance summarizer accepts a session directory name and defaults to the most recently appended session. Verified two sequential sessions through the generated launcher in Windows PowerShell, ZIP integrity and explicit session selection. No network transfer is performed by the logging code.
+
+## Portable ZIP location
+
+- The portable runner and signed launcher now write UserData/logs.zip. Session folders inside the ZIP retain their version and timestamp. Results points to the new path. Logs written before this change stay in their previous location.
+- Verified that the generated launcher appends two sessions to the ZIP in UserData in Windows PowerShell.
+
+## Launcher updates at the same game version
+
+- The GitHub client checks launcher sequence separately from the game version. A launcher-only acceptance runs the existing signed installation path and returns before the core delta download or reconstruction. A newer offered game version still uses its normal confirmation flow.
+- Verified PowerShell parsing and simulated acceptance and rejection of a launcher at the same game version, no new launcher, and acceptance of a newer game version.
+- Previously installed updater scripts gate both downloads on a newer game version. Those installations need a one-time updater script refresh through the existing migration path before they can see a same-version launcher update.
+- Published launcher sequence 1797189143227 to all 17 existing Testing branches in the private update repository. Verified the signature with the existing update tool and confirmed the remote branch heads. Only the launcher script, launcher manifest and launcher signature changed. The core patch and core manifest were preserved.
+
+## Gameplay catch-up under slow presentation
+
+- Keep outstanding 120 Hz gameplay ticks across draws. Allow up to 24 consecutive updates before forcing a presentation. Menus retain their existing pacing.
+- Treat gameplay clock gaps over one second and backwards clock jumps as discontinuities. Scene exits still account for unprocessed ticks. Sustained CPU overload can accumulate delay.
+- Added regression cases for 5 and 10 FPS, a stalled presentation and persistent overload. Game performance remains unverified.
+
+## 2026-12-13 — Reduce execution overhead in Stage 6 combat paths
+
+- In rbo-recomp/src/aot.rs, link additional reviewed FOB instruction sequences directly, inline small dispatch and angle-normalization blocks, and specialize single-instruction fallthroughs. Keep instruction ticks, slice exits, checkpoints, indirect targets and the destroyed-context check.
+- At 0043BEAE, reuse the head and next link on the verified back edge. Preserve guest tick accounting, read order on cold entry and resumed slices, and the original sequence of list writes.
+- In rbo-runtime/src/memory.rs, use one checked page lookup for 16-bit and 32-bit reads on clean single-region pages. The general reader handles shared pages, quarantine, mapping errors and page crossings.
+- At 0040F7B5, specialize the native vertex kernel with the ordered operand plan from the checked source bytes. In rbo-runtime/src/machine.rs, reuse decoded matrix words when both source pointers match. Preserve operation order, the x87 environment and the scalar fallbacks.
+- Offline library tests passed for runtime (213), recompiler (9) and x87 numeric kernels (17). The reviewed dispatch test also passed and type-checked 12 generated routines against the read-only reference, with 52 reviewed direct edges. No game executable was built or run. The APS impact in Stage 6 Area 4 is still unmeasured.
+
+## 2026-12-13 — Resizable window and aspect ratio preference
+
+- The Win32 host enables resizing and maximizing in Windowed mode and presents using the current client dimensions. The guest retains the logical 640×480 client. Borderless and fullscreen keep their monitor geometry.
+- The launcher and both runners save and apply Keep Aspect Ratio, enabled by default. Vulkan and Direct3D 11 fit the selected game aspect to the client or stretch gameplay when disabled. Legacy Direct3D 9 uses a fitted destination in its existing Windowed 4:3 mode.
+- The window title shows the selected graphics API. The optional title FPS counter and its launcher preference were removed. In-game and diagnostic counters remain.
+- Removed the native-wide Stage 1 Area 3 and Area 6 presentation enlargement. Source camera zooms and the Stage 2 Phreeoni presentation remain.
+- Validated the launcher preferences and PowerShell syntax, checked the Win32 host, and exercised the aspect ratio calculations with unit tests. In-game visual acceptance remains pending. No game executable or package was produced.
+
+## 2026-12-13 — Maintenance, local build rollback and functional checkpoints
+
+- Audited the local workspace without following reparse points. Rotated five inactive binaries and their symbols through a verified ZIP archive. Preserved the active build and four alternatives, together with the existing evidence and user profiles.
+- Added Build History / Rollback to the Builder. Activation checks build integrity and source compatibility, updates the selection atomically and retains the previous selection. Pending personal builds stay out of history until the artifact check passes.
+- Added a single Player 1 defaults file for arrow keys and Z/X/C/V, a P1 reset button and clean Portable preferences. Existing settings survive updates and activation. No P2/P3 defaults changed.
+- Replaced the active F0–F8 score with 14 weighted functional checkpoints in five categories. F0–F8 remain archived. The generator produces 20 SVGs and updates the README and STATUS.md. CI checks consistency.
+- The synthetic retention and portable packaging tests passed. WinForms interaction, physical keyboard gameplay, live branch recovery on testers and public release packaging remain unverified.
+
+## 2026-12-13: Persist Best Times across sessions
+
+- The original startup caller at `00439D76` uses reader `004305F0`. The
+  original writer at `004306A0` writes a DWORD version of 1 followed by the
+  3,480-byte table at `00483134`. Decode the writer and call it after the
+  accepted-record store at `00430814`, preserving registers, flags, and the
+  original continuation. The original comparison still selects the records.
+- Restrict guest file services to the exact Best Times filename and format.
+  Commit the completed file by synchronized temporary write and replacement.
+  Report load and save results under `RBO_BEST_TIMES`.
+- Development uses a persistent local profile with isolated session copies.
+  Portable writes to `UserData/Configuration/AreaRecordTime.sav`, outside
+  the package and update targets.
+- Checked translation against the base executable read-only and tested two
+  writes, a rejected partial write, and a fresh read through the local adapter.
+  Live gameplay and a real Portable update still need user validation.
+
+## 2026-12-13: Start the Portable launcher redesign
+
+- Added a Portable home screen in rbo_launcher.ps1 with Play, Check for Updates,
+  Settings, logs, and the active build version. Existing settings open in a
+  separate dialog. Play and updates reuse the current runner and updater.
+- The optional game image comes from the user's original manual. Its local copy
+  lives in UserData and is excluded from the package and signed updates.
+- Validated package creation and refresh with synthetic inputs, including the
+  nonvisual initialization of the home screen and retention of personal artwork.
+  Visual acceptance, public installation and build paths, automatic update
+  checks, progress and estimates, and the remaining audio and input controls
+  are pending.
+
+## 2026-12-13: Connect local recompilation to the launcher
+
+- Added the recompilation dialog to the launcher home. It selects a base-game
+  executable and an existing destination under the project's out directory.
+  The worker creates a fresh build subdirectory, verifies the executable, and
+  only then selects it. The selection remembers the original executable for
+  the development runner.
+- Progress is reported at generation, dependency preparation, native
+  compilation, artifact verification, and activation. The timer estimates
+  remaining time from elapsed time and completed milestones. It reports when
+  an estimate expires instead of advancing progress prematurely.
+- A Portable can open the same dialog from a trusted local development
+  workspace. The Portable update channel carries no compiler sources.
+- Checked script parsing, destination preflight and original-directory
+  rejection. No recompilation, live gameplay, or publication was performed.
+
+## 2026-12-13: Recompile from a Portable to an external directory
+
+- Portable builds now include the recompile dialog and an independent worker
+  that uses a source kit, Rust through rustup, and MSVC Build Tools. The launcher
+  can find an extracted kit in Compiler or let the user select one. Generate the
+  source-only kit locally with create_compiler_kit.py and a product version.
+- The worker validates the selected original executable, stages the result in
+  the selected destination, verifies the locally generated artifact, and
+  installs it as a separate Portable. It does not include the test update
+  credentials or enroll the new base binary in the tester channel.
+- The source kit is opt-in. Standard tester packages still carry no compiler
+  sources. Initial dependencies may require a network connection.
+- Tested Portable packaging and external-destination preflight, verified
+  that the original directory is rejected, and checked the source kit's
+  contents. A full Cargo recompilation and live gameplay remain unverified.
+
+## 2026-12-13: Install the recompilation scripts in the local Portable
+
+- Marked recompilation as advanced and added a tool check for Rust and the
+  Visual Studio C++ compiler. The home screen explains that the Play action
+  needs no compilation tools.
+- Installed three launcher scripts in the local Portable and updated their
+  manifest entries. Saved the prior launcher and manifest under
+  out/updater-patches and kept the compiler kit separate.
+- Verified the installed script hashes and the unchanged runtime hash. The
+  installed launcher initialized without opening a window, and its preflight
+  accepted an external destination with the original game and the separate kit.
+  Full recompilation and visual verification remain pending.
+
+## 2026-12-13: Prepare the local v0.2.352 recompilation test release
+
+- Added a recompilation-only launcher mode and prepared the ignored local
+  Release/RBO-Native-v0.2.352 directory. It includes the existing launcher,
+  scripts, original-resource checksums, local defaults, and the prepared
+  opening. It carries no compiled game runtime, original DATA tree, user saves,
+  tester credentials, or compiler kit.
+- Verified the release files and source resource hashes, initialized the
+  launcher without displaying it, and ran its external-destination preflight.
+  Cargo and Visual Studio C++ Build Tools were detected. No game build was
+  compiled or published.
+
+## 2026-12-13: Withdraw the asset-bearing local test release
+
+- Removed the prepared opening from Release. The single-executable installer
+  must never carry original or converted game assets and must not prompt for
+  a separate compiler kit.
+- Added an installer worker path that verifies the user's original MPEG and
+  prepares the local AVI in the selected destination using the installer's
+  converter. The worker can resolve an internal compiler payload. Packaging
+  that payload, the toolchain, and the converter into a single executable
+  remains pending. No installer or game build was generated.
+
+## 2026-12-13: Build the local single-executable installer
+
+- Added a self-extracting Windows installer with the v0.2.352 compiler source
+  payload, Rust/Cargo 1.100.0 for Windows GNU with its bundled linker,
+  vendored Cargo dependencies, and the locally available FFmpeg converter.
+  Cargo runs offline from the bundled dependency tree. The setup UI prompts
+  for the original game folder and destination folder.
+- The installer verifies the original game identity and creates the opening
+  locally from that copy. The EXE contains no original game executable,
+  GameData, prepared opening, or tester update credentials.
+- The local installer was assembled at Release/RBO-Native-Setup-v0.2.352.exe.
+  Its native nonvisual preflight exited successfully using the original
+  executable and an external destination. Audited the payload and checked
+  the Windows GNU project build dependencies. Full game recompilation and
+  gameplay are pending user validation. No GitHub publication was performed.
+
+## 2026-12-14: Fix DLL linking in the standalone installer
+
+- The first installation translated the original executable successfully.
+  Native compilation stopped when Rust could not find dlltool.exe for raw
+  Windows DLL imports.
+- The revised installer bundles the matching w64devkit dlltool and assembler,
+  puts them first on the installer worker's PATH and exercises a real raw DLL
+  import during validation. The Rust toolchain still supplies the linker.
+- The raw-import sample linked and ran, a fresh Windows GNU Cargo check passed
+  for the recompilation and host crates, and the r3 installer passed its native
+  preflight with the original game and an external destination. Its payload
+  audit found no game assets or tester credentials. Full game recompilation
+  remains to be tested. Nothing was published to GitHub.
+
+## 2026-12-14: Configure local Players 2 and 3 in the launcher
+
+- Added a player selector and kept the existing five-second keyboard
+  capture. P1 keeps existing defaults. P2/P3 bindings are optional and
+  saved independently. Both the development and Portable runners write
+  the corresponding records in the original 328-byte control layout.
+- Applied the reference mockup's light palette and added an optional
+  local artwork grid. Mockup and artwork are excluded from packaged game
+  assets. The rest of the dashboard redesign and in-game multiplayer
+  validation remain pending.
+- Verified distinct P2/P3 scan codes in the development encoder and
+  the synthetic Portable test. No game build or publication was made.
+
+## 2026-12-14: Add the launcher's changelog, folders and build status
+
+- Added the news panel, original and destination folder pickers, and bottom
+  progress bar to the reference-inspired dashboard. Folder choices persist
+  separately and prefill the recompilation dialog.
+- The dashboard reflects the worker milestones and estimated time already
+  shown in the compilation dialog. It shows 100 percent after verification.
+- Development reads this changelog directly. Portable packages and the
+  installer include a changelog snapshot. The signed core-only update path
+  does not refresh the snapshot.
+- The nonvisual layout and progress checks and synthetic packaging tests
+  passed. Visual acceptance, the live build flow, and the previously reported
+  30 percent stall remain pending. No game build or publication was performed.
+
+## 2026-12-14: Match the launcher artwork and progress colors to the mockup
+
+- Replaced the native green progress display with a blue fill that uses the
+  existing build percentages. The local gallery now has a large primary
+  cover, a logo header when available, and smaller covers to the right.
+- Rendered a preview from the launcher with sample build progress. No game
+  build or publication was performed.
+
+## 2026-12-14: Separate build, update and rollback actions in the launcher
+
+- Moved Recompile to the right column and added separate update and build
+  history buttons. Development history opens the existing verified rollback
+  flow directly. The regular Portable keeps its existing updater and does not
+  expose development rollback. The Builder remains separately accessible.
+- Captured the updated launcher with sample progress. Parsed the PowerShell and
+  checked the development layout and synthetic Portable packaging. No build
+  or publication was made.
+
+## 2026-12-14: Detect updates at startup and refine the launcher
+
+- Added a background check for newer signed game versions on the Portable
+  GitHub testing channel. The check reads metadata without downloading or
+  applying the patch. The primary button switches from Play to Update and
+  opens the existing confirmation flow. Manual checks remain available.
+- Switched launcher labels to English and rounded the artwork panels and
+  action buttons. Captured the development preview using sample update
+  and progress data.
+- Nonvisual launcher and synthetic package tests exercise the button states.
+  A live update from GitHub was not tested. No build or publication was made.
+
+## 2026-12-14: Style Settings and round the build progress bar
+
+- Give Settings the launcher palette, rounded cards for display, audio and
+  preferences, and player controls. Preserve the existing preference fields
+  and input behavior.
+- Round both the track and fill of the blue build progress bar, including the
+  empty and completed states.
+- Captured both windows offscreen for review. No game build or publication
+  was performed.
+
+## 2026-12-14: Add three audio sliders and compact player controls
+
+- Settings shows integer Master, SFX, and Music sliders from 1 to 100.
+  Both launch paths pass separate gains to the Windows audio host.
+  Master combines with the channel gain. Music also controls the opening
+  audio. Existing profiles default the new channels to 100.
+- Replaced the player selector with three buttons and arranged the binding
+  controls in two columns. Added light-blue dividers and corner accents.
+- Captured Settings with sample values. Portable fixtures check the audio
+  settings written for launch. Audio playback and local multiplayer still
+  need gameplay validation. No game build or publication was performed.
+
+## 2026-12-14: Apply the mockup title bar and light-blue panel outlines
+
+- Added the blue title bar to the main launcher, with drag, minimize,
+  maximize or restore, and close controls. Settings retains its own window.
+- Applied the mockup's pale-blue outline and corner accents to the artwork,
+  actions, changelog, folders, and build progress.
+- Captured the launcher offscreen with example progress. No game build or
+  publication was made.
+
+## 2026-12-14: Fix the launcher folder picker on first use
+
+- Skip path validation when the picker has an empty starting field and allow
+  Windows to choose the initial location. Validate that the original folder
+  contains rbo.exe and display selection errors in the launcher.
+- Verified nonvisual layout with empty, whitespace-only, missing, and existing
+  starting paths. No build or publication was performed.
+
+## 2026-12-14: Select the source executable in Game folders
+
+- The original game picker opens an rbo.exe file dialog. Saved directory
+  preferences from earlier versions resolve to the executable when present.
+- Game folders owns the Build action, and the redundant desktop source picker
+  and sidebar Recompile action were removed. The build workflow receives
+  the selected executable and destination. It starts immediately when all
+  required inputs are available.
+- Validated launcher layout and synthetic Portable packaging. No game build
+  or publication was performed.
+
+## 2026-12-14: Turn the manual update check into an Update action
+
+- A manual check on the Portable GitHub channel verifies signed metadata in
+  the background. When a newer version is confirmed, Check for Updates
+  changes to Update. Installing still uses the existing confirmation dialog.
+- The automatic startup check continues to switch the primary Play button.
+  No update or an installed version restores the usual button labels.
+- Exercised the button transitions without contacting the release channel.
+  No build or publication was made.
+
+## 2026-12-14 — Restore Portable artwork and expose Build
+
+- scripts/build_portable.py seeds nine local illustrations into UserData/Gallery during creation and updates, preserving existing artwork and excluding the mockup.
+- scripts/rbo_launcher.ps1 reserves space for Build and checks for overlap during layout validation.
+- Verified nine local Portable copies and checked the layout without launching the game. Existing packaged scripts require a Portable refresh.
+
+## 2026-12-14 — Shared setup dashboard, gamepad bindings and update progress
+
+- installer_bootstrap.ps1 launches the Portable dashboard for offline setup. build_standalone_installer.py checks the embedded GNU toolchain, assembler and import library tools. Local setup carries settings and the user-selected cover forward through portable_recompile.ps1. No game data, prepared opening or tester credentials are added to the installer.
+- rbo_launcher.ps1 and dinput_session.rs map Windows joystick and XInput buttons, axes and hats into 24 per-player input slots. Device slots depend on Windows enumeration. Physical controller models and reconnect behavior still require user testing.
+- tester_dialog.ps1, tester_update.ps1 and github_testing.ps1 report signed update milestones through the build progress bar. ETA is stage-based. recompile_dialog.ps1 tracks Cargo component starts. The public distribution channel is not configured for locally compiled copies.
+- Updated test_testing_feed.ps1 and test_github_channel.ps1 for explicit consent and ascending versions. Local signed HTTP and Git fixtures, offline host cargo check and noninteractive launcher layouts passed. No new game build, installer or remote publication. Final offline installation and controller acceptance remain pending.
+
+## 2026-12-14 — Create Release Build in the developer Builder
+
+- rbo_builder.ps1 and builder_job.ps1 add a local release action, version selection, collision-safe filenames and an Open Release shortcut. The operation exits before Portable synchronization.
+- build_standalone_installer.py prepares a fresh temporary source kit from tracked working files and uses the existing local Portable launcher stub, manifest, vendor tree and offline tools. No original game path is required from the developer.
+- Builder validation, PowerShell parsing and a mocked packaging dry run passed. Actual installer creation and offline testing remain with the developer. Nothing was published.
+
+## 2026-12-14 — Resolve Git for local release preparation
+
+- scripts/create_compiler_kit.py prefers the developer tools MinGit executable and falls back to Git on PATH. The failed 0.2.521 job could not start git ls-files.
+- With Git absent from PATH, created and verified a temporary 141-entry source archive for 0.2.521. The temporary archive was removed. Installer assembly and publication were not run.
+
+## 2026-12-14 — Retry transient Testing channel publication failures
+
+- The Portable 0.2.522 package completed locally and verified 476 files. One signed branch was pushed before GitHub returned HTTP 503 on the next push.
+- publish_testing_channel.ps1 retries transient network failures up to four attempts with 5, 10 and 15 second delays. It preserves Git diagnostics and rejects permanent errors immediately. Existing per-base publication receipts allow subsequent Builder runs to resume.
+- Mocked tests confirmed recovery after two HTTP 503 failures, immediate rejection of HTTP 403, and bounded retry exhaustion. Actual remote synchronization remains pending.
+
+## 2026-12-14 — Restore gallery and changelog on existing tester Portables
+
+- Existing signed launcher updates carried only the launcher script. Testers with older packages therefore had neither the nine local artwork files nor the changelog.
+- build_portable.py embeds resized JPEG copies and the changelog in the signed tester launcher. On startup it restores missing illustrations in UserData/Gallery and writes the current launcher changelog in UserData. Existing original PNGs are preserved. create_updater_patch.py uses the same media-enabled launcher. The standalone installer continues using the media-free variant.
+- Verified that the generated script fits under the existing 1 MiB download ceiling and that a temporary tester profile with no gallery or notes restored all nine JPEGs and the exact changelog through ValidateLayout. No game build or remote publication was performed. Testers on 0.2.522 need a newer version because their installed update checker only advertises newer game versions.
+
+## 2026-12-14 — Inline standalone release compilation
+
+- The release dashboard now invokes the existing recompilation worker and timer without showing the secondary Recompile form. The main progress bar receives the phase, percentage and ETA. The dashboard is disabled during compilation and restored afterward.
+- On success Build becomes Open folder and opens the verified installation. Errors remain visible in the dashboard and job logs. Retained the worker process handle to reliably read its exit code.
+- PowerShell syntax and development layout validation passed. A synthetic worker completed through the inline entry point, reached 100% and restored the main form. Actual release packaging and visual acceptance remain pending.
+
+## 2026-12-14 — Release defaults, privacy, controller timing and artwork
+
+- Fresh standalone installations default to 1024x768 windowed Vulkan, native widescreen off, aspect ratio preserved, master 40/SFX 100/music 100, focus-loss pause off, and diagnostic logs on. Existing settings are preserved.
+- Release diagnostics omit OS version, CPU/GPU models, GPU driver version, installed memory capacity, and explicit data/config paths. Known local roots are redacted from runtime logs; hardware collection is bypassed for locally recompiled releases. Development and private tester hardware diagnostics remain available.
+- Controller timing is logged on newly observed mapped presses when diagnostics are enabled. The metrics record controller API read time, observed-state to guest-reply preparation time and the previous poll interval. Physical switch-to-screen latency is unavailable from these polling APIs. Keyboard input is excluded.
+- The standalone release uses the same supplied launcher artwork as private Portables and labels the panel Artwork. Both setup and installed-release modes show Check for Updates, which reports public release availability until the public channel is implemented.
+- Offline host cargo check, private context and path-redaction checks, synthetic Portable packaging, release-default validation and both release layouts passed. Real controller latency and final release acceptance remain pending. Original Japanese assets and public update/changelog integration are future work.
+
+## 2026-12-14 — Original resource layer and standalone installation location
+
+- Read-only audit of the current installation identified 45 loose CG/Chara/Script files and the English notice. All nine image overrides, the base character/skill scripts and the five font resources have matching names in the registered base PAC archives. Ten loose expansion-only script/object files have no base match. The English patch readme and unpatch instructions establish the overlay origin, but no independently pristine Japanese installation is available.
+- NativeHost defaults to original archive resources for the patch namespaces and notice. resource-language.txt in the local configuration accepts original or loose-overrides for future mod work; explicit base-stage safety selections remain active. New Portable and standalone inventories exclude the identified English overlay. Existing files and the source installation are preserved. Opening continues to be prepared from the selected copy's opening.mpg.
+- Standalone setup installs directly into the selected empty folder and stages compilation in an adjacent temporary directory. It rejects nonempty destinations and restores an empty destination if final installation fails. The main launcher uses the Explorer-style Windows common item folder picker for Install location.
+- The embedded logo is now RGBA PNG; other artwork remains JPEG. The launcher prefers the PNG when older JPEG copies exist.
+- Verified all three resource-layer unit tests, offline host cargo check, the signed launcher size and PNG alpha format, exact destination selection and nonempty-folder rejection using synthetic PrepareOnly inputs, and launcher layout initialization. Full Japanese gameplay and visual acceptance of the new picker/logo require user testing. No release package was generated.
+
+## 2026-12-14 — RBO-Rebuilt identity and Online entry
+
+- The maintainer validated the original Japanese Caution, skills and dialogue. The opening looked unchanged.
+- Renamed active product branding in launcher, Builder, runtime window title, packaging, installer and current documentation. New launcher and Builder entry points use RBO-Rebuilt.exe and RBO-Rebuilt-Builder.exe. Reused the stable launcher wrappers locally and preserved old filenames. Existing tester packages can recreate the new alias from the verified legacy executable. The physical development workspace, tool paths, Cargo package identifiers, legacy private feed, signing key and profile paths remain stable for compatibility.
+- The launcher sets its own Windows application identity and reconstructs the original game icon from authenticated local image segments. Standalone setup uses the selected executable's icon after selection; before that it uses a neutral application icon. The Builder uses the original local executable icon when available.
+- Replaced the title test label with Japanese/English Online, retaining the existing navigation and Back to Title page. Networking is planned in ONLINE_ROADMAP.md. No netcode or progress score changes are claimed.
+- GitHub plugin verified admin access to the private source repo and did not find an accessible RBO-Rebuilt repo. The user authorized renaming, then requested use of the GitHub plugin. Updated the remote README to RBO-Rebuilt and added the Ko-fi URL. The plugin exposes no repository rename operation, so the remote source repository name remains RBO-Native.
+- Passed the two title-hook unit tests, Builder validation, synthetic Portable packaging and local icon reconstruction/layout checks. No game build or release was created. Actual in-game Online label and visible taskbar icon await the maintainer's visual acceptance.
+
+## 2026-12-14 — Online core audit ON01–ON03
+
+- scripts/audit_online_contracts.py verifies the identified base executable hash and 41 instruction anchors plus six scene dispatch entries. Bounded Unicorn probes verified four join-slot cases and five stage-eligibility predicate cases. Only private synthetic state is used; the original installation is read-only.
+- docs/development/ONLINE_CORE_AUDIT.md records the three join flags/count, Button 1 release guard, 120-count timer, activation/selection records and input mapping, stage predicate/special condition, character ownership and persistence constraints, and structural determinism risks. ONLINE_ROADMAP.md links the evidence.
+- ON01/ON02 are partially verified. ON03 is structural only; a same-input state-hash comparison and snapshot boundary remain pending. No network code, simulation changes, progress score changes or game build were performed.
+- The GitHub plugin confirmed the requested new repository name is still unavailable as a readable repository. Its repository metadata and README tools do not expose renaming. The user asked for the manual GitHub settings procedure instead.
+
+## 2026-12-14 — ON03 deterministic RNG and ON04 reference snapshots
+
+- scripts/audit_online_contracts.py now probes both branches of original RNG dispatcher 0045F620 across three streams and 192 calls per run. Identical seeds reproduced all outputs and the RNG page. A perturbed seed diverged, and restoring the page reproduced the entire sequence. The seed initializer 0045F540 uses GetTickCount at 0047A0D4; synthetic equal/different clock replies confirmed clock-dependent seeds.
+- Added isolated in-memory snapshot capture and restoration in rollback_snapshot.rs, memory.rs and x87.rs. FixedStep exposes an active-clock guard. The snapshot includes CPU/FPU/memory/quarantine/allocator/counters, rebuilds derived indexes, and rejects live diagnostics, native imports, host service history, active clock, worker mappings and native resource leases. It is not called in normal gameplay.
+- Two Rust unit tests passed. Compared equal-input hashes at all four synthetic ticks, divergent input, restoration and reexecution hashes, FPU state, quarantine and allocation reuse, memory budget and active leases. Reference debug fixture mapped 67,200,132 bytes (about 64.1 MiB); capture 10.882 ms, restore 13.154 ms, four synthetic replay ticks 0.408 ms excluding hashing. These are fixture timings, not measured gameplay costs. Full copies exceed a 120 APS tick budget (8.333 ms) and motivate incremental snapshots.
+- Six existing Fixed Timestep tests passed. Live-game determinism, deterministic side effect boundaries, snapshot optimization and online integration remain pending. No game build generated.
+- ONLINE_ROADMAP.md records the approved online pause behavior: local menu opens while the shared simulation continues, including focus loss. Offline pause behavior remains unchanged. Menu routing and network synchronization still require implementation and verification.
+
+## 2026-12-14 — ON04 incremental rollback snapshots
+
+- Track dirty 4 KiB guest pages on all memory write paths and share unchanged page contents and groups across snapshots. Restore reuses matching regions and copies divergent pages only; mapping changes, permissions, allocator metadata and derived cache invalidation remain supported.
+- The isolated 64.1 MiB Debug fixture measured a first capture of 26.774 ms. For 1,024 distributed changed pages (4 MiB), capture p95 was 1.472 ms and restore p95 was 0.755 ms, excluding hashing and simulation. The full-copy reference was 10.882 ms capture and 13.154 ms restore. Detailed timings are in ONLINE_CORE_AUDIT.md.
+- Runtime library tests passed (219 passed, 14 ignored), including restoration across retained frames, divergent branches, all write paths and mapping changes. Live gameplay boundaries, actual dirty-page rates, bounded history and end-to-end 120 APS verification remain pending. No game build was generated.
+
+## 2026-12-14 — ON05 GGRS rollback library integration
+
+- Reviewed MK-3D-rollback, SF4 Ember Netplay, Timestone, GGPO, GekkoNet and GGRS. ONLINE_CORE_AUDIT.md records the library comparison, selection rationale and remaining live contracts.
+- Added an optional pinned GGRS 0.11.1 dependency, online-experiment feature and online.rs adapter. Its session configuration uses the existing 120 Hz constant, two or three slots, two ticks of input delay and an eight-tick prediction window. Ordered save/load requests use ON04 shared snapshots; each advance is checked for exactly one logic update. Failed requests invalidate the isolated session. Capture/restore/replay/hash/simulation timing and copied payload metrics are exposed.
+- Isolated sync tests verified two and three slots with checksums. Three in-memory P2P peers each advanced 120 logical ticks with four ticks of delayed packet delivery, replayed eight extra updates in total and matched the final reference hash. The isolated run measured p95 0.029 ms and max 0.187 ms per session advance/request batch without full diagnostic hashing. Full runtime library tests passed (222 passed, 14 ignored); offline locked cargo check passed.
+- Cargo.lock records 17 added packages, and THIRD_PARTY_NOTICES.md plus third_party/licenses preserve upstream notices. The varinteger archive supplies only an MIT declaration in its README/metadata, so its README is retained. Cargo downloaded the dependencies to its existing registry cache.
+- The tests use synthetic logic and an in-memory transport; real peer connections, live game snapshots, efficient checksums, pacing, side-effect isolation and the Online menu are pending. No game build or publication was performed.
+
+## 2026-12-14 — ON06 isolated tavern and character selection integration
+
+- Added online_tavern.rs under the optional online-experiment runtime feature and connected its ordered two/three-peer roster to GGRS. A configured local physical controller feeds only its agreed guest slot. Original fourteen-button masks replace finalized physical poll samples; previous history and the original edge routine are preserved. Missing participants receive the original Button 1 pulse; the release guard and countdown remain intact.
+- An immutable participant-owned selection plan maps the original fifteen local browsing indices to unique virtual session indices, verifies the loaded record digest and adapts the original conflict check/store while restoring the browsing cursor. Source resolution distinguishes remote records from local saves. Stage transition validation requires all accepted slots and an empty unused slot; the original stage predicate retains authority.
+- Extended scripts/audit_online_contracts.py to verify 50 anchors and execute the original input, join, release, occupied selection initialization, duplicate comparison and index store/lookup paths for two and three participants with synthetic memory and stubbed presentation. All original stage eligibility and RNG probes passed. Five Rust tavern tests passed, including 120 logical GGRS ticks for both participant counts. The ON05 three-peer delayed-input test uses the new roster builder and recovered eight updates. The full runtime suite passed 227 tests (14 ignored), and offline locked cargo check passed.
+- Live dispatcher integration and remote character field exchange/validation, per-owner browsing, cancellation and confirmed save service routing remain pending. This prototype does not read or write remote character files, change original logic, or generate a game build.
+
+## 2026-12-14 — ON07 paced network/rollback benchmark
+
+- Added online_pacing.rs inside the optional online experiment. It schedules with the existing 120 Hz constant, keeps logical debt and a single input sample on stalled frames, counts replay separately, honors GGRS waits, and polls transport even when blocked. Prediction-horizon stalls suppress redundant advance/save requests until confirmed input advances. The existing offline fixed-step logic is untouched.
+- Added negotiated timing configuration to the GGRS and tavern builders. The standard 8/2 profile remains the default; tested alternative profiles are 14/4 and 20/12.
+- Added the opt-in online_network_benchmark.rs test. A real monotonic clock paces two and three isolated participants with controlled per-direction latency, jitter, reordering and random packet loss, 480 ticks per participant, 64/256 distributed dirty pages. Eleven post-gate cases completed all ticks and matched an independent state hash. Results, workload, metrics definitions and reproduction command are in ONLINE_CORE_AUDIT.md. Three-peer harsh 14/4 restored 120 APS, reduced p99 gaps from 26.75 to 11.15 ms at about 5% measured loss. The stress 20/12 profile restored 120 mean APS from 106.25 with 20/6, and reduced replayed updates from 2,819 to 396; worst one-second count was 118, and maximum rollback batch 16.959 ms.
+- Full runtime suite passed 228 tests (15 ignored including the separately executed benchmark). No real network packets, game execution, new game build, or publication. Real gameplay APS, live service/side-effect boundaries, actual process memory and remote transport are outstanding.
+
+## 2026-12-14 — Online title and direct-IP connection test
+
+- Extended the existing title font atlas and reviewed hooks to render Host Game, Join Game and Back to Title. Confirming Host/Join suspends at a synthetic host service and resumes the original title epilogue with balanced stack. The Windows callback driver opens a cancellable owned dialog, with the network worker independent of guest state.
+- Added online_connection.rs: host TCP roster/ready/digest exchange, direct GGRS UDP transport with bounded packets and session token filtering, IPv4 LAN/VPN address selection, two/three-player slots and selectable timing presets. Runs the isolated snapshot/pacer bridge for 600 ticks per peer and presents APS, sampled peak RTT, replays, rollback cost and final hash verification. No game assets, character data, or live guest state are sent.
+- Enabled the online experiment in the Windows host and added direct references to the already locked bincode/getrandom packages. Fetched missing locked dependencies into the Builder's external Cargo cache; offline dependency tree and host/recompiler checks passed. Standalone packaging now checks the offline vendored package versions against Cargo.lock and refreshes a stale vendor bundle in temporary storage when the developer creates a release. Python syntax/lock mismatch check passed; no release or build was generated.
+- Actual localhost TCP/UDP tests passed for two and three participants, 600 ticks and 120 APS per peer with matching final digests. Runtime library suite passed 229 tests (16 ignored including the separately executed network tests). Title navigation, quad cleanup and service suspension/resumption tests passed. Visual acceptance and testing between computers remain pending.
+- The live game remains gated: native services, active thread contexts, deterministic clock/RNG and complete live rollback state, character exchange and confirmed persistence require further implementation. No gameplay logic changed, no game executable was built, and no network publication occurred.
+
+## 2026-12-19 — Cooperative rollback execution and connection dialog faults
+
+- Reviewed ten developer sessions, including five from 0.2.8. Four showed the same WM_ENTERIDLE message fault during Host/Join. Routed that notification to the native window and separated the Online title service sentinel addresses from the guest thread return address.
+- Extended incremental snapshots with owned worker mappings and complete guest worker contexts, pending service requests, virtual events, thread handles, deadlines and the 120 Hz virtual clock. Added rollback_process.rs and connected it to the existing GGRS session and online pacer. The offline dispatcher retains its existing behavior.
+- Added optional read-only resource checkpoints to files.rs and files/prefetch.rs, including file cursor and handle restoration. Retain local metadata checks and invalidate prefetch state on restore.
+- Targeted worker, wait, resource and GGRS rollback tests passed. Controlled two/three-player paced fixtures completed 120 updates in approximately one second with matching reference states. Incremental capture/restore timings and all ten log summaries are in ONLINE_CORE_AUDIT.md.
+- Real remote connectivity was reported by the maintainer. Live game handoff, native graphics/audio and COM state, actual scene tick boundary, remote characters and confirmed persistence remain pending. The connection probe cannot yet start live gameplay. No game build or publication occurred.
+- Full runtime library suite with online-experiment passed 235 tests (16 ignored); Windows host test compilation passed and the WM_ENTERIDLE routing regression test passed.
+
+## 2026-12-19 — Synchronized game lobby, character files and confirmed media
+
+- Added a separate real-game protocol in online_connection.rs, keeping TCP/UDP open across content and title agreements, selected character exchange, cooperative GGRS synchronization and 120 Hz execution. The diagnostic probe keeps its previous protocol. The lobby issues a one-use title transition authorization consumed by title_settings.rs at the original Start Game branch 0046C0C1.
+- Added online_character.rs with the reviewed base-game file decoder and session read-only virtual character files. File integrity matches the original 0044E960, 00460190 and 0045F5D0 paths. A read-only scan of 289 saved file instances matched their integrity words. The audit script verified 57 instruction anchors, six scene dispatch entries and five synthetic source cipher cases. Local selected file access uses the native save resolver. The selection plan supports the virtual browsing indices, with no remote save writing to disk.
+- Added online_media.rs and integrated its confirmed-only command journal into cooperative snapshots and the real game pacer. Native command playback is ordered, discards speculative effects and rejects restores across committed effects or failed media submission. The Windows graphics/audio adapters expose existing resource IDs and native dispatch, and the modern renderer accepts copied scene/camera/draw metadata. The original offline path is preserved.
+- Real localhost TCP/UDP fixture tests for two and three players exchanged synthetic character files, completed 120 ticks and matched final checkpoints. Media ordering, virtual character file restoration, source format and game lobby tests passed; Windows host test compilation passed.
+- Resource allocation/release, native locks, streaming audio/notification state, semantic character validation, actual title-session ownership and input/tick handoff, pause behavior and confirmed persistence still require integration. No playable Start Game action is enabled in the existing diagnostic dialog. No game build, publication or gameplay run was performed.
+- Repeated three-player test exposed a late-confirmation race. The pacer now distinguishes network-received input from the confirmed frontier actually reconciled by the guest; media effects use the latter. The retest completed 120 timed ticks at 119.64–119.79 APS including confirmation, zero debt, and matching two/three-player state after a final reconciliation tick. Added selected-file and irreversible native media failure regressions; both passed. The initial full runtime suite passed 240 tests (16 ignored) before these follow-up tests and the confirmation fix.
+
+- The native-media registry also checks for resident and retired native worker contexts. Transport errors remain terminal and are checked before committing native effects. Windows host test compilation passed after these guards.
+- Full runtime suite after the applied-confirmation fix passed 242 tests (16 ignored). The diagnostic connection probe now also reconciles its final predicted input and reads the corrected frame-600 checkpoint while preserving its existing wire protocol and reported tick count. Final game-lobby retest on two and three localhost peers completed 120 timed ticks at 118.73–119.76 APS including confirmation, with zero debt and matching corrected frame-120 checkpoints. The latest Windows host test compilation passed.
+- The existing diagnostic probe separately passed on real localhost TCP/UDP for both two and three participants, 600 timed updates each at 120.0 APS, matching corrected checkpoints, and no rollback in that local run.
+
+## 2026-12-19 — Mutable media restoration and native worker ownership
+
+- Added online_resources.rs and integrated texture/PCM shadows into cooperative checkpoints. Added logical locks, 4 KiB shared PCM pages, duplicate sample groups, exact rational sample timing, virtual notifications and identity-ordered texture/secondary sound/notification lifetime commands. Native Vulkan and DirectSound confirmed sinks verify resource IDs and apply payloads without exposing native pointers in guest memory. Modified services.rs, memory.rs, rollback_process.rs, online_media.rs, and the Windows graphics/audio adapters.
+- Added cooperative park/cancel/commit in the Windows native thread registry. Preserve pending waits and complete guest contexts and transfer the original TEB/stack mappings only after OS entries exit. Added shared-process adoption, thread/event token restoration, clock origins and source Start Game continuation to the cooperative runtime. Native event modes and pending signals are tracked for the transfer. Read-only file forking retains active source handle IDs and cursors. PreparedOnlineHandoff guards cancellation on preflight failure.
+- Full runtime tests passed (246 passed, 16 ignored). Eight native Windows worker tests passed, including actual wait/cancel/transfer/restore. Fake native DirectSound wrapped writes passed. The additional shared-media fixture measured p95 capture 0.0219 ms and restore 0.0226 ms for 36 MiB of logical resources across 120 checkpoints. Host test compilation passed. No new game build or gameplay launch, publication or original file changes.
+- Real UI Start Game remains gated pending exclusive resident driver handoff, canonical clock/RNG state, deterministic native input/window callbacks and exact scene tick boundary, GPU readback/legacy resource contracts and confirmed save progression. The resource and worker fixtures do not establish actual multiplayer gameplay compatibility or live APS.
+- Final resource regressions passed after avoiding redundant PCM comparison copies and hashes for already-shared pages. The repeat 36 MiB fixture measured p95 capture 0.0279 ms and restore 0.0277 ms. The paced cooperative two/three-player regression completed 120 ticks in 1000.769/1000.689 ms, replaying three/five updates with matching state. The runtime also passed an offline-feature cargo check.
+
+## 2026-12-19 — Original source input and timer synchronization; separate tester publishing
+
+- Added the prepared source checkpoint 00439E39 for the cooperative owner.
+  The guarded AOT poll call consumes one ordered GGRS input frame, keeps
+  unused player slots neutral and lets the original edge/history routine
+  run. Raw keyboard shortcuts are neutralized while direct keyboard text
+  remains outside this controller contract. Source timer gates retire one
+  logic update per virtual 120 Hz frame, retaining the source transition
+  draw decision. Partial ticks cannot be captured.
+- Added source Start and pump entry points in online_connection.rs and
+  rollback_process.rs. The Start agreement compares the actual execution
+  hash, including original timer/input memory and virtual clock origins.
+  Expanded the source audit to 64 instruction anchors and six original
+  dispatcher cases, including title to tavern, tavern to Stage Select and
+  Stage Select to gameplay. Source logic/update and rendering calls are
+  isolated in these cases; live native adoption, canonical starting state,
+  direct keyboard/window routing and real scene loading still require
+  integration before the Online menu can enable playable Start Game.
+- Added **Update Github Repo** in rbo_builder.ps1 and builder_job.ps1.
+  The Portable actions now only refresh and archive local packages.
+  The explicit publisher validates the selected development executable,
+  version and image digest, exports the tester launcher independently and
+  signs patches for compatible archived bases. Updated UPDATES.md and
+  LAUNCHER.md. The private Testing repository and no-release protocol
+  remain in use.
+- Builder validation and tester launcher export/parse succeeded. Two signed
+  synthetic development updates were published to a local bare Git
+  repository, installed by the tester updater and retried without duplicate
+  publications; the local Portable hashes and saved data stayed intact.
+  The selected real 0.2.8 build inventory matched its recorded executable
+  and image hashes. No real GitHub publication, new game build or original
+  game execution.
+- Runtime library regression suite passed 248 tests with 16 ignored.
+  The additional source Start digest test and the final source poll/timer
+  regression passed, including rejection of a non-120 Hz source timer.
+  All five tavern input/selection tests passed, and the final offline
+  runtime, host and recompiler test-target checks passed.
+
+## 2026-12-19 — Experimental Start Game connection and live source driver
+
+- Replaced the Host/Join connection-test dialog with a retained GameLobby,
+  explicit existing character slot selection, virtual slot display and
+  Start Game action. The selected save envelope is exchanged only between
+  session participants. The real-game wire protocol is now v2.
+- Connected callback_probe.rs to the reversible native handoff, original
+  title Start branch, cooperative source checkpoint, GGRS pacer and
+  confirmed Vulkan/audio sink. All peers acknowledge the worker transfer
+  before ticking. Added the shared clock handshake, native-only message
+  pump and launcher-mapped local player input sampler. The original tavern
+  transition verifies the agreed occupied character slots. Unsupported
+  services or incompatible start state fail explicitly instead of starting
+  an unsynchronized game. A rejected start restores the title baseline.
+- Reused the original deterministic filename formatting helpers and kept
+  local focus/window queue effects outside the shared source simulation.
+  Added periodic confirmed GGRS checksums and immutable guest memory group,
+  texture and PCM digest caches. The full-memory checksum fixture initially
+  ran at 63–68 APS; the repeat source fixture reached 119.68–119.77 APS with
+  zero pending ticks and matching digests across two and three participants.
+  Memory cache invalidation/restoration and the four media tests passed.
+- The connected pilot still requires a real game execution with matching
+  live title states, canonical timer/RNG state, source resource identity,
+  original scene-loading services and selected character behavior. The
+  fixed source checkpoint and checksum tests use simulated dispatch bodies;
+  no actual multiplayer gameplay, direct legacy joystick binding, local
+  pause overlay or save confirmation is declared validated. No new game
+  build, original game launch or remote publication.
+
+- Final loopback regression passed all three game-lobby tests. The source
+  dispatcher fixture completed 120 ticks at 119.78–119.79 APS with zero
+  pending ticks and matching final states for two and three participants.
+  The negative test introduced a different resident word, rejected Start
+  on both peers and restored each original checkpoint. The Windows native
+  waiting-worker handoff/restore test and final offline cargo checks passed.
+
+## 2026-12-19 — Host-only Start Game and Vulkan handoff registry
+
+- Reviewed the latest PC 0.2.82 session
+  `menu-v0.2.82-20261219-190343-2ab3bb5b` in the local logs archive.
+  Line 43 of native-errors.log reports the resource registry mismatch;
+  completion records native exit code 0. The source gameplay driver did
+  not begin, so its APS are not measurable from this session.
+- Vulkan textures are stored separately from the legacy Draw texture map.
+  Exported their live COM surface identities from the same Vulkan State
+  that exports CPU texture shadows, and retained strict duplicate and
+  mismatch validation. Failures now identify the object and expected kind.
+- Real-game protocol v3 requires a single host-only Start command over
+  the established TCP connection before clock agreement or source Start.
+  The joining dialog waits cancellably for that command and advances
+  automatically; it never offers a Start Game button. A host disconnect
+  releases waiting guests with an error and their title state is retained.
+  Both roles must use the same updated executable.
+- Added regression coverage for Vulkan shadow/identity registration and
+  the host-only start and disconnect barrier. No game build, game launch,
+  logic-rate change or remote publication.
+- All four game-lobby tests passed, including the two/three-player
+  transport, exclusive host start, disconnect, and checkpoint rejection
+  cases. The Vulkan texture registry handoff test and offline checks for
+  runtime, Windows host and recompiler passed. Real gameplay remains to be
+  validated using the updated executable.
+
+## 2026-12-19 — Solo online rollback pilot
+
+- Host Game accepts a one-player test lobby, without a configured external
+  IP address or listening port. The local GGRS session still uses the
+  original Start Game handoff, snapshots, virtual character namespace,
+  120 Hz source pacer and confirmed media. Unused guest slots stay neutral.
+- Extended the runtime, roster and character registry limits to one
+  through three participants. Remote joining and the network diagnostic
+  continue to require two or three participants.
+- Added a solo source-lobby regression and expanded the original input
+  and join-slot fixtures. No new game build or gameplay launch.
+- Offline runtime, Windows host and recompiler checks passed. All five
+  game-lobby tests and five tavern tests passed. The solo source-dispatch
+  fixture completed 120 ticks at 119.74 APS with zero pending updates;
+  the two/three-player regressions also passed. Actual gameplay remains
+  unverified.
+
+## 2026-12-19 — Rollback presentation coordinate services
+
+- Reviewed the solo 0.2.83 session
+  `menu-v0.2.83-20261219-192348-df47f8c2`. Line 45 of native-errors.log
+  reports unsupported service 200005E0; the selected image import manifest
+  identifies USER32.ClientToScreen. The session closed normally (exit 0).
+- Reviewed original presentation routine 00413A90, specifically the zero
+  point passed at 00413E4C and subsequent GetClientRect/SetRect calls.
+  For the verified return site 00413E52, the cooperative owner uses a
+  deterministic logical client origin. GetClientRect returns the existing
+  640x480 source canvas and SetRect copies the original coordinates.
+  Vulkan uses its own native presentation window and ignores the desktop
+  destination offset. Offline window-coordinate handling is untouched.
+- Unsupported online imports now log the import name when available,
+  the guest service address and the return address.
+- Source audit passed 70 anchors and six dispatcher cases. The new
+  geometry-service regression ran the import sequence through cooperative
+  execution, restored the snapshot and produced the same final state.
+  Offline runtime/host/recompiler checks passed. No game build or launch.
+  The full real solo gameplay route remains unverified.
+
+## 2026-12-19 — Synchronized calendar services
+
+- Reviewed the latest solo 0.2.831 session
+  `menu-v0.2.831-20261219-193326-85147dc0`. It reached the source
+  checkpoint and recorded `RBO_ONLINE started players=1 simulation_hz=120`.
+  The next error was unsupported GetLocalTime (20000470, return 004344B5).
+  The session subsequently exited normally with code 0.
+- Original 00434480 samples SYSTEMTIME into 00AF0358 and copies it into
+  00AF0348 after the reviewed calendar-dependent processing. The runtime
+  now handles GetLocalTime and GetSystemTime from the host's agreed local
+  and UTC calendar origins. Calendar progression follows the virtual
+  120 Hz simulation, including midnight, month/year changes and leap days.
+  Snapshots retain the origins and virtual frame and include them in the
+  execution hash, so rollback replays exactly the same calendar reply.
+- The real game wire protocol is v4 and sends both calendar origins with
+  the agreed timer origin. The original native calendar services continue
+  to operate as before in offline mode. Added calendar rollover, restore
+  and multi-peer clock-agreement coverage. No new game build or launch.
+- Checked 74 source anchors and six dispatcher cases. The virtual
+  calendar leap-day/midnight/restore regression and all five game-lobby
+  tests passed, including host calendar agreement and solo execution.
+  Offline runtime, host and recompiler checks passed. Actual gameplay
+  after the calendar service still requires the next user trial.
+
+## 2026-12-19 — Deterministic resource path extension replacement
+
+- Reviewed the latest 0.2.833 solo log
+  `menu-v0.2.833-20261219-195100-3cb8926f`. It reached the source
+  checkpoint and started the cooperative session. The failure at line 56
+  was PathRenameExtensionA (20000040, return 0046C830). Completion
+  recorded native exit code 0.
+- The original 0046C820 wrapper delegates string extension replacement
+  through SHLWAPI at 0046C82A. Added the deterministic ASCII MAX_PATH
+  subset to the rollback service, preserving the native dot, backslash,
+  space and forward-slash behavior, success/failure returns and bounded
+  NUL-terminated writes. This edits only guest path strings. Non-ASCII
+  code-page-sensitive paths still require a reviewed deterministic
+  contract; the offline native ANSI implementation is unchanged.
+- Added the source import regression that restores and replays the path
+  operation, and a Windows native-equivalence test covering the path
+  cases and buffer boundaries. No game build or gameplay launch.
+
+## 2026-12-19 — Rollback-owned graphics device capabilities
+
+- Reviewed the 0.2.834 solo session
+  menu-v0.2.834-20261219-200256-ddf060a4. It started the 120 Hz
+  cooperative session and passed the path extension operation before
+  rejecting IDirect3DDevice7::GetCaps (21008030, return 0040E2C1).
+- Captured the modern adapter's existing 236-byte descriptor at the
+  native checkpoint in ddraw_session.rs. online_resources.rs stores it
+  by guest device identity, validates its binding, hashes the descriptor
+  and responds with a bounded guest write during rollback. No graphics
+  driver query is required during replay. Different capability
+  descriptors across peers remain guarded by checkpoint agreement.
+- rollback_process.rs regression passed through the actual service
+  decoder, with byte-exact output, an untouched sentinel and matching
+  restored/replayed state hashes. Runtime/host/recompiler cargo check
+  passed. The read-only source audit passed 79 anchors and six
+  dispatcher cases. No new game build, launch, or publication.
+  Live gameplay and mixed-hardware session validation remain pending.
+
+## 2026-12-19 — Confirmed stencil clear HRESULT and diagnostics
+
+- Reviewed 0.2.835 solo session menu-v0.2.835-20261219-201543-a56bd935.
+  The session started at 120 Hz, progressed beyond GetCaps and reached
+  atlas image conversions before the generic confirmed-media failure.
+  The log omitted the command and native result, so the exact failing
+  command cannot be established from that recording.
+- Identified a definite mismatch in online_media.rs: the source
+  0040F1B0 stencil-only clear (flags 4, stencil FF) returns
+  D3DERR_INVALIDCALL (8876086C) on the modern D16 renderer, while the
+  journal predicted and required zero. The journal now returns that
+  exact HRESULT to guest execution and verifies it at confirmation.
+  All other commands still require zero and no guest writes or error
+  side effects. Unexpected results and native invocation errors now
+  identify frame, command index, bounded command description and
+  applicable expected/actual return values.
+- Added a source import/replay regression in rollback_process.rs and
+  exact-success/mismatch and terminal confirmation coverage in
+  online_media.rs. The targeted tests passed, and the original source
+  audit verified 83 anchors and six transition cases. No game build
+  or launch. The next live trial must confirm scene progression.
+  Full cooperative rollback test group passed (12/12); media journal tests passed (2/2).
+
+## 2026-12-19 — Reversible online save file services
+
+- The 0.2.836 solo log menu-v0.2.836-20261219-202711-a1bea20d
+  progressed beyond the confirmed-media error. The last online sample
+  recorded 3001 confirmed ticks, zero pending, 648 recovered and
+  119.97 APS. It then stopped at CreateFileA (20000330, return
+  0042350D). The source 004234F0 wrapper uses GENERIC_WRITE,
+  CREATE_ALWAYS and sharing 2. The old diagnostic omitted the pathname.
+- Extended online_character.rs from immutable character reads to
+  rollback-owned session saves. The exact character, replay, gallery,
+  area-record and key-configuration write families now support bounded
+  open, write, seek, size, close and subsequent read. Character attribute
+  and deletion operations affect the virtual session slots. File contents,
+  open handles and positions are snapshotted, with shared copy-on-write
+  bytes and cached content digests. The write ABI uses the existing
+  bounded replay handle range, with the individual save limits enforced
+  by the session owner. The source and local profiles are never modified.
+- Added canonical save-open diagnostics and tests for all five file
+  families, partial writes across restore, rereading saved bytes and
+  rejecting invalid names. The actual CreateFileA / WriteFile /
+  CloseHandle / ReadFile regression through rollback_process.rs passed
+  with matching replay hashes. Original-source audit passed 87 anchors
+  and six dispatcher cases. Existing read/integrity tests passed.
+- Session data is temporary. Confirmed owner-specific durable rewards
+  and ranking read/write agreement remain future work. No new game
+  build, launch or publication; next solo trial is required.
+  Runtime, Win32 host and recompiler checks passed; all five game-lobby tests passed, including solo and two/three-peer synthetic transport.
+
+## 2026-12-19 — Confirmed offscreen surface lifetime
+
+- Reviewed 0.2.84 solo log menu-v0.2.84-20261219-204122-f6c8e61c.
+  The previous CreateFileA blocker was passed: the log records
+  chr_data01.sav opened in session storage. The last online sample
+  recorded 3001 confirmed ticks, 119.98 APS, zero pending and
+  721 recovered. The next failure was IDirectDraw7::CreateSurface
+  (21000060, return 004134C0).
+- Audited the source offscreen wrapper 00413420. It generates a
+  zero-initialized 124-byte descriptor with flags 7, eight-pixel
+  aligned dimensions and offscreen caps, optionally requesting video
+  memory, system memory or rendering support. Its callers include
+  replay preview (004349BC), gallery (00434C02) and renderable
+  offscreen allocation (0046B04E). The old log did not identify
+  the exact caller or caps.
+- Added explicit offscreen create/release commands and rollback-owned
+  descriptors in runtime services, com32, online_resources and
+  online_media. The native confirmed handler reuses the DirectDraw
+  creation bridge, checks COM allocation order, and resolves the
+  source video-to-system-memory fallback within the confirmed command.
+  Vulkan and D3D11 release the GPU target mapping before recycling its
+  identity; queued copy commands retain their own references. Confirmed
+  black fills update the modern offscreen target without switching
+  the current target. Offline dispatch is unchanged.
+- Tested original import ABI create/copy/release/recreate with equal
+  rollback state hashes and ordered confirmation. Descriptor validation,
+  four existing media-resource regressions and a headless Vulkan
+  copy/release/recreate test also passed (seven tests total).
+  Runtime, host and recompiler checks passed. Source audit verified
+  95 anchors and six dispatcher cases. Actual confirmed native COM
+  creation during gameplay and GPU readback into speculative guest
+  memory remain unvalidated. No game build, launch or publication.
+
+## 2026-12-19 — Online timing diagnostics and independent presentation
+
+- The previous 0.2.84 solo log reported 556 recovered ticks out of 592
+  at its first sample and 721 recovered by tick 3001. A cumulative
+  119.98 APS average cannot distinguish short stalls and catch-up
+  bursts. The synchronized source driver also forces one draw gate
+  per logic tick, which tied successful game presentations to the
+  120 Hz source rate.
+- Added one-second online timing records and a final summary in
+  online_diagnostics.rs and callback_probe.rs. These include wall
+  and simulated time, original guest logic counter and paused QPC
+  sample/rate, interval speed ratio, update and presentation 1%
+  lows, longest gaps, short/late tick counts, wall debt and
+  recovery, input prediction, reexecution, snapshot capture/restore/
+  hashing time, copied bytes, and native confirmation cost. GGRS
+  statistics report RTT, sampled RTT-delta jitter, send queue,
+  bandwidth, peer frame offsets and interruption/resumption by
+  slot without IP addresses. Solo RTT is unavailable, never zero.
+- Vulkan and Direct3D11 now cache complete confirmed source frames
+  on the GPU and present the latest cached image separately from the
+  fixed 120 APS scheduler. A repeated presentation never executes
+  guest code or flushes partial source work. Extra presentations
+  yield to the next simulation deadline using the last measured
+  presentation cost. The host logs captured, uniquely displayed and
+  repeated frames independently. Legacy D3D9 retains source-driven
+  presentation and separate measured present counts. Genuine
+  additional source-rendered frames or interpolation are still
+  outside the evaluated implementation.
+- The Python performance summary now preserves structured online
+  pacing, clock, rollback, network and presentation records and
+  per-peer RTT aggregates, including the previous compact log format.
+  Existing offline summary fields and the game simulation rate remain
+  unchanged. No game build, installation, launch or publication.
+- Validation: both headless cached-image tests passed on Vulkan and D3D11, both pacing tests passed, the host diagnostic-counter regression passed, five lobby/transport tests passed, ten Python summary tests passed, and runtime/host/recompiler cargo check passed. Live presentation throughput and speed stability remain pending.
+- Follow-up logs from version 0.2.841 arrived while this work was in
+  progress. Its solo run reached all four offscreen surface creations,
+  then fell to 103.11 cumulative APS with 840 pending and 2609 recovered
+  at tick 5172. It later ended at the unimplemented DestroyWindow
+  service. A separate multiplayer attempt rejected different starting
+  checkpoint hashes before gameplay. Added host-side mismatch diagnostics
+  identifying the rejecting peer slot and local/remote hash prefixes,
+  also preserved in the JSON summary. The mismatch and DestroyWindow
+  contracts remain separate work. No claim of actual post-change speed
+  or FPS is made.
+
+## 2026-12-20 — Online gameplay pacing, terminal exit and checkpoint comparison
+
+- Reviewed 0.2.842 solo session menu-v0.2.842-20261220-005534-bb36bb03:
+  5018 confirmed ticks, 109.70 APS, 45.58 APS 1% low, 469 last-accounted
+  pending and 2181 recovered ticks. Presentation averaged 1572.06 FPS
+  including 68535 repeats; its 1% low was 67.87 FPS. In 14 complete
+  Stage 1 Area 1 windows, weighted APS was 103.86 (91.68–125.34), actual
+  presentation averaged 25.96 FPS, and simulation consumed approximately
+  8.5 ms per tick in the slower windows before media confirmation.
+  There were zero predicted/replayed updates and zero rollback loads.
+  The solo run ended at DestroyWindow, return 00439E86.
+- The latest multiplayer session menu-v0.2.842-20261220-030124-5547b1a8
+  rejected different initial hashes before simulation. No FPS or APS
+  were measured. The matching 0.2.841 host/Mambo log pair also showed
+  matching virtual kernel digests but different guest, memory and media
+  digests. The source-specific peer digest now omits only local
+  diagnostic instruction/update counters and historical allocation
+  bookkeeping; actual CPU state, memory bytes, allocator topology and
+  native resource state remain checked. Local rollback snapshots retain
+  all diagnostic counters. Updated the game control protocol and
+  exchanged eight component hashes plus up to 128 region digests.
+  Host logs identify mismatched components and guest region bases
+  without exchanging original assets, guest memory or profile data.
+  This locates genuine differences; live cross-machine checkpoint
+  equivalence remains unverified and the mismatch is still a blocker.
+- Restored the original 60 Hz gameplay source draw cadence using
+  agreed tick parity; the input/logic gates remain exactly 120 Hz.
+  Modern swapchain presentation remains uncapped and independent.
+  The maximum catch-up batch is two ticks, letting the host present
+  between source draw intervals while retaining all debt.
+- Converted source main-loop DestroyWindow at 00439E84/00439E86 into
+  a reversible terminal frame. The actual host closes only once the
+  terminal frame is confirmed; speculative termination can be
+  rolled back. Native-owned cleanup remains on the host. Later
+  original shutdown persistence is still outside the session save
+  contract; no durable progression is promised.
+- Runtime/host/recompiler checks passed, 98 source anchors and six
+  dispatcher cases passed; confirmed-exit restore, source hash and
+  timer gate regressions passed, five lobby tests passed (including
+  actual loopback transfer and component/region mismatch rejection),
+  four media-resource and two pacing tests passed, and ten Python
+  log summary tests passed. No game build or launch. The next trial
+  must validate actual APS/FPS and checkpoint agreement between PCs.
+
+## Online — Open lobbies, DNS and presentation diagnostics
+
+- The Windows Host/Join dialog now separates the address and TCP/UDP port
+  (default 27888). Hosts bind to all IPv4 interfaces by default; guests can
+  enter an IPv4 address or DNS name resolving to IPv4.
+- The host opens a one-to-three-player lobby, updates its count on join or
+  disconnect, and freezes the roster on Start Game. Solo testing uses the
+  same entry point. Only the host can authorize the synchronized start.
+- Game protocol 000006 registers observed UDP endpoints over the host route.
+  Guest-to-guest traffic is forwarded by the host, so guests need no inbound
+  port forwarding. A publicly reachable host must allow TCP and UDP on its
+  chosen port. IPv6 and automatic NAT traversal are not implemented.
+- Vulkan prefers Immediate, then Mailbox, then FIFO if required by the
+  surface. Logs record the selected mode and online repeat deferrals to
+  diagnose presentation limits while retaining the 120 Hz simulation and
+  original deterministic draw cadence.
+- Changed online_connection.rs, online_dialog.rs, callback_probe.rs,
+  online_diagnostics.rs and renderer.rs. Runtime, host and recompiler
+  cargo checks passed; six game lobby unit tests passed, including dynamic
+  one/two/three-player rosters, DNS localhost and real loopback traffic.
+  Public Internet connectivity, gameplay APS/FPS and cross-PC checkpoint
+  agreement remain to be validated. No game build or launch was performed.
+- Future UI work: move the connection and lobby controls into the game,
+  including editable IP/DNS and port fields and a live participant list.
+
+## Builder — Fix standalone recompiler compilation
+
+- In fixed_step.rs, retain SourceTick.draw in both feature configurations,
+  because gameplay_timer_gate reads it unconditionally. Only the online
+  feature constructs synchronized ticks, so the offline timer logic is
+  unchanged. This fixes the E0609 during Update dev build 0.2.843.
+- Checked rbo-recomp --tests separately (without online-experiment) and
+  rbo-host-win32 --tests separately (with online-experiment), offline and
+  locked. Both passed. The recompiler emitted an existing unused-method
+  warning in rollback_snapshot.rs. No game build or launch was performed.
+
+## Online — 0.2.843 timing correction
+
+- Analyzed menu-v0.2.843-20261220-034633-e3321d6f. Vulkan selected
+  Immediate. Over 48.391 seconds the session ran 119.67 APS (1% low
+  46.78), 1,574.06 presentation calls/s (1% low 83.31), 4,390 unique
+  presentations and 71,780 repeats. There were no predicted updates or
+  rollbacks. Taberna peaked at 245.03 APS and gameplay at 189.25 APS
+  during wall-time debt recovery; 1,738 ticks were recovered. Stage Select
+  intervals ending in scene 6 peaked at 120 APS. The longest source
+  simulation batch lasted 1,989.57 ms and the longest tick gap 1,998.73 ms.
+- online_pacing.rs now admits at most one new simulation frame per pump.
+  After a missed deadline is at least half a tick late, rebase the wall
+  schedule and resume 120 Hz at the next period. No numbered simulation
+  frame or synchronized input is skipped. Prediction rollback can still
+  replay historical frames as a single GGRS request batch. The log records
+  rebased_deadlines and rebased_wall_ms separately from net updates and
+  rollback. After a stall, the cumulative wall-clock APS may be below 120;
+  actual catch-up acceleration is avoided.
+- rollback_process.rs removes the fixed gameplay 60 Hz draw parity.
+  Each agreed tick can now generate a fresh source image, up to 120 per
+  second at full simulation speed. Modern swapchain presentation remains
+  independently uncapped; generating additional distinct images between
+  source ticks would require independent rendering/interpolation. The
+  additional source draw work needs live performance validation.
+- callback_probe.rs avoids redundant solo GGRS polling between tick
+  deadlines; multiplayer continues polling. online_diagnostics.rs reports
+  the effective wall debt and the rebased time. Game protocol 000007
+  prevents mixed draw contracts between peers.
+- Separate runtime/recompiler and Windows host checks passed. Online
+  tests passed (26, two opt-in tests ignored), and all 15 cooperative
+  rollback tests passed. No game build or launch. Actual 120 APS stability and cross-PC start agreement remain pending.
+
+## Storage maintenance — Ten developer builds
+
+- Reduced the logical project size from approximately 103.73 GB
+  (96.60 GiB) to 27.93 GB (26.01 GiB), measured after cleanup.
+  The estimated logical reduction is 75.80 GB. The measured inventory
+  and removal journals are local under out/maintenance/storage-20261220.
+- Cleared reproducible Cargo targets and intermediate build scripts,
+  retained the current Portable and standalone release, and removed
+  obsolete personal build archives, older packages, and a byte-identical
+  withdrawn opening copy. Preserved legacy experimental checkpoint
+  archives, selected checkpoint symbols, diagnostic logs, tester logs,
+  live configuration, data and update credentials.
+- Archived historical ranking copies and generated output with content
+  hashes and restoration indexes. The retired Portable 0.1.293 user data
+  and updater files are in a verified local ZIP. The current Portable
+  (0.2.8) and original installation were preserved.
+- Restored five recent development builds from verified local archives,
+  bringing the active history to ten (0.2.843 through 0.2.833, including
+  distinct build IDs sharing a version). Retention now keeps ten active
+  builds, preserves the previous active selection, and prunes verified
+  personal archives only after rotation; historical checkpoint archives
+  remain. Changed prepare_build_retention.py, retain_builds.ps1 and
+  test_build_retention.py. Added restore_historical_output.py for
+  hash-verified, non-overwriting restoration from local maintenance ZIPs.
+- Ten retention tests passed. All ten executable hashes and generated
+  source paths were verified. Builder and launcher validation modes
+  passed on Windows PowerShell; the pinned offline Cargo dependency
+  graph and read-only original executable hash were verified. Actual
+  compilation was deliberately omitted. No gameplay launch, build,
+  commit, remote change or release publication was performed.
+
+## Online — 0.2.844 evidence, version agreement and local multiplayer testing
+
+- Compared the completed solo 0.2.843 and 0.2.844 sessions. Mean presentation
+  FPS increased from 1574.06 to 1907.46; 1% low FPS from 83.31 to 101.37;
+  mean APS declined from 119.67 to 103.61; 1% low APS increased from 46.78
+  to 56.25. Tavern peak APS fell from 245.03 to 120.00 and gameplay peak
+  from 189.25 to 120.16. Stage Select peaked at 120 in both. The 0.2.844
+  wall schedule rebased 631 deadlines (6731.737 ms), recovered zero, and
+  recorded zero predictions and rollbacks. Gameplay averaged 100.10 APS,
+  193.53 presentation FPS and 100.10 unique FPS. A second 0.2.844 log
+  remained in the title and contains no online session.
+- On returning to title the 0.2.844 session stopped at an unreviewed
+  CreateFileA request. The original error did not identify its path.
+  Recognize the seven optional original DemoReplay00..06 title probes
+  as session-local absent files and report the rejected relative path on
+  future unsupported requests. This is a bounded candidate fix; its
+  relationship to the observed failure requires live validation.
+- Protocol 000008 exchanges the selected launcher product version before
+  admitting a guest. The host displays a mismatch and blocks Start Game
+  until a compatible guest reconnects. Legacy protocol mismatches also
+  block the lobby. Content and checkpoint agreements remain mandatory.
+- The developer and packaged launcher support multiple processes. Each
+  secondary instance uses its own configuration and diagnostic directory,
+  without committing its saves to the primary profile or recovering those
+  test saves on subsequent primary launches. Shared runtime leases still
+  exclude updates/build selection while any instance is running. Version
+  labels are passed from the selected developer or Portable runtime.
+- Multiplayer GGRS checksums now cover every confirmed simulation frame
+  instead of every 120 frames (120 times the previous check frequency);
+  solo sessions have no remote checksum exchange. Full snapshot coverage,
+  virtual time and the 120 Hz target remain. Real gameplay desync and
+  checksum overhead still require testing across instances.
+- 28 online unit tests passed, two opt-in benchmarks ignored, including
+  mismatch/compatible reconnect, solo and two/three peer transport.
+  Separate recompiler and Windows host checks passed. PowerShell syntax,
+  launcher validation/layout and synthetic portable packaging including
+  isolated secondary configuration passed. No new game build or launch.
+- The development storage ceiling is now 50 GB unless justified by a
+  documented technical requirement. Measured 30.64 GB during validation.
+
+## Online — 0.2.845 two-instance start checkpoint
+
+- Reviewed host menu-v0.2.845-20261220-144740-e6e7d727 and guest
+  menu-v0.2.845-20261220-144801-a989722c. Both completed the lobby
+  connection and got to the starting state agreement. The host rejected
+  the checkpoint; the guest reported the corresponding rejection.
+  No online simulation or rollback began. Kernel clock, identity pool,
+  file handles and exchanged characters matched. Guest CPU/memory,
+  graphics and audio did not. Guest regions 0047D000 (35,856,384 B)
+  and 30000000 (67,108,864 B) differed.
+- Protocol 000009 moves the multiplayer starting checkpoint from the
+  locally animated title to the original tavern scene (4). The lobby
+  initializes the reviewed source RNG at 0045F540/0045F590 using the
+  common clock and resets title selection/idle fields. It drives the
+  original title transition with neutral synchronized inputs and a
+  bounded 180-tick prelude; optional title draws are suppressed.
+- The rollback epoch starts at frame zero after the prelude, while the
+  absolute virtual clock and worker wait deadlines stay continuous.
+  Prelude graphics/audio commands remain speculative until both peers
+  agree to the checkpoint and relinquish native execution ownership.
+  The previous local snapshot can still be restored on rejection.
+- At the tavern boundary clear only already-released guest storage;
+  rewind stopped sound-buffer cursors using the confirmed native
+  SetSoundPosition contract. Preserve active allocations, playing
+  audio, PCM bytes and resource identities. The full state comparison
+  remains mandatory. Added bounded 256 KiB memory group digests and
+  local texture/PCM object digest records for any remaining differences.
+- Runtime and host checks passed, standalone recompiler check passed,
+  29 online unit tests passed (two explicit benchmarks ignored),
+  including transport for two/three peers through the new prelude and
+  deliberate checkpoint rejection with restoration. The title RNG and
+  released-memory regressions passed. Actual game checkpoint equality
+  remains pending the next two-instance user test. No game build or
+  launch performed.
+
+## Online — 0.2.846 two-instance start checkpoint
+
+- Reviewed host `menu-v0.2.846-20261221-001358-cdd66156` and guest
+  `menu-v0.2.846-20261221-001419-14cc6945`. Both attempts reached
+  scene 4 after 60 prelude ticks and cleared 23,337,920 released bytes.
+  Kernel, identities, graphics, files and characters matched. Audio
+  and guest memory differed; the host rejected both attempts before
+  gameplay. No online gameplay FPS, APS or rollback metrics are available.
+- Sound 76000034 had identical PCM and looping/playing flags on both
+  peers, but different playback cursors (18084 versus 43286, then
+  7940 versus 33144). Synchronize surviving looping and stopped sound
+  cursors before and after the multiplayer title prelude through the
+  confirmed media journal, preserving active one-shot effects.
+- Reset the reviewed title animation counters and divisor using the
+  original initialization semantics at 0046B470 and 0046B490. The
+  remaining guest memory divergence still requires live validation.
+  Ten 256 KiB groups differed on both attempts: 0047D000, 004BD000,
+  007FD000, 009FD000, 00ABD000, 0267D000, 30000000, 30580000,
+  305C0000 and 30640000. 00D7D000 differed only on the first attempt.
+- Protocol 000010 adds bounded loopback checkpoint diagnostics down to
+  4 KiB pages and 16-byte spans, exchanging hashes only. Full state
+  agreement remains mandatory. Changed runtime memory/snapshot,
+  connection, rollback process, media resources and title seed logic.
+- Runtime online tests: 29 passed, two explicit benchmarks ignored.
+  Title seed test passed; host and standalone recompiler checks passed
+  (existing unused-method warning in standalone configuration).
+  The deliberate mismatch test verified a 16-byte differing span.
+  No game build, portable update, or gameplay launch performed.
+
+## Online — 0.2.847 two-instance start checkpoint
+
+- Reviewed host `menu-v0.2.847-20261221-002842-a736024a` and guest
+  `menu-v0.2.847-20261221-002912-815cc3c7`. The 60-tick prelude again
+  reached tavern scene 4 on both peers. Audio now matches, as do graphics,
+  kernel clock, identity pool, files and characters. Guest memory still
+  differs across nine 256 KiB groups (previously ten consistently and
+  eleven on one attempt), 18 pages and 40 merged 16-byte spans. The
+  checkpoint rejected the session before gameplay, so online APS and
+  rollback timings cannot be evaluated from these logs.
+- Reviewed the source addresses associated with the reported spans.
+  00410F90 and 00411030 store 180-entry rendering count histories, ring
+  cursors and peak counts; 00413A90 increments the draw invocation count.
+  Start a new statistics epoch before the multiplayer title prelude.
+  0046DBB0/0047141C store a CRT wall-clock startup time; 0046C460 stores
+  a local SYSTEMTIME. Use the shared UTC/local origins. 0046DAC0 uses
+  a 28-byte MSG scratch record, and 0046DF56--0046E0A9 retain local mouse
+  coordinates and events. Clear these records before synchronized input
+  begins. Preserve the timezone cache result/key and synchronize only
+  its unused seconds/milliseconds when the key matches the agreed UTC.
+- Changed `title_settings.rs`, `rollback_process.rs`, `memory.rs` and
+  `online_connection.rs`. Protocol 000011 adds a third bounded diagnostic
+  round on loopback, identifying divergent four-byte words inside the
+  existing spans. Remaining unidentified memory is compared normally.
+- The online tests passed (29 passed, two explicit benchmarks ignored),
+  and the title reset and calendar tests passed. Host type check passed.
+  The intentional mismatch test reported the exact four-byte word.
+  Actual checkpoint equality remains pending a two-instance game test.
+  No game build, portable update or gameplay launch performed.
+
+## Online — 0.2.848 two-instance start checkpoint
+
+- Reviewed host `menu-v0.2.848-20261221-004058-2906f75c` and guest
+  `menu-v0.2.848-20261221-004131-7e6b706e`. Both again reached scene 4
+  after 60 prelude ticks and cleared 23,337,920 released bytes. Audio,
+  graphics, kernel clock, identities, files and characters agree.
+  Guest memory divergence shrank from nine groups / 18 pages / 40 spans
+  to five groups / six pages / 17 spans, containing 35 differing words.
+  The start agreement rejected the session before gameplay.
+- 004331B0--00433362 and 0045E920/0045E8E0 identify the three physical
+  input-history records at 00AE30A0 (stride 0x1D4). Reset their history
+  and terminal sentinel using the original initialization values at
+  multiplayer entry. Preserve binding headers and the synchronized
+  controller path. This covers the 22 reported words in 00AE30CC through
+  00AE35F8.
+- Normalize the expired opening countdown at 0049409C, window-position
+  coordinates at 004940B8/BC (004387A0), original QPC origin at 00A3C2B8
+  (00412F9D), and the high-resolution auxiliary timer origin/carry at
+  02686CC0/DC (0045FC60/0045F770). Preserve its period and mode.
+- The old UTC cache key differed at 026AD1A0/A4. Protocol 000012 includes
+  the host's CRT daylight status, so the original cache key and result
+  can be initialized from the agreed clock. Added the site-specific
+  00471492 virtual timezone lookup for later minute changes, preserving
+  original daylight-result semantics; other timezone callers remain
+  outside this reviewed contract. Host and runtime clock paths updated.
+- The six differing heap words near 30000650 remain unidentified. Added
+  loopback-only local allocation owner, offset and bounded candidate
+  image-reference diagnostics for those words. Full state agreement
+  remains required. No guest contents cross the connection.
+- Changed `title_settings.rs`, `rollback_process.rs`, `online_connection.rs`,
+  `memory.rs`, `rollback_snapshot.rs`, host `calendar.rs` and `lib.rs`.
+  Online tests: 29 passed, two explicit benchmarks ignored. Title
+  initialization and virtual calendar/timezone tests passed. Actual
+  gameplay synchronization remains pending the next two-instance test.
+  No game executable, portable, or release build was generated.
+- Host and standalone recompiler type checks also passed. The standalone
+  configuration emitted the existing warning about unused snapshot methods.
+
+## Online — 0.2.849 two-instance start checkpoint
+
+- Reviewed host `menu-v0.2.849-20261221-005344-d0be1991` and guest
+  `menu-v0.2.849-20261221-005401-a290b74c`. Both completed the same
+  60-tick transition to scene 4. Graphics, audio, clocks, resource
+  identities, files and characters still match. The previously divergent
+  physical-controller histories, opening counters, window coordinates,
+  QPC sample and UTC calendar groups now match. The start still failed
+  on five groups, eight pages, 15 spans and 37 differing words. Five
+  groups/six pages/17 spans/35 words were reported by 0.2.848, so this
+  latest capture is not a uniform reduction; heap divergence varies with
+  local pre-session state. No online gameplay APS or rollback sample exists.
+- 30000440 (257-byte allocation) matches the keyboard state allocated by
+  00416600 and held by the 00416360 wrapper at 00D7C00C. 30000620
+  (80-byte allocation) is the 00D7C010 mouse wrapper constructed by
+  00415FA0/00416690. Clear both physical samples and the reviewed
+  mouse position fields at multiplayer entry. Preserve vtables, device
+  pointers, ownership and other mouse fields; validate wrapper types and
+  allocation sizes before touching them.
+- Most remaining words are outside requested heap extents or overlap
+  allocation ends (e.g. the 50-byte objects and 20,238-byte allocation).
+  Add allocator-aware clearing of only the alignment padding, preserving
+  the entire requested payload. Clear quarantined storage before the
+  prelude as well as after it so old title data cannot survive reuse.
+  Record cleared padding bytes at the transition. Any remaining actual
+  requested payload divergence still needs identification.
+- 00AE3704 lies in the title background filename scratch record at
+  00AE36E4, produced by 00430290 and consumed by 0046B510. Clear the
+  discarded 260-byte record at the tavern boundary, after title teardown.
+- Protocol 000013 splits diagnostic CPU and allocator hashes from the
+  existing complete guest hash. The authoritative full-state digest and
+  rejection on mismatch remain intact. Changed `machine.rs`,
+  `title_settings.rs`, `rollback_process.rs`, `rollback_snapshot.rs` and
+  `online_connection.rs`.
+- 29 online tests passed (two explicit benchmarks ignored), and the
+  title handoff and heap-padding lifetime checks passed. The host and
+  standalone recompiler type checks passed (existing unused-method
+  warning in standalone configuration). Actual two-instance gameplay
+  remains unverified. No new game executable or Portable was generated.
+
+## Online — first real tavern sessions and voluntary character catalog
+
+- Reviewed the four newest local sessions: 005401-a290b74c (earlier
+  checkpoint rejection), 010637-2c8eb204, 010743-a1f53ca2 and
+  010806-fd54092c, all labeled 0.2.849. The three recent sessions passed
+  the real starting checkpoint and advanced 3,568, 1,624 and 1,633
+  simulation ticks respectively. Mean APS were 117.08, 118.82 and
+  104.95; 1% low APS were 76.21, 86.13 and 88.53. No rollback loads or
+  replayed updates occurred. The first session ended on the literal
+  error "An agreed participant has not confirmed a character" at the
+  tavern-to-stage-select gate; another later reported a disconnected
+  participant. Actual combat has not yet been validated.
+- The live stage-transition check now validates only characters actually
+  confirmed by the original tavern, requiring at least one valid chosen
+  character and rejecting slots outside the connected roster. An idle
+  connected participant or a player still browsing has no mandatory
+  selection. The original stage availability and gameplay logic remain.
+- Removed the pre-lobby character slot field from the Host/Join dialog.
+  Added the explicitly opt-in "Share my saved characters with the lobby"
+  checkbox, unchecked by default. The user approved voluntary import.
+  Protocol 000014 agrees on catalog counts, distributes the original
+  fifteen shared slots fairly among importers (redistributing unused
+  capacity), validates the exchanged records, and preserves stable roster
+  order. If a catalog exceeds capacity, lowest original save slots are
+  imported first. The original tavern can select or create characters,
+  including in an empty catalog. Importing does not write local profiles;
+  session save changes remain isolated. Invalid/unreadable saves are
+  skipped with bounded diagnostics. No save data is sent without opt-in.
+- Changed `online_dialog.rs`, `callback_probe.rs`, `online_connection.rs`,
+  `online_character.rs`, `online_tavern.rs` and `rollback_process.rs`.
+  Logged the number of connected and active players at the stage gate.
+- 29 online tests passed (two explicit benchmarks ignored). Seven
+  connection tests rerun successfully after expanding the catalog fixture
+  to 15 imports with idle/non-importing peers, and the empty catalog lobby.
+  Host and standalone recompiler checks passed (existing standalone
+  unused-method warning). Real two-instance stage/gameplay test pending.
+  No game build or portable was generated.
+
+## Rendering performance — Mambo logs and source render kernels
+
+- Reviewed `rbo_testers/Mambo-tester/logs.zip` and the latest PC archive.
+  Mambo's latest complete gameplay session, 0.2.82
+  `run-v0.2.82-20261219-190424-6d1e23c7`, averaged 61.819 FPS,
+  22.035 FPS at the 1% low, and 119.990 APS. Stage 5 Area 4 averaged
+  43.630 FPS / 12.543 low; Area 5 averaged 47.848 FPS / 13.458 low;
+  Area 6 averaged 53.426 FPS / 20.473 low. The later 0.2.841 sessions
+  contain title/intro only. Summed Vulkan CPU encode/submit samples in
+  the long 0.2.82 run were 69.802 s over 1858.159 s logged wall time
+  (3.76%, not GPU execution time). Recurrent CPU samples include matrix
+  operations, x87 conversion, FOB and render-record preparation/sorting.
+- Latest PC Online logs report 1324.30–1553.82 presented FPS but only
+  104.5–118.8 distinct confirmed source images per second. Added explicit
+  final `unique_fps` and `low_1pct_avg_unique_fps` and interval unique
+  1% low to distinguish newly rendered source images from repeated
+  presentations. No presentation cap change or simulation-rate change.
+- 004461D0, sort at 00446260–004462DF: replace translated passes with
+  bounded native passes. Preserve original signed comparison and immediate
+  swaps (including equal-key ordering), final scratch triple, registers,
+  flags, instruction budget and source block accounting. Stop before a
+  requested internal checkpoint; fallback on aliases and invalid spans.
+  Reviewed executable range SHA-256 and checked actual in-memory code
+  generation using the original read-only executable.
+- 00449080, reciprocal loop 0044908F–004490B6:
+  fuse exact zero comparison, reciprocal and binary32 store. Hardware x87
+  uses guest control-word precision/rounding and preserves virtual TOP,
+  sticky exception flags, the observed FNSTSW value, and integer flags.
+  Finite reviewed domain only; exceptional inputs retain scalar path.
+- Release model benchmark, 512 sets of 40 render records each, actual
+  source-equivalent scalar instruction sequence vs optimized kernel:
+  21.932 ms -> 0.573 ms (38.28x). Reciprocal benchmark, 512 sets of 40
+  vertices: 2.277 ms -> 0.960 ms (2.37x). These are isolated CPU kernel
+  results, not end-to-end game FPS predictions. Differential tests cover
+  signed keys, ties, partial slices, memory/register/flag/step accounting,
+  and reciprocal x87 control words/status. Actual game performance needs
+  the next user-built executable and equivalent Stage 5 Area 4/5 test.
+- Changed `machine.rs`, `x87.rs`, `rbo-numeric-x87/src/lib.rs`, `aot.rs`,
+  and host `online_diagnostics.rs`. Runtime Release differential tests,
+  AOT hook generation test, host and standalone recompiler checks passed.
+  No game build or launch performed. The 20x whole-game FPS target is
+  unverified. Cross-mode character progression is deferred until the
+  performance work requested first is validated.
+
+## Rendering performance continuation — collection and batched reciprocity
+
+- 004461F6–00446248 is the source render-record collection loop for up
+  to 40 records before the reviewed sort. It checks occupancy and the
+  special tag, then builds ordered triples of index, source pointer and
+  depth key. Fuse a bounded prefix, preserving exact source ordering,
+  special-record pointer, register/flag state, instruction and action
+  budgets, and failure/checkpoint boundaries. Use contiguous checked
+  memory spans and commit only actual output records. The AOT hook has
+  a reviewed SHA-256 guard and in-memory original code-generation test.
+- Extend 0044908F–004490B6 to batch up to 32 reciprocal vertices per
+  checked source span. Maintain the exact guest x87 rounding and status
+  after each vertex and return to the scalar path on unsupported input.
+  Add low-cost render-kernel attempts/hits/source-unit counters to the
+  existing sampled profile report, with no per-call clock reads.
+- Latest Release test benchmark, 512 sets of 40 records/vertices:
+  collection 0.684 -> 0.113 ms (6.06x); reciprocal 2.293 -> 0.514 ms
+  (4.46x); sort 26.863 -> 0.780 ms (34.43x). The aggregate of these
+  isolated test timings is approximately 21.21x and is not a measurement
+  of whole-game FPS. Differential checks passed for collection, sort,
+  reciprocal, CPU/register/flags, partial budgets and x87 status.
+  Online regression suite passed 29 tests, two explicit benchmarks were
+  ignored. Online unique-frame diagnostics test passed. No game build
+  was generated. End-to-end FPS remains pending a real gameplay test.
+
+
+## 2026-12-21 — Live client geometry and batched vertex offsets
+
+- Reviewed the three latest developer sessions in `out/manual-tests/logs.zip`.
+  v0.2.850 (Vulkan, 1024x768 windowed) reached Stage 1 Area 4: gameplay
+  220.196 FPS / 81.192 low 1% FPS, 119.995 APS / 70.792 low 1% APS.
+  Area 4 reached 240.840 FPS / 71.970 low 1% FPS, 119.989 APS / 72.020
+  low 1% APS. Gameplay recovered 292 owed ticks and discarded none.
+  Both v0.2.851 sessions selected 1920x1080 windowed and stopped at
+  `00413EC1` (DrawSurfacePresent) on the diagnostic exact-size assertion.
+  Neither produced comparable gameplay measurements.
+- Live resizing now returns the actual client extent accepted by Windows.
+  Modern graphics attach to that extent, log deviations, and defer zero-size
+  attachment. D3D9 accepts the actual client as well; the frozen diagnostic
+  preview retains its exact-size validation. Modified `callback_probe.rs`,
+  `vulkan_session.rs`, and `d3d_targets.rs` in rbo-host-win32.
+- The CPU profile repeatedly reports source-side transformations, matrix
+  multiplication, x87 conversion, linked lists and FOB dispatch while Vulkan
+  CPU encode/submit costs approximately 0.29–0.53 s per 10 s in late gameplay
+  windows. This metric excludes GPU execution. Existing render-kernel hit
+  counts: collect 1,673,034/1,930,633; sort 1,117,465/1,472,108; reciprocal
+  3,146,837/3,241,640 across reported windows. These are sampled windows,
+  not a complete GPU or per-frame attribution.
+- Batch four vertices in 0044690B–00446926 within the existing guarded AOT
+  hook. Inputs: EAX vertex pointer, ECX remaining count, global XY offsets
+  at 0047A284. Effects: ordered XY stores at stride 32, exact x87 precision,
+  registers, flags and instruction/action budgets; fallback at exceptional
+  operands, inaccessible spans, aliases, slice/stop/checkpoint boundaries.
+  High confidence from the reviewed loop and differential tests. Modified
+  `machine.rs` and `profiling.rs`; new `vertex_offset_batch` counters record
+  attempts, hits and vertices. No regenerated guest code is needed.
+- Isolated Release microbenchmark with 400,000 vertices per trial:
+  individual 51.93–52.07 ns/vertex, batched 27.94–29.90 ns/vertex (~1.80x).
+  Runtime Release unit tests: 227 passed, 18 ignored; host test-target
+  compile check passed. No game build or game launch. Actual window behavior,
+  FPS improvement and rollback gameplay remain subject to user validation.
+  Fixed timestep and the 120 APS simulation clock are unchanged. No tools
+  were installed or configuration changed.
+
+## 2026-12-21 — Temporary offline APS throughput experiment
+
+- Enabled `UNLOCK_OFFLINE_APS` in `crates/rbo-runtime/src/fixed_step.rs`.
+  Offline interactive scenes execute one source update and draw per advancing
+  timer poll without waiting for the 120 Hz accumulator. Frozen or backwards
+  clocks suppress updates. The simulation may therefore run faster than real
+  time. Logos/opening and synchronized online source ticks retain their pacing.
+  The standard fixed timestep remains available by restoring the switch to false.
+- Fixed-step diagnostics report `target_aps=unlimited` for the experiment.
+  Seven Release timer tests with `online-experiment` enabled passed, including
+  capped pacing, uncapped gate behavior and synchronized scene transitions.
+  No game build or launch performed; throughput remains to be measured by the user.
+
+
+## 2026-12-21 — Restore 120 Hz and optimize five CPU paths
+
+- Restored `UNLOCK_OFFLINE_APS = false` in `fixed_step.rs`. The original
+  offline elapsed-time accumulator and synchronized online 120 Hz clock are
+  active. The host has no software presentation-rate limit. Modern online
+  backends retain independent confirmed-frame presentation; legacy D3D9 now
+  requests immediate presentation when advertised, and can repeat an unchanged
+  confirmed COPY backbuffer between simulation deadlines without readback or
+  counting another unique source frame. A subsequent graphics request invalidates
+  the repeat permission. Hardware/driver presentation-mode availability can
+  still constrain the actual rate. Logos and opening keep source timing.
+  Modified `callback_probe.rs`, `ddraw_session.rs`, `d3d_targets.rs`, and
+  `d3d9_adapter.rs`; live D3D9 presentation requires a user test.
+- Matrix multiplication at 004101D0/00410590/00410430: the fixed, validated
+  plans may copy the surviving operand for an exact positive-zero identity
+  matrix. The compile-time plan must have one identity term per output; finite
+  bounds, signed-zero and downward-rounding guards preserve bits and x87 status.
+  Other matrices use the existing ordered native arithmetic. Vertex transforms
+  at 0040F7B5 reuse the physical x87 environment when the virtual precision flag
+  is already sticky, avoiding redundant FNCLEX, with the bounded product and
+  comparison domain limiting new exceptions to precision. C0/C2/C3 and all
+  guest sticky bits retain their original meanings. Changes in
+  `rbo-numeric-x87/src/lib.rs` and `rbo-runtime/src/x87.rs`.
+- CRT conversion at 0047010C: move exceptional fallback out of the common
+  finite conversion path and fuse signature-checked direct CALL/conversion/RET
+  in callers. The source return address, four local stack words, flags, virtual
+  x87 state, instruction count and action budget remain exact. A partial slice,
+  checkpoint, unmapped span or fault falls back to the original CALL.
+- FOB opcode fetch at 00428ADA–00428AF3 and 00427B60–00427B78: validate both
+  global pointers, dereferences and opcode before committing registers and CMP
+  flags. Retain the original lifetime check at 00428D2C, branch targets and all
+  opcode handlers. Entity/list traversal at 0043BEAE–0043BEBC: walk up to 16
+  links while validating each read and checking that the writable head slot does
+  not alias a link; commit the final head, registers, flags and exact original
+  instruction/action counts. Fallback on access faults and budget/checkpoint
+  boundaries. Native hooks in `machine.rs`, SHA-256-guarded emission in `aot.rs`.
+  `memory.rs` uses the checked scalar byte lookup for FOB and other reads even
+  before any allocation has been released. `profiling.rs` includes FOB,
+  entity-walk and conversion-call attempts/hits/source-unit counters.
+  The decoded intervals and differential tests give high confidence for these
+  bounded effects; gameplay frequency and end-to-end performance are unverified.
+- Release microbenchmarks of eligible operations (before -> after): identity
+  4x4 multiplication 47.82 -> 20.50 ns (~2.33x); vertex transform with sticky
+  precision 51.24 -> 7.51 ns (~6.82x); fused CRT conversion call 18.41 -> 14.13
+  ns (~1.30x); FOB fetch 17.63 -> 15.39 ns (~1.15x); 512-record traversal
+  9.28 -> 5.53 ns/node (~1.68x). Standalone truncation arithmetic was effectively
+  unchanged (~2.8 ns); its measurable gain comes from the fused call. These are
+  isolated CPU timings, not measured gameplay FPS multipliers.
+- Release runtime with online feature: 281 tests passed, 23 ignored (explicit
+  benchmarks/fixtures). Numeric x87: 18 passed, one ignored. Generated AOT
+  source for the reviewed paths and a conversion caller was type-checked against
+  the current runtime using the read-only reference input (rustfmt was absent;
+  rustc metadata checking succeeded). Host compile checks passed. No game build,
+  original execution, publication, tool installation or configuration change.
+  Project remained below 50 GB (~35.52 GB during verification). Regenerate the
+  developer build to activate the AOT hooks; real FPS/APS and online visuals
+  must be validated by the user.
+
+
+## 2026-12-21 — Fix v0.2.853 startup FOB dispatch regression
+
+- Latest developer session `menu-v0.2.853-20261221-144906-08236993`
+  (Vulkan, 1280x960 windowed) exited with code 1 before the title at
+  00427B6B: unmapped guest read 00000003+4, caller 00428B21, after
+  821,905 instructions. No FPS or APS measurements were available.
+- Confirmed the generated 00427B60 code executed the fused opcode prefix
+  inside the scalar `step`, then unconditionally followed the scalar edge
+  to 00427B65 even though the fused prefix had already produced the next
+  branch destination. EAX contained the opcode 3 instead of the source
+  pointer required by 00427B6B. The same emission defect affected 00428ADA.
+- Moved both SHA-256-guarded fast returns to the generated block entry,
+  before the scalar linked wrapper, in `crates/rbo-recomp/src/aot.rs`.
+  Scalar fallback, exact opcode/flags, source instruction and action counts,
+  and all original branch targets are preserved. Added entry-placement checks
+  and actual execution of both generated functions using synthetic mapped
+  FOB memory, four opcode cases per entry (including the upper limit), and
+  both full and one-action slices. This reproduces the relevant dispatch
+  boundary without launching the game. The generated-code Release test passed;
+  the temporary native test executables were removed. The earlier type-only
+  check could not detect this semantic defect. No game build or launch performed.
+  User must run Recompile dev build to regenerate the corrected blocks.
+  Gameplay and end-to-end FPS/APS validation remain pending.
+
+
+## 2026-12-21 — Per-player character catalogs and confirmed local progression
+
+- Game protocol 000015 replaces the shared fifteen-record capacity with
+  fifteen original numbered slots for each of one, two or three owners.
+  The lobby's voluntary import option uses the full local catalog, retaining
+  gaps and exact local slot numbers. No preselection is required, and connected
+  inactive players can still remain in the tavern without selecting a character.
+  `online_connection.rs` agrees on the ordered catalogs and checks their hashes.
+- The source loader at 0044E960 (caller 0044EA70, destination record at
+  02657C88 + owner * 0x598), writer at 0044EAA0 (explicit player and slot),
+  and deletion wrapper at 0044EBC0 resolve their original one-based filename
+  requests to session-only virtual names 01–45. The global occupancy probe
+  at 0044EC10 retains its owner-zero scope. The reviewed 00405AC7 comparison
+  skips a same-number conflict between different owners only during the
+  namespaced online source tick. The original 0–14 browsing/selection range,
+  game records, 120 Hz fixed timestep, offline conflict check and mechanics
+  are retained. The exact source frames were verified by running the generated
+  loader, writer and deletion prologues against synthetic records up to the CRT
+  formatting service. The writer's three numerical calls used inert cdecl
+  fixtures for that stack-layout test. Changes in `online_character.rs`,
+  `rollback_process.rs`, `fixed_step.rs`, and `aot.rs`.
+- On closing a complete valid character save, the rollback-owned namespace
+  records owner, local slot, prior decoded digest and updated file at the
+  original tick. Only the local owner receives its write after confirmation.
+  Rollback snapshots restore speculative changes; already-confirmed effects
+  cannot be replayed to disk. Session character deletion remains isolated from
+  the persistent profile. The host commits confirmed progress atomically in the
+  same profile used by offline character reads; an independent slot or recovery
+  file preserves a conflicting update if the intended slot has changed or is
+  occupied. The original installation remains read-only. Diagnostics report save
+  or recovery status without logging character contents. Files changed in
+  `callback_probe.rs`, `character_saves.rs`, `configuration.rs`, `lib.rs`, and
+  `online_dialog.rs` of the host crate.
+- Additional local test instances now reserve persistent Player 2 and Player 3
+  profiles. Each is seeded from the primary profile once, and later launches
+  restore its own saves; the developer runner exports character saves for these
+  independent profiles, while the Portable retains them in UserData/LocalTests.
+  Recovery files from developer runs are copied to the corresponding profile.
+  Previous isolated test directories and the primary profile are preserved.
+  Modified `session_process.ps1`, `run_current_test.ps1`, `portable_runner.ps1`,
+  `prepare_session.py`, and `character_profile.py`.
+- Verification: Release runtime suite with online support passed 283 tests
+  (23 ignored), including real loopback transport for two and three peers
+  exchanging 30/45 catalog records, and synthetic owner-specific saves at
+  the same local slot with restoration and duplicate-commit prevention.
+  All six host character tests passed, including offline readback, original
+  source protection, conflict fork and full-profile recovery. Generated AOT
+  source checks and compiled synthetic source formatter fixtures passed.
+  Four Python character profile tests passed, including three independent
+  profiles reopening with different progression. PowerShell parsed all three
+  runner scripts and exclusive leases selected/reused both secondary profiles.
+  Synthetic Portable creation/update/PrepareOnly validation passed, including
+  reopening the second profile and retaining its changes independently.
+  Read-only examination of the four existing developer character saves found
+  four valid envelopes. No actual game build, launch, release, or publication.
+  Real tavern selection, character creation/level-up in gameplay and visual
+  acceptance require the user's next Recompile dev build and tests.
+
+## 2026-12-21 — Restore the common initial Online render state
+
+- Both 0.2.855 local two-instance logs established the lobby, then rejected the
+  source start checkpoint before the tavern. The comparison isolated one
+  four-byte difference at 00808CC0; CPU, allocator, clock/kernel, graphics,
+  audio, files, character state and object identities agreed.
+- Read-only inspection of the original executable identified 0040D320
+  (finish_vertex_element_array), which toggles the word with XOR 1. This
+  presentation history can differ after independently rendered title screens.
+  Reset it when the synchronized title epoch begins, alongside the already
+  reviewed render counters, in rbo-runtime/src/title_settings.rs.
+- The focused title boundary regression test passed. The full state comparison
+  remains mandatory. Seven connection tests and the explicit TCP/UDP probe
+  for two and three local peers passed. No game executable was rebuilt or launched. Character
+  selection redesign is deferred until the connection is stable in actual
+  two-instance and separate-computer tests.
+
+## 2026-12-21 — Remove the experimental Online catalog exchange
+
+- Two 0.2.856 Online sessions started successfully but reported zero imported
+  characters. The unchecked lobby option replaced the local catalog with an
+  empty session store. Both local profiles still contain all four original
+  saves, with hashes matching their completed session exports.
+- Removed the lobby import checkbox and remote catalog preparation from the
+  live route. Read each original local slot through the normal UserData save
+  resolver, retaining empty gaps and original filenames. Protocol 000016
+  transfers only a catalog digest; no character file bytes are exchanged in
+  the live lobby. The offline save path and local data are preserved.
+- Until a new independent multiplayer selection design is ready, multiplayer
+  tests may start only when the local catalogs match. Divergent catalogs receive
+  an explicit error before native handoff. Online solo confirmed writes can
+  persist to the original local slot; multiplayer test writes remain session
+  local to avoid assigning another player's changes to local data.
+- Updated online_connection.rs, online_character.rs, online_dialog.rs
+  and callback_probe.rs. Regression fixtures cover sparse local slots,
+  solo persistence, mismatching profiles, and two/three peer transport.
+  Runtime suite: 285 passed, 23 ignored. Windows host cargo check passed.
+  No game build or visual test was performed.
+
+## 2026-12-21 — Pass the active version through legacy Portable runners
+
+- Mambo's latest available ZIP session is 0.2.842 and ended normally after
+  the host rejected its initial checkpoint. A later screenshot shows Online
+  rejecting a missing product version before making a connection.
+- The signed update channel replaces the UI and active game executable,
+  while existing runner scripts may predate RBO_PRODUCT_VERSION. Verified
+  that the local installed Portable runner does not set this variable.
+- The Play handler in scripts/rbo_launcher.ps1 now supplies
+  RBO_PRODUCT_VERSION from Get-LauncherBuildVersion before launching the
+  runner. The generated Portable UI resolves this from the active core or
+  base package metadata, so the next ordinary signed launcher update also
+  fixes old runners. The current runner still sets its own verified version.
+- Parsed the source and generated signed launcher scripts. A synthetic
+  legacy runner and nested child inherited both the updated version 0.2.856
+  and the original package version 0.2.8. No game build, Portable creation,
+  tester log modification, GitHub publication, or gameplay launch performed.
+
+## 2026-12-21 — Independent local characters over P2P (protocol 000017)
+
+- The 0.2.857 host and Mambo used identical executable hashes, but their
+  distinct character catalogs were rejected before native Start Game. Restore
+  a bounded catalog exchange over the existing lobby TCP connection, without
+  a cloud service, additional port, checkbox or preselected character.
+- Each participant automatically reads its 15 original local slots. The host
+  attributes received records to the agreed connection roster and relays
+  each validated, ordered catalog. All peers check a single combined digest,
+  including owner and original slot. Empty catalogs and gaps are allowed.
+  A two-player session holds 15 remote slots; three-player sessions hold 30.
+  Remote data stays in memory. Maximum payload per remote player is 21,660
+  character bytes, excluding small protocol headers.
+- Session files retain the original source menu indices and use owner
+  namespaces for the reviewed formatter (0044E980/0044EB2C/0044EBDB).
+  The original global first-slot and count probes (0044EC1B/0044EC4E)
+  retain their player-one scope. The latter caller is now explicitly handled.
+  The 00405AC7 conflict and 00405C2E cross-player refresh comparisons use
+  the existing namespaced source-tick hook, permitting the same local slot
+  number to refer to separate records. Verified the new instruction bytes
+  against the read-only source executable. Offline comparisons are unchanged.
+- Source SystemData (004318B0, 00431740/00431760) stores the last selected
+  local slots and nine game-system fields at 00AE2ED8. At multiplayer start,
+  choose each owner's first occupied slot (or slot one if empty) and use
+  the host's nine system words inside the common simulation. No participant's
+  system data file is modified. Full initial state agreement remains mandatory.
+- Existing confirmed write journal only persists updates attributable to the
+  local roster owner, through the normal Single Player character profile.
+  Same-slot writes on remote peers remain session-only. Conflicting local
+  writes retain the existing spare-slot/recovery behavior. Solo Online uses
+  its original local slots. Online deletion remains session-only.
+- Added lobby progress/error, catalog record count, selected local slot,
+  and confirmed owner save diagnostics without logging character contents
+  or IP/DNS inputs. Changed online_connection.rs, online_character.rs,
+  online_tavern.rs, title_settings.rs, rollback_process.rs, fixed_step.rs,
+  callback_probe.rs, online_dialog.rs and the guarded AOT emitter in aot.rs.
+- Verification: runtime suite passed 285 tests (23 ignored), including
+  synthetic owner-specific confirmed writes and distinct two/three peer
+  transport. The full-capacity transport fixture exchanges 30/45 records,
+  with all connected owners confirming their own slot 15 in the source
+  driver fixture. All eight non-ignored connection tests passed again.
+  Six host character tests passed with sequential execution; synthetic
+  persisted records are readable offline and preserve conflicts.
+  Reviewed generated AOT dispatch paths passed the read-only-source fixture
+  using the compiled test runtime. Actual gameplay on different computers
+  and live character progression remain pending user validation.
+  Project logical storage after verification: 38.07 GB (35.45 GiB).
+  No game executable, Portable, release or publication was produced.
+
+## 2026-12-21 — Cross-computer title checkpoint correction (protocol 000018)
+
+- The 0.2.86 host and Mambo agreed on the executable, six character records
+  (four host and two guest), CPU, allocator, resource identities, graphics,
+  audio, files and virtual clock. The initial guest memory differed in four
+  groups: 0047D000, 009FD000, 0267D000 and 30000000. Both ended normally
+  before the tavern. No progression was written; the host's four local saves
+  matched the preceding export.
+- The remote logs contain group digests, not individual divergent words.
+  Source inspection identified additional local-only fields within those
+  groups. Reinitialize the retired intro storage 00494048..004940A3:
+  00401DD0 initializes three scalar fade objects and 00401E00 controls the
+  intro. All direct aligned references are in the intro code before
+  00402C48. Preserve the adjacent configuration bytes.
+- Rebase the old presentation timestamps 00A3C290 and 00A3CB4C
+  (00413CC9, 00413D8D) to the agreed QPC/media clock. The auxiliary
+  elapsed sample 02686CB0 (0045FC60) and transient QPC scratch pairs
+  0269EA70 and 0269EAA0 (0045F700, 0045F930) now also use that clock.
+  Retain the original period and the existing origin/carry reset.
+- Clear the local keyboard and mouse acquisition/mode fields initialized by
+  004162B0 and updated by 00416420, in addition to their samples. Reapply
+  physical-input cleanup at the original tavern boundary. Preserve the
+  source vtables, native handle identities, buffer pointers and sizes.
+  Changes in title_settings.rs and rollback_process.rs run only at the
+  synchronized multiplayer entry, before the agreed native handoff.
+- Expand the bounded checkpoint diagnosis to actual non-loopback connections
+  in online_connection.rs and memory.rs. Batch range requests for the three
+  diagnostic rounds. Page and 16-byte span digests locate the mismatched
+  ranges. Each remote peer logs its own four-byte digests locally; its
+  connection sends an acknowledgement, never the individual word contents
+  or their hashes. The agreed complete checkpoint remains mandatory.
+- Verification: 285 runtime unit tests passed (24 ignored). The explicit
+  non-loopback TCP/UDP fixture separately passed, localized a synthetic
+  four-byte disagreement on both ends and rejected the mismatch. The Windows
+  host cargo check passed. The source
+  title fixture verifies the added rebases and preservation of device
+  pointers. Exact attribution of any remaining real differences and live
+  entry to the tavern still require another developer/tester session.
+  No game build, Portable, release, or GitHub publication was produced.
+
+## Public release preparation
+
+- Document base-game-only support, experimental 16:9 and the current Online
+  startup limitation in the public README.
+- Use the public RBO-Rebuilt GitHub Releases API for launcher update checks.
+  The launcher opens the matching release page for setup. The existing
+  Portable installation and UserData remain available during migration.
+  Installed legacy tester launchers require a one-time update or migration.
+- Handle Alt+Enter in the native game window and restore its previous
+  window placement on the next press. The toggle is session-local and uses
+  borderless fullscreen without changing the monitor display mode.
+- Exclude embedded artwork from standalone setup and include non-ignored
+  compiler modules in the local source kit. Translate setup and recompilation
+  errors into English.
+- Validate the Windows host with cargo check and parse the updated PowerShell
+  scripts. Actual display switching and a fresh setup installation still
+  require Windows gameplay validation.

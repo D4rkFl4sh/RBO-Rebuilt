@@ -107,6 +107,22 @@ impl Renderer {
             Backend::D3d11(r) => r.supports_depth16(),
         }
     }
+    pub fn capture_online_frame(&mut self, id: u32) -> Result<()> {
+        match &mut self.backend {
+            Backend::Vulkan(r) => r.capture_online_frame(id),
+            #[cfg(windows)]
+            Backend::D3d11(r) => r.capture_online_frame(id),
+        }
+    }
+
+    pub fn present_online_frame(&mut self, width: u32, height: u32) -> Result<bool> {
+        match &mut self.backend {
+            Backend::Vulkan(r) => r.present_online_frame(width, height),
+            #[cfg(windows)]
+            Backend::D3d11(r) => r.present_online_frame(width, height),
+        }
+    }
+
     pub fn present(&mut self, id: u32, width: u32, height: u32) -> Result<bool> {
         match &mut self.backend {
             Backend::Vulkan(r) => r.present(id, width, height),
@@ -180,6 +196,20 @@ impl Renderer {
             Backend::Vulkan(r) => r.copy_target(source, destination, rect, origin),
             #[cfg(windows)]
             Backend::D3d11(r) => r.copy_target(source, destination, rect, origin),
+        }
+    }
+    pub fn release_target(&mut self, id: u32) -> Result<()> {
+        match &mut self.backend {
+            Backend::Vulkan(r) => r.release_target(id),
+            #[cfg(windows)]
+            Backend::D3d11(r) => r.release_target(id),
+        }
+    }
+    pub fn clear_offscreen_black(&mut self, id: u32) -> Result<()> {
+        match &mut self.backend {
+            Backend::Vulkan(r) => r.clear_offscreen_black(id),
+            #[cfg(windows)]
+            Backend::D3d11(r) => r.clear_offscreen_black(id),
         }
     }
     pub fn bind_target(&mut self, id: u32) -> Result<()> {

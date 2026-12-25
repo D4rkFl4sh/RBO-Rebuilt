@@ -18,3 +18,9 @@ pub fn name(path:&str)->Option<String>{
   for s in["Replay.rep","C:\\Data\\SaveData\\Replay.rep",".\\Data\\SaveData\\..\\Replay.rep",".\\Data\\SaveData\\Replay100.rep",".\\Data\\SaveData\\Replay00.rep:stream",".\\Data\\SaveData\\DemoReplay00.rep",".\\Data\\SaveData\\Replay-1.sim"]{assert!(name(s).is_none(),"{s}");}
  }
 }
+
+/// Exact pathname used by the base game reader and writer.
+pub const AREA_RECORD_NAME: &str = "AreaRecordTime.sav";
+pub fn is_area_record_path(path: &[u8]) -> bool {
+    path.eq_ignore_ascii_case(b".\\Data\\SaveData\\AreaRecordTime.sav")
+}

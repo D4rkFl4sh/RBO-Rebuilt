@@ -16,7 +16,7 @@ function Get-RboRankingSeed($Profile,$History,$Default){
         return $Profile
     }
     foreach($run in (Get-ChildItem -LiteralPath $History -Directory -Filter 'menu-*' | Sort-Object CreationTimeUtc -Descending)){
-        if($run.Attributes -band [IO.FileAttributes]::ReparsePoint){continue}
+        if(($run.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Test-Path -LiteralPath (Join-Path $run.FullName 'secondary-session.flag'))){continue}
         $report=Join-Path $run.FullName 'completion.json'
         $config=Join-Path $run.FullName 'configuration'
         if(!(Test-Path -LiteralPath $report -PathType Leaf) -or !(Test-Path -LiteralPath $config -PathType Container)){continue}
@@ -41,4 +41,27 @@ function Save-RboRankingProfile($Profile,$Save){
         if($exists){[IO.File]::Replace($pending,$Profile,$Profile+'.previous')}
         else{[IO.File]::Move($pending,$Profile)}
     }finally{[IO.File]::Delete($pending)}
+}
+
+function Test-RboBestTimesFile([string]$Path) {
+    if(!(Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
+    $file=Get-Item -LiteralPath $Path
+    if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne 3484){return $false}
+    $stream=[IO.File]::OpenRead($Path)
+    try {
+        $header=New-Object byte[] 4
+        return ($stream.Read($header,0,4) -eq 4 -and [BitConverter]::ToUInt32($header,0) -eq 1)
+    } finally {$stream.Dispose()}
+}
+
+function Save-RboBestTimesProfile([string]$Profile,[string]$Save) {
+    if(!(Test-RboBestTimesFile $Save)){return}
+    $exists=Test-Path -LiteralPath $Profile -PathType Leaf
+    if($exists -and (Get-FileHash -LiteralPath $Profile).Hash -eq (Get-FileHash -LiteralPath $Save).Hash){return}
+    $pending=$Profile+'.'+[guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::Copy($Save,$pending)
+        if($exists){[IO.File]::Replace($pending,$Profile,$Profile+'.previous')}
+        else{[IO.File]::Move($pending,$Profile)}
+    } finally {[IO.File]::Delete($pending)}
 }

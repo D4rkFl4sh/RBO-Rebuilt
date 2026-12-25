@@ -112,6 +112,7 @@ pub struct Renderer {
     camera: [f32; 2],
     resampled_copies: u64,
     movie: Option<Arc<Texture>>,
+    online_frame: Option<(Arc<Texture>, [u32; 2], Option<u32>)>,
     bezel: Option<(Arc<Texture>, [u32; 2])>,
     gpu: gpu::Gpu,
     targets: BTreeMap<u32, Arc<Target>>,
@@ -167,6 +168,7 @@ impl Renderer {
             camera: [0.; 2],
             resampled_copies: 0,
             movie: None,
+            online_frame: None,
             bezel: None,
             gpu,
             targets: Default::default(),
@@ -259,7 +261,12 @@ impl Renderer {
             .values()
             .map(|t| u64::from(t.image.width) * u64::from(t.image.height) * 4)
             .sum();
-        eprintln!("RBO_RENDER D3D11 requested_target_bytes={targets} requested_texture_bytes={textures} targets={} textures={} native_wide={} render={}x{} note=allocation_sizes_not_resident_vram",self.targets.len(),self.textures.len(),self.presentation.wide,self.presentation.size[0],self.presentation.size[1]);
+        let presentation_bytes: u64 = self.movie.iter()
+            .chain(self.bezel.iter().map(|v| &v.0))
+            .chain(self.online_frame.iter().map(|v| &v.0))
+            .map(|t| u64::from(t.image.width) * u64::from(t.image.height) * 4)
+            .sum();
+        eprintln!("RBO_RENDER D3D11 requested_target_bytes={targets} requested_texture_bytes={textures} presentation_texture_bytes={presentation_bytes} targets={} textures={} native_wide={} render={}x{} note=allocation_sizes_not_resident_vram",self.targets.len(),self.textures.len(),self.presentation.wide,self.presentation.size[0],self.presentation.size[1]);
     }
     pub fn bezel(&mut self, w: u32, h: u32, rgba: &[u8]) -> Result<()> {
         self.bezel = Some((self.owned_image(w, h, rgba)?, [w, h]));
@@ -320,6 +327,31 @@ impl Renderer {
         self.finish_frame();
         result
     }
+    pub fn capture_online_frame(&mut self, id: u32) -> Result<()> {
+        self.flush()?;
+        let target = self.targets.get(&id).ok_or("Online D3D11 presentation target missing")?.clone();
+        let image = &target.gpu.image;
+        if self.online_frame.as_ref().is_none_or(|(texture, _, _)|
+            [texture.image.width, texture.image.height] != [image.width, image.height]) {
+            self.online_frame = Some((Arc::new(Texture { image: self.gpu.image(image.width, image.height, None)? }), target.source, self.scene));
+        }
+        let (texture, source, scene) = self.online_frame.as_mut().unwrap();
+        *source = target.source;
+        *scene = self.scene;
+        self.gpu.copy(image, &texture.image, [0, 0, image.width, image.height], [0, 0]);
+        self.finish_frame();
+        Ok(())
+    }
+
+    pub fn present_online_frame(&mut self, width: u32, height: u32) -> Result<bool> {
+        let Some((texture, source, scene)) = self.online_frame.as_ref() else { return Ok(false); };
+        let output = self.presentation.output(*source, [width, height], *scene);
+        let bezel = if !crate::presentation::Presentation::playable(*scene) {
+            self.bezel.as_ref().map(|(t, s)| (&t.image, crate::presentation::bezel_viewport(*s, [width, height])))
+        } else { None };
+        self.gpu.present(&texture.image, width, height, output, bezel)
+    }
+
     pub fn readback(&mut self, id: u32) -> Result<Vec<u8>> {
         self.flush()?;
         let t = self

@@ -1,7 +1,7 @@
 import sys,tempfile,unittest,os
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'scripts'))
-from character_profile import prepare,commit
+from character_profile import prepare,commit,seed_secondary
 class CharacterProfileTests(unittest.TestCase):
  def test_restart_retains_commits_and_independent_historical_versions(self):
   with tempfile.TemporaryDirectory()as d:
@@ -22,4 +22,20 @@ class CharacterProfileTests(unittest.TestCase):
    root=Path(d).resolve();profile=root/'profile';profile.mkdir();run=root/'run';run.mkdir();(profile/'chr_data01.sav').write_bytes(b'keep');(run/'chr_data01.sav').write_bytes(b'')
    with self.assertRaises(ValueError):commit(run,profile)
    self.assertEqual((profile/'chr_data01.sav').read_bytes(),b'keep')
+ def test_three_local_profiles_keep_their_own_progress_on_reopen(self):
+  with tempfile.TemporaryDirectory()as d:
+   root=Path(d).resolve();history=root/'history';history.mkdir();primary=root/'characters';primary.mkdir();(primary/'chr_data15.sav').write_bytes(b'initial')
+   profiles=[primary,root/'characters-player2',root/'characters-player3']
+   for slot,profile in enumerate(profiles,1):
+    if slot>1:profile.mkdir();seed_secondary(profile,primary)
+    run=history/f'run-{slot}'/'configuration';run.mkdir(parents=True)
+    if slot>1:(run.parent/'secondary-session.flag').write_text(str(slot))
+    prepare(run,profile,history,secondary_slot=slot if slot>1 else None)
+    (run/'chr_data15.sav').write_bytes(f'player-{slot}-progress'.encode());commit(run,profile)
+   for slot,profile in enumerate(profiles,1):
+    if slot>1:seed_secondary(profile,primary)
+    run=history/f'reopen-{slot}'/'configuration';run.mkdir(parents=True)
+    if slot>1:(run.parent/'secondary-session.flag').write_text(str(slot))
+    prepare(run,profile,history,secondary_slot=slot if slot>1 else None)
+    self.assertEqual((run/'chr_data15.sav').read_bytes(),f'player-{slot}-progress'.encode())
 if __name__=='__main__':unittest.main()

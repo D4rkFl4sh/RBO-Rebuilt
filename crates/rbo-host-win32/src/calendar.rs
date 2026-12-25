@@ -13,7 +13,7 @@ use windows_sys::Win32::{
         Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION},
     },
 };
-fn system_time(value: &SYSTEMTIME) -> Vec<u8> {
+fn time_fields(value: &SYSTEMTIME) -> [u16; 8] {
     [
         value.wYear,
         value.wMonth,
@@ -24,10 +24,31 @@ fn system_time(value: &SYSTEMTIME) -> Vec<u8> {
         value.wSecond,
         value.wMilliseconds,
     ]
-    .into_iter()
-    .flat_map(u16::to_le_bytes)
-    .collect()
 }
+
+fn system_time(value: &SYSTEMTIME) -> Vec<u8> {
+    time_fields(value).into_iter().flat_map(u16::to_le_bytes).collect()
+}
+
+pub(crate) fn online_calendar_origins() -> ([u16; 8], [u16; 8]) {
+    let (mut local, mut utc) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        GetLocalTime(&mut local);
+        GetSystemTime(&mut utc);
+    }
+    (time_fields(&local), time_fields(&utc))
+}
+
+/// Match the original CRT's branch at 00471492.
+pub(crate) fn online_timezone_status() -> i32 {
+    let mut value = TIME_ZONE_INFORMATION::default();
+    match unsafe { GetTimeZoneInformation(&mut value) } {
+        u32::MAX => -1,
+        2 if value.DaylightDate.wMonth != 0 && value.DaylightBias != 0 => 1,
+        _ => 0,
+    }
+}
+
 fn timezone(value: &TIME_ZONE_INFORMATION) -> Vec<u8> {
     let mut bytes = value.Bias.to_le_bytes().to_vec();
     bytes.extend(value.StandardName.iter().flat_map(|v| v.to_le_bytes()));

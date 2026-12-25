@@ -11,6 +11,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::{GetProcAddress, LoadLibraryExA, LOAD_LIBRARY_SEARCH_SYSTEM32},
 };
 type NotificationEvents = Arc<Mutex<Option<crate::sync::AudioEvents>>>;
+type NotificationPositions = Arc<Mutex<Vec<[u32;2]>>>;
 /// Native platform adaptation only: the source BGM buffer lacks GLOBALFOCUS,
 /// unlike its SFX buffer. Keep source requests/formats/loop flags untouched.
 fn secondary_flags(source:u32,manual:bool)->Result<u32>{
@@ -50,7 +51,7 @@ fn await_unique<T>(mut shared:Arc<T>,timeout:std::time::Duration)->std::result::
             let machine=rbo_runtime::shared::SharedMachine::new(rbo_runtime::Machine::from_image(rbo_runtime::Memory::default(),vec![],b"",false).unwrap());
             let other=machine.borrow_mut().memory.lease_audio_lock(&[7;8]).unwrap();let own=machine.borrow_mut().memory.lease_audio_lock(&[9;8]).unwrap();assert_ne!(own,other);
             let library=unsafe{LoadLibraryExA(c"dsound.dll".as_ptr().cast(),ptr::null_mut(),LOAD_LIBRARY_SEARCH_SYSTEM32)};assert!(!library.is_null());let module=Arc::new(SoundModule(library as usize));
-            let buffer=Arc::new(Mutex::new(Buffer{pointer,bytes:8,master_volume:100,events:Arc::new(Mutex::new(None)),locked:Some(BufferLock{shadow_base:own,first:1,second:0,first_len:8,second_len:0}),_device:Arc::new(DeviceLease{pointer,_module:module.clone()}),_module:module}));
+            let buffer=Arc::new(Mutex::new(Buffer{pointer,bytes:8,master_volume:100,source_volume:0,sample_group:0,positions:Arc::new(Mutex::new(Vec::new())),events:Arc::new(Mutex::new(None)),locked:Some(BufferLock{shadow_base:own,first:1,second:0,first_len:8,second_len:0}),_device:Arc::new(DeviceLease{pointer,_module:module.clone()}),_module:module}));
             let audio=ThreadAudioHost{object:0x76000000,buffer:buffer.clone(),machine:machine.clone()};
             assert_eq!(audio.stop_failed_worker().is_ok(),hr==0);assert_eq!((fake.stops,fake.unlocks),(1,1));
             assert!(machine.borrow().memory.read(own,8).is_err());assert_eq!(machine.borrow().memory.read(other,8).unwrap(),[7;8]);assert!(buffer.lock().unwrap().locked.is_none());
@@ -151,11 +152,16 @@ struct Buffer {
     pointer: usize,
     bytes: u32,
     master_volume:u8,
+    source_volume:i32,
+    sample_group:u64,
+    positions: NotificationPositions,
     events: NotificationEvents,
     locked: Option<BufferLock>,
     _module: Arc<SoundModule>,
 }
 struct Notify {
+    buffer_id: u32,
+    positions: NotificationPositions,
     _device:Arc<DeviceLease>,
     _module: Arc<SoundModule>,
     pointer: usize,
@@ -170,9 +176,47 @@ pub(super) struct SoundObjects {
     // Only source417F20 workers: buffer identity -> (source stream, native thread).
     stream_workers: BTreeMap<u32, (u32, u32)>,
     notifications: BTreeMap<u32, Notify>,
+    virtual_notifications: std::collections::BTreeSet<u32>,
+    next_sample_group:u64,
     objects: BTreeMap<u32, usize>,
 }
 impl SoundObjects {
+    pub(super) fn append_rollback_resources(&self, resources: &mut rbo_runtime::online::resources::MediaResources) -> Result<()> {
+        for (&id, shared) in &self.buffers {
+            let buffer = shared.lock().map_err(|_| "Poisoned native sound buffer")?;
+            if buffer.bytes == 0 { continue; }
+            if buffer.locked.is_some() { return Err("Native PCM capture requires an unlocked buffer".into()); }
+            let native = buffer.pointer;
+            let table = unsafe { *(native as *const *const *const c_void) };
+            let mut format = [0u8;18];
+            let mut written = 0;
+            let get_format: unsafe extern "system" fn(*mut c_void,*mut u8,u32,*mut u32)->i32 = unsafe { std::mem::transmute(*table.add(5)) };
+            if unsafe { get_format(native as _,format.as_mut_ptr(),18,&mut written) } < 0 || ![16,18].contains(&written) { return Err("Cannot capture native PCM format".into()); }
+            let pcm = rbo_runtime::audio::PcmBuffer::checked(buffer.bytes, format)?;
+            let get_position: unsafe extern "system" fn(*mut c_void,*mut u32,*mut u32)->i32 = unsafe { std::mem::transmute(*table.add(4)) };
+            let get_status: unsafe extern "system" fn(*mut c_void,*mut u32)->i32 = unsafe { std::mem::transmute(*table.add(9)) };
+            let (mut cursor,mut status)=(0,0);
+            if unsafe { get_position(native as _,&mut cursor,ptr::null_mut()) } < 0 || unsafe { get_status(native as _,&mut status) } < 0 || status & !5 != 0 { return Err("Cannot capture native PCM cursor/status".into()); }
+            let bytes = with_native_pcm_spans(native, buffer.bytes, 0, buffer.bytes, |first,second| {
+                let mut bytes=first.to_vec(); bytes.extend_from_slice(second); bytes
+            })?;
+            resources.insert_sound_group(id,rbo_runtime::online::resources::SoundResource::new(pcm,bytes,cursor,buffer.source_volume,status&1!=0,status&4!=0)?,buffer.sample_group)?;
+            resources.set_initial_notifications(id,buffer.positions.lock().map_err(|_|"Poisoned sound notification positions")?.clone())?;
+        }
+        for (&id, notify) in &self.notifications { resources.insert_notification(id,notify.buffer_id,notify.positions.lock().map_err(|_|"Poisoned sound notification positions")?.clone())?; }
+        Ok(())
+    }
+    pub(super) fn append_online_media(&self, objects: &mut BTreeMap<u32, rbo_runtime::online::media::MediaObject>) -> Result<()> {
+        objects.extend(self.objects.keys().map(|&id|(id,rbo_runtime::online::media::MediaObject::SoundRoot)));
+        objects.extend(self.notifications.keys().map(|&id|(id,rbo_runtime::online::media::MediaObject::SoundNotify)));
+        for (&id, buffer) in &self.buffers {
+            if buffer.lock().map_err(|_| "Poisoned native sound buffer")?.locked.is_some() {
+                return Err("Native sound buffer has an outstanding lock".into());
+            }
+            objects.insert(id, rbo_runtime::online::media::MediaObject::SoundBuffer);
+        }
+        Ok(())
+    }
     pub(super) fn diagnostic_counts(&self) -> [usize; 3] {
         [
             self.objects.len(),
@@ -183,6 +227,7 @@ impl SoundObjects {
     pub(super) fn cleanup(&mut self) -> Vec<u32> {
         // Release children first while their COM implementation DLL is still loaded.
         self.stream_workers.clear();
+        self.virtual_notifications.clear();
         let mut counts: Vec<u32> = std::mem::take(&mut self.notifications)
             .into_values()
             .map(|n| unsafe { super::ddraw_session::release(n.pointer) })
@@ -297,6 +342,78 @@ unsafe fn play_native(native:usize,flags:u32)->i32 {
         unsafe{std::mem::transmute(*table.add(12))};
     unsafe{play(native as _,0,0,flags)}
 }
+/// Temporary native buffer access wholly contained in the confirmed host
+/// command or the initial media export. No Win32 pointer enters guest state.
+fn with_native_pcm_spans<T>(native: usize, capacity: u32, offset: u32, count: u32, access: impl FnOnce(&mut [u8], &mut [u8])->T) -> Result<T> {
+    if capacity == 0 || offset >= capacity || count == 0 || count > capacity { return Err("Invalid native PCM span".into()); }
+    let table = unsafe { *(native as *const *const *const c_void) };
+    let lock: unsafe extern "system" fn(*mut c_void,u32,u32,*mut *mut c_void,*mut u32,*mut *mut c_void,*mut u32,u32)->i32 = unsafe { std::mem::transmute(*table.add(11)) };
+    let (mut a,mut b)=(ptr::null_mut(),ptr::null_mut()); let (mut na,mut nb)=(0,0);
+    let hr=unsafe { lock(native as _,offset,count,&mut a,&mut na,&mut b,&mut nb,0) };
+    if hr < 0 { return Err(format!("Confirmed PCM Lock failed: {hr:08x}")); }
+    let locked=BufferLock{shadow_base:0,first:a as usize,second:b as usize,first_len:na,second_len:nb};
+    let valid_ranges=(a as usize).checked_add(na as usize).is_some_and(|end_a| {
+        nb==0 || (!b.is_null() && (b as usize).checked_add(nb as usize).is_some_and(|end_b| end_a<=b as usize || end_b<=a as usize))
+    });
+    if hr != 0 || na != count.min(capacity-offset) || nb != count-na || a.is_null() || !valid_ranges {
+        let _=native_unlock(native,locked); return Err("Native PCM spans differ from logical lock".into());
+    }
+    let first=unsafe { std::slice::from_raw_parts_mut(a.cast::<u8>(),na as usize) };
+    let second=if nb==0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(b.cast::<u8>(),nb as usize) } };
+    let value=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||access(first,second)));
+    let hr=native_unlock(native,locked);
+    if hr != 0 { return Err(format!("Confirmed PCM Unlock failed: {hr:08x}")); }
+    value.map_err(|_|"Panic while accessing confirmed PCM spans".into())
+}
+
+pub(super) fn invoke_confirmed_sound_lifecycle(session:&Session, request:&Request)->Result<Reply>{
+    match request {
+        Request::OnlineSoundCreate{parent,object,flags,pcm}=>{
+            let reply=invoke(session,&Request::CreateSecondarySoundBuffer{object:*parent,destination:*object,flags:*flags,pcm:*pcm})?;
+            if reply.value!=0 || !reply.writes.iter().any(|w|w.address==*object&&w.bytes==object.to_le_bytes()) {return Err("Native sound identity differs from rollback allocation".into());}
+            write_confirmed_pcm(session,*object,0,&vec![0;pcm.bytes as usize])?;
+        }
+        Request::OnlineSoundDuplicate{parent,source,object}=>{
+            let reply=invoke(session,&Request::DuplicateSoundBuffer{object:*parent,source:*source,destination:*object})?;
+            if reply.value!=0||!reply.writes.iter().any(|w|w.address==*object&&w.bytes==object.to_le_bytes()){return Err("Confirmed duplicate sound identity differs".into());}
+        }
+        Request::OnlineSoundRelease{object}=>{
+            let shared=session.objects.borrow_mut().sound.buffers.remove(object).ok_or("Unknown confirmed sound identity")?;
+            let buffer=Arc::try_unwrap(shared).map_err(|_|"Native sound still has a worker lease")?.into_inner().map_err(|_|"Poisoned confirmed sound")?;
+            if buffer.locked.is_some(){return Err("Confirmed sound release still locked".into());}
+            if buffer.release()!=0{return Err("Confirmed native sound Release count differs".into());}
+            session.objects.borrow_mut().sound.stream_workers.remove(object);
+            super::recycle_com_object(session,*object)?;
+        }
+        Request::OnlineNotifyCreate{object,..}=>{
+            if super::reserve_com_object(session)?!=*object{return Err("Native notification identity differs from rollback allocation".into());}
+            if !session.objects.borrow_mut().sound.virtual_notifications.insert(*object){return Err("Duplicate native notification reservation".into());}
+        }
+        Request::OnlineNotifyRelease{object}=>{
+            let mut state=session.objects.borrow_mut();
+            let virtual_object=state.sound.virtual_notifications.remove(object);
+            let native=state.sound.notifications.remove(object);
+            drop(state);
+            if let Some(native)=native {if unsafe{super::ddraw_session::release(native.pointer)}!=0{return Err("Native notification Release count differs".into());}}
+            else if !virtual_object{return Err("Unknown confirmed notification identity".into());}
+            super::recycle_com_object(session,*object)?;
+        }
+        _=>return Err("Unknown confirmed sound lifetime command".into()),
+    }
+    Ok(Reply::value(0))
+}
+
+pub(super) fn write_confirmed_pcm(session: &Session, object: u32, offset: u32, bytes: &[u8]) -> Result<Reply> {
+    let shared=session.objects.borrow().sound.buffers.get(&object).cloned().ok_or("Unknown confirmed PCM identity")?;
+    let buffer=shared.lock().map_err(|_| "Poisoned PCM buffer")?;
+    if buffer.locked.is_some() { return Err("Confirmed PCM write overlaps a native lock".into()); }
+    let count=u32::try_from(bytes.len()).map_err(|_| "Confirmed PCM payload overflow")?;
+    with_native_pcm_spans(buffer.pointer,buffer.bytes,offset,count,|first,second| {
+        let split=first.len(); first.copy_from_slice(&bytes[..split]); second.copy_from_slice(&bytes[split..]);
+    })?;
+    Ok(Reply::value(0))
+}
+
 fn invoke_buffer(
     shared: &SharedBuffer,
     machine: &rbo_runtime::shared::SharedMachine,
@@ -336,6 +453,7 @@ fn invoke_buffer(
                     unsafe { play_native(native,flags) }
                 }
             };
+            if result >= 0 { if let Request::SetSoundVolume { volume, .. } = *request { buffer.source_volume=volume; } }
             Ok(Reply::value(result as u32))
         }
         Request::LockSoundBuffer {
@@ -571,10 +689,10 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 (*objects.sound.objects.get(&object).ok_or("Unknown duplicate sound parent")?,
                  objects.sound.buffers.get(&source).cloned().ok_or("Unknown duplicate sound source")?)
             };
-            let (source_pointer,bytes,master_volume,module,device)={
+            let (source_pointer,bytes,master_volume,source_volume,sample_group,module,device)={
                 let buffer=shared.lock().map_err(|_|"Poisoned duplicate sound source")?;
                 if buffer.bytes==0 || buffer.locked.is_some() {return Err("Primary or locked sound duplication is unreviewed".into());}
-                (buffer.pointer,buffer.bytes,buffer.master_volume,buffer._module.clone(),buffer._device.clone())
+                (buffer.pointer,buffer.bytes,buffer.master_volume,buffer.source_volume,buffer.sample_group,buffer._module.clone(),buffer._device.clone())
             };
             // Keep the source Arc/module alive across native calls without a
             // session borrow or buffer mutex; native code can reenter Windows.
@@ -584,7 +702,8 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
             };
             let identity=super::reserve_com_object(session)?;
             session.objects.borrow_mut().sound.buffers.insert(identity,Arc::new(Mutex::new(Buffer{
-                pointer:pending.into_raw(),bytes,master_volume,_module:module,_device:device,
+                pointer:pending.into_raw(),bytes,master_volume,source_volume,sample_group,_module:module,_device:device,
+                positions:Arc::new(Mutex::new(Vec::new())),
                 events:Arc::new(Mutex::new(None)),locked:None,
             })));
             let mut reply=Reply::with_bytes(hr,destination,identity.to_le_bytes().to_vec());
@@ -685,7 +804,12 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 }
                 // Apply the launcher gain to secondary channels only. Applying
                 // it to primary as well would attenuate every sound twice.
-                let master_volume=if secondary.is_some(){session.host.borrow().master_volume_percent()}else{100};
+                let master_volume=match *request {
+                    // Match the original flags before native GLOBALFOCUS is added.
+                    Request::CreateSecondarySoundBuffer { flags, .. } =>
+                        session.host.borrow().channel_volume_percent(flags == 0x101e8),
+                    _ => 100,
+                };
                 if secondary.is_some() && master_volume<100 {
                     let adjusted=crate::master_volume::directsound_volume(0,master_volume)?;
                     let table=unsafe{*(buffer as *const *const *const c_void)};
@@ -696,6 +820,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                         return Err(format!("Cannot apply launcher audio volume: HRESULT={hr:08x}"));
                     }
                 }
+                let sample_group={ let mut state=session.objects.borrow_mut(); state.sound.next_sample_group=state.sound.next_sample_group.checked_add(1).ok_or("Native sound group overflow")?; state.sound.next_sample_group };
                 session.objects.borrow_mut().sound.buffers.insert(
                     identity,
                     Arc::new(Mutex::new(Buffer {
@@ -704,6 +829,9 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                         pointer: buffer as usize,
                         bytes: descriptor.bytes,
                         master_volume,
+                        source_volume:0,
+                        sample_group,
+                        positions:Arc::new(Mutex::new(Vec::new())),
                         events: Arc::new(Mutex::new(None)),
                         locked: None,
                     })),
@@ -787,7 +915,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
             object,
             destination,
         } => {
-            let (native, bytes, events, device) = {
+            let (native, bytes, events, positions, device) = {
                 let state = session.objects.borrow();
                 let b = state
                     .sound
@@ -798,7 +926,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 if b.bytes == 0 {
                     return Err("Primary notification interface is unverified".into());
                 }
-                (b.pointer, b.bytes, b.events.clone(),b._device.clone())
+                (b.pointer, b.bytes, b.events.clone(),b.positions.clone(),b._device.clone())
             };
             let identity = super::reserve_com_object(session)?;
             let mut notify = ptr::null_mut();
@@ -833,6 +961,8 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
             session.objects.borrow_mut().sound.notifications.insert(
                 identity,
                 Notify {
+                    buffer_id:object,
+                    positions,
                     _device:device,
                     _module: module,
                     pointer: notify as usize,
@@ -871,14 +1001,14 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
             object,
             ref positions,
         } => {
-            let (native, bytes, events) = {
+            let (native, bytes, events, saved_positions) = {
                 let state = session.objects.borrow();
                 let n = state
                     .sound
                     .notifications
                     .get(&object)
                     .ok_or("Unknown sound notification")?;
-                (n.pointer, n.bytes, n.events.clone())
+                (n.pointer, n.bytes, n.events.clone(), n.positions.clone())
             };
             if !(1..=3).contains(&positions.len())
                 || positions.iter().any(|p| p[0] != u32::MAX && p[0] >= bytes)
@@ -908,6 +1038,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
             let result = unsafe { set(native as _, data.len() as u32, data.as_ptr()) };
             if result >= 0 {
                 *events.lock().map_err(|_| "Poisoned notification events")? = Some(leases);
+                *saved_positions.lock().map_err(|_| "Poisoned notification positions")? = positions.clone();
             }
             Ok(Reply::value(result as u32))
         }
@@ -1710,7 +1841,7 @@ mod duplicate_contract_tests {
  #[test]fn buffer_release_waits_for_lease_and_returns_actual_native_count(){
   let table=[0usize,0,release as *const () as usize];let mut fake=Fake{table:table.as_ptr(),releases:0};let pointer=&mut fake as *mut _ as usize;
   let library=unsafe{LoadLibraryExA(c"dsound.dll".as_ptr().cast(),ptr::null_mut(),LOAD_LIBRARY_SEARCH_SYSTEM32)};assert!(!library.is_null());let module=Arc::new(SoundModule(library as usize));
-  let buffer=Arc::new(Mutex::new(Buffer{pointer,bytes:8,master_volume:100,events:Arc::new(Mutex::new(None)),locked:None,_device:Arc::new(DeviceLease{pointer,_module:module.clone()}),_module:module}));
+  let buffer=Arc::new(Mutex::new(Buffer{pointer,bytes:8,master_volume:100,source_volume:0,sample_group:0,positions:Arc::new(Mutex::new(Vec::new())),events:Arc::new(Mutex::new(None)),locked:None,_device:Arc::new(DeviceLease{pointer,_module:module.clone()}),_module:module}));
   let session=super::super::ddraw_session::tests::session();session.objects.borrow_mut().sound.buffers.insert(0x76000000,buffer.clone());let worker=buffer;let thread=std::thread::spawn(move||{std::thread::sleep(std::time::Duration::from_millis(5));drop(worker);});
   let reply=invoke(&session,&Request::SoundBufferRelease{object:0x76000000}).unwrap();thread.join().unwrap();assert_eq!(reply.value,7);assert!(reply.writes.is_empty());assert!(session.objects.borrow().sound.buffers.is_empty());assert_eq!(fake.releases,2);
  }
@@ -1746,7 +1877,7 @@ mod replaced_stream_tests {
             let mut table=[0usize;20];table[2]=release as *const () as usize;table[18]=stop as *const () as usize;
             let mut fake=Fake{table:table.as_ptr(),stops:0,releases:0};let pointer=&mut fake as *mut _ as usize;
             let library=unsafe{LoadLibraryExA(c"dsound.dll".as_ptr().cast(),ptr::null_mut(),LOAD_LIBRARY_SEARCH_SYSTEM32)};assert!(!library.is_null());let module=Arc::new(SoundModule(library as usize));
-            let buffer=Arc::new(Mutex::new(Buffer{pointer,bytes:8,master_volume:100,events:Arc::new(Mutex::new(Some(events))),locked:None,_device:Arc::new(DeviceLease{pointer,_module:module.clone()}),_module:module}));
+            let buffer=Arc::new(Mutex::new(Buffer{pointer,bytes:8,master_volume:100,source_volume:0,sample_group:0,positions:Arc::new(Mutex::new(Vec::new())),events:Arc::new(Mutex::new(Some(events))),locked:None,_device:Arc::new(DeviceLease{pointer,_module:module.clone()}),_module:module}));
             session.objects.borrow_mut().sound.buffers.insert(object,buffer);
             let mut host=session.host.borrow().experimental_thread_host().unwrap();host.set_thread_audio(ThreadAudioHost::for_worker(&session,0x72000000).unwrap());
             let process=Arc::new(Process::from_shared(session.machine.clone(),worker));let context=process.create_context_auto(0x417f20,0x72000000).unwrap();
@@ -1760,5 +1891,25 @@ mod replaced_stream_tests {
             let m=session.machine.borrow();assert_eq!(m.memory.read32(0x72000210).unwrap(),0);assert_eq!(m.memory.read32(0x720001f0).unwrap(),2);assert_eq!(m.memory.read32(m.regs[4]).unwrap(),caller);
             drop(m);for handle in tokens {session.host.borrow_mut().invoke(&Request::CloseHandle{handle}).unwrap();}
         }}
+    }
+}
+
+#[cfg(test)]
+mod rollback_pcm_tests {
+    use super::*;
+    #[repr(C)]
+    struct Fake {table:*const usize,bytes:[u8;16],unlocks:u32}
+    unsafe extern "system" fn lock(p:*mut c_void,offset:u32,count:u32,a:*mut *mut c_void,na:*mut u32,b:*mut *mut c_void,nb:*mut u32,_flags:u32)->i32{
+        let f=unsafe{&mut *p.cast::<Fake>()};let first=count.min(16-offset);
+        unsafe{*a=f.bytes.as_mut_ptr().add(offset as usize).cast();*na=first;*nb=count-first;*b=if *nb==0{ptr::null_mut()}else{f.bytes.as_mut_ptr().cast()};}0
+    }
+    unsafe extern "system" fn unlock(p:*mut c_void,_a:*mut c_void,_na:u32,_b:*mut c_void,_nb:u32)->i32{unsafe{(*p.cast::<Fake>()).unlocks+=1;}0}
+    #[test]
+    fn confirmed_pcm_wrap_writes_exact_native_spans_and_always_unlocks(){
+        let mut table=[0usize;20];table[11]=lock as *const () as usize;table[19]=unlock as *const () as usize;
+        let mut fake=Fake{table:table.as_ptr(),bytes:[0;16],unlocks:0};let pointer=&mut fake as *mut Fake as usize;
+        with_native_pcm_spans(pointer,16,12,10,|a,b|{a.fill(7);b.fill(9);}).unwrap();
+        assert_eq!(&fake.bytes[..6],&[9;6]);assert_eq!(&fake.bytes[12..],&[7;4]);assert_eq!(fake.unlocks,1);
+        let data=with_native_pcm_spans(pointer,16,12,10,|a,b|[&*a,&*b].concat()).unwrap();assert_eq!(data,[vec![7;4],vec![9;6]].concat());assert_eq!(fake.unlocks,2);
     }
 }

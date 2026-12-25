@@ -67,6 +67,7 @@ pub struct Renderer {
     camera:[f32;2],
     resampled_copies:u64,
     movie:Option<Arc<Texture>>,
+    online_frame: Option<(Arc<Texture>, [u32; 2], Option<u32>)>,
     bezel:Option<(Arc<Texture>,[u32;2])>,
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -162,7 +163,7 @@ impl Renderer {
             let index=self.queue.submit(std::iter::empty());self.retire_submission(index);
         }
     }
-    pub fn log_storage(&self){let presentation_bytes:u64=self.movie.iter().chain(self.bezel.iter().map(|v|&v.0)).map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();let targets:u64=self.targets.values().map(|t|u64::from(t.width)*u64::from(t.height)*6).sum();let legacy:u64=self.targets.values().map(|t|u64::from(t.source[0])*u64::from(t.source[1])*6).sum();let textures:u64=self.textures.values().map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();rbo_diagnostics::line(format_args!("RBO_RENDER memory requested_target_bytes={targets} equivalent_legacy_target_bytes={legacy} requested_texture_bytes={textures} presentation_texture_bytes={presentation_bytes} targets={} textures={} native_wide={} render={}x{} note=allocation_sizes_not_resident_vram",self.targets.len(),self.textures.len(),self.presentation.wide,self.presentation.size[0],self.presentation.size[1]));}
+    pub fn log_storage(&self){let presentation_bytes:u64=self.movie.iter().chain(self.bezel.iter().map(|v|&v.0)).chain(self.online_frame.iter().map(|v|&v.0)).map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();let targets:u64=self.targets.values().map(|t|u64::from(t.width)*u64::from(t.height)*6).sum();let legacy:u64=self.targets.values().map(|t|u64::from(t.source[0])*u64::from(t.source[1])*6).sum();let textures:u64=self.textures.values().map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();rbo_diagnostics::line(format_args!("RBO_RENDER memory requested_target_bytes={targets} equivalent_legacy_target_bytes={legacy} requested_texture_bytes={textures} presentation_texture_bytes={presentation_bytes} targets={} textures={} native_wide={} render={}x{} note=allocation_sizes_not_resident_vram",self.targets.len(),self.textures.len(),self.presentation.wide,self.presentation.size[0],self.presentation.size[1]));}
     pub fn retained_frame_storage(&self)->u64{self.frame_vertices.as_ref().map_or(0,|v|v.1)+self.frame_uniforms.as_ref().map_or(0,|v|v.1)}
 
 
@@ -189,6 +190,34 @@ impl Renderer {
         self.finish_frame();
         result
     }
+    /// Copy only a complete confirmed source frame. Repeated presentations
+    /// never flush partial source work or advance the guest.
+    pub fn capture_online_frame(&mut self, id: u32) -> Result<()> {
+        self.flush()?;
+        let target = self.targets.get(&id).ok_or("Online presentation target missing")?.clone();
+        let extent = target.image.size();
+        if self.online_frame.as_ref().is_none_or(|(texture, _, _)| texture._image.size() != extent) {
+            let image = image(&self.device, extent.width, extent.height, wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC);
+            self.online_frame = Some((Arc::new(Texture { view: image.create_view(&Default::default()), _image: image }), target.source, self.scene));
+        }
+        let (texture, source, scene) = self.online_frame.as_mut().unwrap();
+        *source = target.source;
+        *scene = self.scene;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(target.image.as_image_copy(), texture._image.as_image_copy(), extent);
+        let submission = self.queue.submit([encoder.finish()]);
+        self.retire_submission(submission);
+        self.finish_frame();
+        Ok(())
+    }
+
+    pub fn present_online_frame(&mut self, width: u32, height: u32) -> Result<bool> {
+        let Some((texture, source, scene)) = self.online_frame.clone() else { return Ok(false); };
+        let output = self.presentation.output(source, [width, height], scene);
+        self.present_view(&texture.view, width, height, output, !crate::presentation::Presentation::playable(scene))
+    }
+
     pub fn bezel(&mut self,w:u32,h:u32,rgba:&[u8])->Result<()>{
         let image=self.owned_image(w,h,rgba)?;self.bezel=Some((image,[w,h]));Ok(())
     }
@@ -375,7 +404,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         }
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
-                label: Some("RBO-Native Vulkan"),
+                label: Some("RBO-Rebuilt Vulkan"),
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
             },
@@ -476,7 +505,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         state[23] = 4;
         state[25] = 8;
         Ok(Self {
-            presentation:Default::default(),scene:None,camera:[0.,0.],resampled_copies:0,movie:None,bezel:None,
+            presentation:Default::default(),scene:None,camera:[0.,0.],resampled_copies:0,movie:None,online_frame:None,bezel:None,
             instance,
             adapter,
             device,
@@ -544,6 +573,8 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             height,
             present_mode: if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
                 wgpu::PresentMode::Immediate
+            } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+                wgpu::PresentMode::Mailbox
             } else {
                 wgpu::PresentMode::Fifo
             },
@@ -552,6 +583,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             view_formats: vec![],
         };
         surface.configure(&self.device, &config);
+        rbo_diagnostics::line(format_args!("RBO_RENDER Vulkan present_mode={:?}", config.present_mode));
         self.config = Some(config);
         self.surface = Some(surface);
         self.log_storage();
@@ -1342,5 +1374,36 @@ mod margin_tests {
             r.draw_anchored_presentation(&hud,Some(0),None,Some(4./3.)).unwrap();
             let n=r.commands.len();let(Command::Draw{vertices:a,..},Command::Draw{vertices:b,..})=(&r.commands[n-2],&r.commands[n-1])else{panic!()};assert_eq!(a,b);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod online_presentation_tests {
+    use super::*;
+
+    #[test]
+    fn cached_online_frame_is_immutable_until_next_confirmed_capture() {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.target(1, 32, 32).unwrap();
+        renderer.clear(3, 0xff123456).unwrap();
+        renderer.capture_online_frame(1).unwrap();
+        let cached = renderer.online_frame.as_ref().unwrap().0.clone();
+        renderer.clear(3, 0xffabcdef).unwrap();
+        renderer.flush().unwrap();
+        renderer.ensure_target(2, 32, 32).unwrap();
+        renderer.flush().unwrap();
+        let copy_cached = |renderer: &mut Renderer| {
+            let mut encoder = renderer.device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_texture(cached._image.as_image_copy(),
+                renderer.targets[&2].image.as_image_copy(), cached._image.size());
+            let submission = renderer.queue.submit([encoder.finish()]);
+            renderer.retire_submission(submission);
+            renderer.readback(2).unwrap()
+        };
+        assert!(copy_cached(&mut renderer).chunks_exact(4).all(|pixel| pixel == [0x12,0x34,0x56,255]));
+        renderer.capture_online_frame(1).unwrap();
+        assert!(Arc::ptr_eq(&cached, &renderer.online_frame.as_ref().unwrap().0));
+        assert!(copy_cached(&mut renderer).chunks_exact(4).all(|pixel| pixel == [0xab,0xcd,0xef,255]));
     }
 }

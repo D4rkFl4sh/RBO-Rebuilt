@@ -6,6 +6,134 @@ use windows_sys::Win32::{
     Foundation::FreeLibrary,
     System::LibraryLoader::{GetProcAddress, LoadLibraryExA, LOAD_LIBRARY_SEARCH_SYSTEM32},
 };
+// Launcher bindings use Windows joystick slots 0..15 and XInput slots 16..19.
+// Mirror RboKeyCapture.Poll. Only poll slots actually assigned by the player.
+#[link(name = "winmm")]
+unsafe extern "system" {
+    fn joyGetPosEx(id: u32, info: *mut u32) -> u32;
+}
+
+fn pad_bits(slot: usize) -> u64 {
+    if slot >= 16 {
+        type Read = unsafe extern "system" fn(u32, *mut u32) -> u32;
+        static READ: std::sync::OnceLock<Option<Read>> = std::sync::OnceLock::new();
+        // SAFETY: resolve the system DLL only and retain it for process lifetime.
+        let Some(read) = READ.get_or_init(|| unsafe {
+            let module = LoadLibraryExA(c"xinput1_4.dll".as_ptr().cast(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if module.is_null() { return None; }
+            GetProcAddress(module, c"XInputGetState".as_ptr().cast())
+                .map(|f| std::mem::transmute::<_, Read>(f))
+        }) else { return 0 };
+        let mut x = [0u32; 4];
+        // SAFETY: XINPUT_STATE is 16 bytes, DWORD aligned.
+        if unsafe { read((slot - 16) as u32, x.as_mut_ptr()) } != 0 { return 0; }
+        let mut bits = u64::from(x[1] & 0xffff);
+        for i in 0..2 {
+            if (x[1] >> (16 + 8*i)) & 255 > 100 { bits |= 1 << (16+i); }
+        }
+        for i in 0..4 {
+            let v = (x[2+i/2] >> (16*(i%2))) as i16;
+            if v.unsigned_abs() > 18000 { bits |= 1 << (32+2*i+usize::from(v>0)); }
+        }
+        return bits;
+    }
+    let mut j = [0u32; 13];
+    j[0] = 52;
+    j[1] = 255;
+    // SAFETY: JOYINFOEX consists of 13 DWORDs with size and flags initialized.
+    if unsafe { joyGetPosEx(slot as u32, j.as_mut_ptr()) } != 0 { return 0; }
+    let mut bits = u64::from(j[8]);
+    for (i, &v) in j[2..8].iter().enumerate() {
+        if !(14768..=50768).contains(&v) { bits |= 1 << (32+2*i+usize::from(v>32768)); }
+    }
+    if j[10] < 36000 {
+        let d = ((j[10]+2250)/4500)%8;
+        bits |= 1 << (44+d/2);
+        if d%2 != 0 { bits |= 1 << (44+(d/2+1)%4); }
+    }
+    bits
+}
+
+// A controller API exposes state, not a physical switch timestamp. Measure
+// the host read and delivery cost, and report the preceding poll interval
+// as the observation window for newly pressed mapped controls.
+#[derive(Clone, Copy, Default)]
+struct PadObservation {
+    mapped: u64,
+    sampled: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static PAD_OBSERVATIONS: std::cell::RefCell<[PadObservation; 20]> =
+        std::cell::RefCell::new([PadObservation::default(); 20]);
+}
+
+fn apply_pads(keys: &mut [u8]) {
+    static MAP: std::sync::OnceLock<Vec<(usize, usize, u32)>> = std::sync::OnceLock::new();
+    let bindings = MAP.get_or_init(|| {
+        std::env::var("RBO_PAD_MAP").unwrap_or_default().split(',').take(24).filter_map(|s| {
+            let mut fields = s.split(':');
+            let scan: usize = fields.next()?.parse().ok()?;
+            let slot: usize = fields.next()?.parse().ok()?;
+            let bit: u32 = fields.next()?.parse().ok()?;
+            ((232..256).contains(&scan) && slot < 20 && bit < 48 && fields.next().is_none())
+                .then_some((scan, slot, bit))
+        }).collect()
+    });
+    static DIAGNOSTICS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let diagnostics = *DIAGNOSTICS.get_or_init(|| {
+        let enabled = std::env::var_os("RBO_INPUT_DIAGNOSTICS").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        if enabled {
+            rbo_diagnostics::line(format_args!(
+                "RBO_INPUT controller_latency={} measurement=host_poll_to_guest_reply physical_timestamp=unavailable",
+                if bindings.is_empty() { "no_mapped_controller" } else { "enabled" }
+            ));
+        }
+        enabled
+    });
+    if bindings.is_empty() { return; }
+    let mut states = [None; 20];
+    let mut observations = [None; 20];
+    let mut mapped = [0u64; 20];
+    for &(scan, slot, bit) in bindings {
+        let bits = *states[slot].get_or_insert_with(|| {
+            if !diagnostics { return pad_bits(slot); }
+            let started = std::time::Instant::now();
+            let state = pad_bits(slot);
+            observations[slot] = Some((started, std::time::Instant::now()));
+            state
+        });
+        if bits & (1 << bit) != 0 {
+            keys[scan] |= 0x80;
+            mapped[slot] |= 1 << bit;
+        }
+    }
+    if diagnostics {
+        let ready = std::time::Instant::now();
+        PAD_OBSERVATIONS.with(|previous| {
+            let mut previous = previous.borrow_mut();
+            for (slot, observation) in observations.iter().enumerate() {
+                let Some((started, sampled)) = *observation else { continue };
+                let prior = &mut previous[slot];
+                let pressed = mapped[slot] & !prior.mapped;
+                if let Some(last) = prior.sampled {
+                    if pressed != 0 {
+                        rbo_diagnostics::line(format_args!(
+                            "RBO_INPUT controller_press_count={} api_read_ms={:.3} observed_to_guest_reply_ms={:.3} poll_window_ms={:.3}",
+                            pressed.count_ones(),
+                            sampled.duration_since(started).as_secs_f64() * 1000.0,
+                            ready.duration_since(sampled).as_secs_f64() * 1000.0,
+                            sampled.duration_since(last).as_secs_f64() * 1000.0
+                        ));
+                    }
+                }
+                *prior = PadObservation { mapped: mapped[slot], sampled: Some(sampled) };
+            }
+        });
+    }
+}
+
 #[repr(C)]
 struct Guid {
     first: u32,
@@ -103,6 +231,7 @@ impl PreparedFormat {
     }
 }
 struct Device {
+    keyboard: bool,
     pointer: usize,
     formats: Vec<PreparedFormat>,
     acquired: bool,
@@ -153,6 +282,59 @@ impl InputObjects {
         counts
     }
 }
+/// The launcher maps modern controllers onto DirectInput keyboard scan
+/// codes. Capture player one's original configured bindings once, outside
+/// the shared game state; sample the native device without writing guest RAM.
+pub(super) struct OnlineInput {
+    keyboard: u32,
+    bindings: Vec<(usize, u16)>,
+}
+
+impl OnlineInput {
+    pub(super) fn prepare(session: &Session) -> Result<Self> {
+        let machine = session.machine.try_borrow_mut()?;
+        let base = machine.memory.read32(0xd7bff8)?;
+        let mut bindings = Vec::with_capacity(14);
+        for index in 0..14u32 {
+            match machine.memory.read32(base + index * 4)? {
+                0 => {}
+                1 => {
+                    let scan = machine.memory.read32(base + 0x70 + index * 4)?;
+                    let mask = machine.memory.read32(base + 0xe0 + index * 4)?;
+                    if scan >= 256 || mask == 0 || mask & !0x3fff != 0 {
+                        return Err("Invalid original player-one binding".into());
+                    }
+                    bindings.push((scan as usize, mask as u16));
+                }
+                _ => return Err("Online pilot requires launcher keyboard/controller bindings".into()),
+            }
+        }
+        drop(machine);
+        let keyboard = session.objects.borrow().input.devices.iter()
+            .find(|(_, device)| device.keyboard && device.data_size == Some(256))
+            .map(|(&id, _)| id).ok_or("Original keyboard device unavailable")?;
+        Ok(Self { keyboard, bindings })
+    }
+
+    pub(super) fn sample(&self, session: &Session) -> Result<u16> {
+        if !session.focused.get() { return Ok(0); }
+        let request = Request::GetInputDeviceState {
+            object: self.keyboard, destination: 0, initial: vec![0; 256],
+        };
+        let mut reply = invoke(session, &request)?;
+        if (reply.value as i32) < 0 {
+            let acquired = invoke(session, &Request::AcquireInputDevice { object: self.keyboard })?;
+            if (acquired.value as i32) < 0 { return Ok(0); }
+            reply = invoke(session, &request)?;
+            if (reply.value as i32) < 0 { return Ok(0); }
+        }
+        let keys = &reply.writes.first().ok_or("Missing keyboard state")?.bytes;
+        Ok(self.bindings.iter().fold(0, |held, &(scan, mask)| {
+            if keys[scan] & 0x80 != 0 { held | mask } else { held }
+        }))
+    }
+}
+
 pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
     match *request {
         Request::DirectInputCreate8 {
@@ -373,6 +555,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 session.objects.borrow_mut().input.devices.insert(
                     object,
                     Device {
+                        keyboard: guid == com32::GUID_KEYBOARD,
                         pointer: native as usize,
                         formats: vec![],
                         acquired: false,
@@ -469,6 +652,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 return Err("State does not match accepted input format".into());
             }
             let pointer = device.pointer;
+            let keyboard = device.keyboard;
             drop(objects);
             // DWORD-aligned owned buffer initialized from guest: preserve native
             // partial/unchanged output on failure rather than inventing zeroes.
@@ -487,7 +671,10 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                     words.as_mut_ptr().cast(),
                 )
             };
-            let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect();
+            let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+            if keyboard && result >= 0 && bytes.len() == 256 {
+                apply_pads(&mut bytes);
+            }
             Ok(Reply::with_bytes(result as u32, destination, bytes))
         }
         Request::SetInputDataFormat {
@@ -837,6 +1024,7 @@ mod callback_tests {
             application: true,
             deadline: None,
             manual_menu: false,
+            windowed_placement: Cell::new(None),
             manual_closed: std::cell::Cell::new(false),
             focused: std::cell::Cell::new(true),
             objects: RefCell::new(Default::default()),

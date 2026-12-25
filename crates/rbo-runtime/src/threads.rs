@@ -7,7 +7,10 @@ use crate::{
     services::Reply,
     Flow, Machine, Result,
 };
-const RETURN: u32 = 0xffffffe0;
+pub(crate) const RETURN: u32 = 0xffffffe0;
+#[cfg(feature = "online-experiment")]
+#[path = "rollback_process.rs"]
+pub mod rollback;
 #[derive(serde::Serialize)]
 pub struct ContextSnapshot {
     pub registers: [u32; 8],
@@ -16,6 +19,7 @@ pub struct ContextSnapshot {
     pub fs: u32,
     pub control: u16,
 }
+#[derive(Clone)]
 pub struct Context {
     regs: [u32; 8],
     flags: u32,
@@ -60,6 +64,19 @@ impl Context {
         }
         Ok(delta / 0x2000)
     }
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn update_snapshot_hash(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+        for value in self.regs { hash.update(value.to_le_bytes()); }
+        for value in [self.flags, self.pc, self.fs] { hash.update(value.to_le_bytes()); }
+        self.fpu.update_snapshot_hash(hash);
+    }
+
+    #[cfg(feature = "online-experiment")]
+    pub(crate) fn matches_pending(&self, pending: &PendingService) -> bool {
+        pending.guest_location() == (self.pc,self.regs[4])
+    }
+
     pub fn result(&self) -> u32 {
         self.regs[0]
     }
@@ -128,7 +145,11 @@ impl Process {
         Ok(context)
     }
     pub fn advance(&self, context: &mut Context) -> Result<Suspension> {
-        self.with_context(context, |m| m.advance_slice(self.dispatch, RETURN, 1))
+        self.advance_owned(context, 1)
+    }
+
+    pub(crate) fn advance_owned(&self, context: &mut Context, actions: u64) -> Result<Suspension> {
+        self.with_context(context, |m| m.advance_slice(self.dispatch, RETURN, actions))
     }
     // A worker slice must not leave its CPU installed for the resident/UI
     // context. Only CPU state is restored: shared memory/allocator/budget and

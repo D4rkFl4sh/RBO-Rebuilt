@@ -391,7 +391,7 @@ pub fn sum_products32(control: u16, values: &[[u32; 2]]) -> Option<(u32, u16)> {
 /// 0040F7B5. All three ordered products use a single environment.
 /// FCOMP sees extended Z even though its binary32 copy has been stored.
 pub fn vertex_rows32(
-    control: u16, rows: &[[[u32; 2]; 3]; 3], translation: u32, threshold: u32,
+    control: u16, precision_sticky: bool, rows: &[[[u32; 2]; 3]; 3], translation: u32, threshold: u32,
 ) -> Option<([u32; 3], u16)> {
     let e = threshold >> 23 & 255;
     if control & 63 != 63 || control & 0x300 == 0x100 || e == 255
@@ -412,7 +412,7 @@ pub fn vertex_rows32(
                 core::arch::asm!("fnsave [{p}]", p=in(reg) saved.0.as_mut_ptr(), options(nostack,preserves_flags));
             } else if previous.is_none() {
                 core::arch::asm!("fninit", options(nostack,preserves_flags));
-            } else {
+            } else if !precision_sticky {
                 core::arch::asm!("fnclex", options(nostack,preserves_flags));
             }
             if !batched || previous != Some(control) {
@@ -439,7 +439,50 @@ pub fn vertex_rows32(
                 core::arch::asm!("frstor [{p}]", p=in(reg) saved.0.as_ptr(), options(nostack,preserves_flags));
             }
         }
-        Some((output, status & 0x453f))
+        // Bounded normal products and normal comparison operands can only
+        // raise precision; other physical sticky bits belong to earlier kernels.
+        Some((output, (status & 0x4520) | if precision_sticky { 0x20 } else { 0 }))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    { None }
+}
+
+/// Exact source reciprocal, retaining the guest precision and rounding for
+/// both the division and the final binary32 store. Exceptional inputs use
+/// the scalar path in the caller.
+pub fn reciprocal_depth32(control: u16, depth: u32) -> Option<(u32, u16)> {
+    if control & 0x3f != 0x3f || control & 0x300 == 0x100
+        || !(97..=143).contains(&(depth >> 23 & 255)) { return None; }
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[repr(C, align(16))]
+        struct Environment([u8; 128]);
+        let mut saved = Environment([0; 128]);
+        let mut output = 0u32;
+        let status: u16;
+        let (batched, previous) = batch::prepare(control);
+        // SAFETY: masked finite operands, balanced x87 stack, local buffers.
+        // The surrounding compiled slice or the local save restores the host.
+        unsafe {
+            if batched {
+                if previous.is_none() {
+                    core::arch::asm!("fninit", "fldcw [{control}]", control=in(reg)&control, options(nostack,preserves_flags));
+                } else {
+                    core::arch::asm!("fnclex", options(nostack,preserves_flags));
+                    if previous != Some(control) {
+                        core::arch::asm!("fldcw [{control}]", control=in(reg)&control, options(nostack,preserves_flags));
+                    }
+                }
+                core::arch::asm!("fld1", "fdiv dword ptr [{depth}]", "fstp dword ptr [{output}]", "fnstsw ax",
+                    depth=in(reg)&depth, output=in(reg)&mut output, out("ax")status, options(nostack,preserves_flags));
+            } else {
+                core::arch::asm!("fnsave [{save}]", "fldcw [{control}]", "fld1", "fdiv dword ptr [{depth}]",
+                    "fstp dword ptr [{output}]", "fnstsw ax", "frstor [{save}]", save=in(reg)saved.0.as_mut_ptr(),
+                    control=in(reg)&control, depth=in(reg)&depth, output=in(reg)&mut output, out("ax")status,
+                    options(nostack,preserves_flags));
+            }
+        }
+        Some((output, status & 0x23f))
     }
     #[cfg(not(target_arch = "x86_64"))]
     { None }
@@ -710,6 +753,54 @@ const fn affine_column<const N: usize, const T: usize, P: MatrixPlan<N, T>>() ->
     true
 }
 
+// When an exact positive-zero identity is one operand, every result has
+// exactly one surviving term. Validate the source plan at compile time.
+const fn identity_mapping<const N: usize, const T: usize, P: MatrixPlan<N, T>>(
+    identity_right: bool,
+) -> Option<[u8; N]> {
+    let Some(plan) = P::FIXED else { return None; };
+    let mut mapping = [0; N];
+    let mut row = 0;
+    while row < N {
+        let mut hits = 0;
+        let mut term = 0;
+        while term < T {
+            let pair = plan[row][term];
+            if (pair[0] < 16) == (pair[1] < 16) { return None; }
+            let (left, right) = if pair[0] < 16 { (pair[0], pair[1]) } else { (pair[1], pair[0]) };
+            let (identity, other) = if identity_right { (right - 16, left) } else { (left, right) };
+            if identity >= 16 || other >= 32 { return None; }
+            if identity % 5 == 0 && identity / 5 < T as u8 {
+                mapping[row] = other;
+                hits += 1;
+            }
+            term += 1;
+        }
+        if hits != 1 { return None; }
+        row += 1;
+    }
+    Some(mapping)
+}
+
+#[inline(always)]
+fn identity_product<const N: usize, const T: usize, P: MatrixPlan<N, T>>(
+    control: u16, precision_sticky: bool, input: &[u32; 32],
+) -> Option<([u32; N], u16)> {
+    if control & 0xc00 == 0x400 { return None; }
+    const ONE: u32 = 0x3f800000;
+    let mut identity = [0; 16];
+    for i in 0..T { identity[i * 5] = ONE; }
+    let mapping = if input[0] == ONE && input[..16] == identity {
+        const { identity_mapping::<N, T, P>(false) }?
+    } else if input[16] == ONE && input[16..] == identity {
+        const { identity_mapping::<N, T, P>(true) }?
+    } else { return None; };
+    let result = mapping.map(|i| input[usize::from(i)]);
+    // Reject negative zero: the surrounding zero terms can change its sign.
+    if result.contains(&0x80000000) { return None; }
+    Some((result, if precision_sticky { 0x20 } else { 0 }))
+}
+
 /// Use fixed byte offsets when the checked AOT order is known at compile time.
 #[inline(always)]
 pub fn matrix_product_rows32<const ROWS: usize, const TERMS: usize, P: MatrixPlan<ROWS, TERMS>>(
@@ -729,6 +820,9 @@ pub fn matrix_product_rows32<const ROWS: usize, const TERMS: usize, P: MatrixPla
     if let Some(fixed) = P::FIXED {
         if matches!((ROWS, TERMS), (9, 3) | (16, 4)) && fixed == *plan.indices() {
             if !const { valid_fixed::<ROWS, TERMS, P>() } { return None; }
+            if let Some(result) = identity_product::<ROWS, TERMS, P>(control, precision_sticky, input) {
+                return Some(result);
+            }
             return run_products::<ROWS, TERMS, P>(control, precision_sticky, Operands::Direct(input));
         }
     }
@@ -966,6 +1060,76 @@ mod tests {
         }
         compare!(9, 3);
         compare!(16, 4);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn identity_matrix_matches_ordered_products() {
+        macro_rules! compare {
+            ($n:literal,$t:literal) => {{
+                type Order = [[[u8;2];$t];$n];
+                const PLAN:Order = {
+                    let mut p=[[[0;2];$t];$n];let mut i=0;
+                    while i<$n {let mut j=0;while j<$t {
+                        p[i][j]=[(i%$t+4*j) as u8,(16+i/$t*4+j) as u8];j+=1;
+                    } i+=1;}p
+                };
+                struct Fixed;
+                impl MatrixPlan<$n,$t> for Fixed {
+                    const FIXED:Option<Order>=Some(PLAN);
+                    fn indices(&self)->&Order{&PLAN}
+                }
+                for right in [false,true] {for pc in [0x7f,0x27f,0x37f] {for rc in [0,0x400,0x800,0xc00] {for sticky in [false,true] {
+                    let control=pc|rc;
+                    let mut input=[0u32;32];let identity=if right {16}else{0};let other=16-identity;
+                    for i in 0..$t {input[identity+5*i]=0x3f800000;}
+                    for i in 0..16 {input[other+i]=if i%5==0 {0}else{((i as f32-7.0)*0.25).to_bits()};}
+                    let expected=matrix_product_rows32(control,sticky,&input,&PLAN).unwrap();
+                    assert_eq!(matrix_product_rows32(control,sticky,&input,&Fixed),Some(expected));
+                    if rc!=0x400 {assert_eq!(identity_product::<$n,$t,Fixed>(control,sticky,&input),Some(expected));}
+                }}}}
+            }};
+        }
+        compare!(9,3);compare!(16,4);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "isolated CPU timing"]
+    fn bench_identity_and_vertex() {
+        use std::hint::black_box;
+        type Order = [[[u8;2];4];16];
+        const PLAN:Order = {
+            let mut p=[[[0;2];4];16];let mut i=0;
+            while i<16 {let mut j=0;while j<4 {
+                p[i][j]=[(i%4+4*j) as u8,(16+i/4*4+j) as u8];j+=1;
+            }i+=1;}p
+        };
+        struct Fixed;
+        impl MatrixPlan<16,4> for Fixed {
+            const FIXED:Option<Order>=Some(PLAN);
+            fn indices(&self)->&Order{&PLAN}
+        }
+        let mut input=[0u32;32];
+        for i in 0..4 {input[5*i]=0x3f800000;}
+        for i in 16..32 {input[i]=((i as f32-20.0)*0.125).to_bits();}
+        let rows=[[[0x3f812345,0x3f912345];3];3];
+        for fast in [false,true,true,false] {
+            let start=std::time::Instant::now();
+            compiled_slice(|| for _ in 0..200_000 {
+                let data=black_box(&input);
+                let value=if fast {matrix_product_rows32(0x37f,true,data,&Fixed)} else if data.iter().fold(true,|valid,&v| valid & bounded_product_operand(v)) {
+                    run_products::<16,4,Fixed>(0x37f,true,Operands::Direct(data))
+                } else {None};
+                black_box(value.unwrap());
+            });
+            eprintln!("identity fast={fast} ns={:.2}",start.elapsed().as_nanos() as f64/200_000.0);
+            let start=std::time::Instant::now();
+            compiled_slice(|| for _ in 0..200_000 {
+                black_box(vertex_rows32(0x37f,fast,black_box(&rows),0x3f000000,0x3f800000).unwrap());
+            });
+            eprintln!("vertex sticky={fast} ns={:.2}",start.elapsed().as_nanos() as f64/200_000.0);
+        }
     }
 
     #[cfg(target_arch = "x86_64")]

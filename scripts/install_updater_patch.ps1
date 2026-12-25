@@ -6,7 +6,7 @@ if(!$Destination){
     if(!(Test-Path -LiteralPath "$Destination/portable-package.json")){
         Add-Type -AssemblyName System.Windows.Forms
         $picker=New-Object Windows.Forms.FolderBrowserDialog
-        $picker.Description='Selecciona la carpeta Portable que contiene RBO-Native.exe'
+        $picker.Description='Selecciona la carpeta Portable que contiene RBO-Rebuilt.exe'
         $picker.ShowNewFolderButton=$false
         try{
             if($picker.ShowDialog() -ne 'OK'){return}

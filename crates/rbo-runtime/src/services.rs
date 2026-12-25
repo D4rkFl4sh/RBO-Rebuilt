@@ -97,8 +97,40 @@ impl TextureSnapshot {
     }
 }
 
+/// Owned local media bytes carried only by confirmed rollback commands.
+#[derive(Clone)]
+pub struct MediaPayload(pub std::sync::Arc<[u8]>);
+impl std::fmt::Debug for MediaPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MediaPayload").field(&self.0.len()).finish()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub enum Request {
+    OnlineProbe { hosting: bool },
+    #[serde(skip)]
+    OnlineTextureUpload { object: u32, pixels: MediaPayload },
+    #[serde(skip)]
+    OnlineTextureCreate { parent: u32, object: u32, descriptor: Vec<u8> },
+    #[serde(skip)]
+    OnlineTextureRelease { object: u32 },
+    #[serde(skip)]
+    OnlineSurfaceCreate { parent: u32, object: u32, descriptor: Vec<u8> },
+    #[serde(skip)]
+    OnlineSurfaceRelease { object: u32 },
+    #[serde(skip)]
+    OnlineSoundCreate { parent: u32, object: u32, flags:u32, pcm:crate::audio::PcmBuffer },
+    #[serde(skip)]
+    OnlineSoundRelease { object:u32 },
+    #[serde(skip)]
+    OnlineSoundDuplicate {parent:u32,source:u32,object:u32},
+    #[serde(skip)]
+    OnlineNotifyCreate { object:u32, sound:u32 },
+    #[serde(skip)]
+    OnlineNotifyRelease { object:u32 },
+    #[serde(skip)]
+    OnlineAudioWrite { object: u32, offset: u32, bytes: MediaPayload },
     CreatePrimarySoundBuffer {
         object: u32,
         destination: u32,
@@ -178,6 +210,7 @@ pub enum Request {
     SetCharacterAttributes {slot:u8,attributes:u32},
     DeleteCharacter {slot:u8},
     OpenReplayWrite {name:String},
+    OpenAreaRecordWrite,
     OpenGalleryWrite {name:String},
     OpenLocalRanking {
         truncate: bool,
@@ -786,6 +819,36 @@ pub fn format_two_strings(destination: u32, first: &[u8], second: &[u8]) -> Resu
     bytes.extend_from_slice(second);
     bytes.push(0);
     Ok(Reply::with_bytes(length as u32, destination, bytes))
+}
+
+/// Deterministic ASCII subset of SHLWAPI PathRenameExtensionA. The original
+/// API changes the string in place, with a MAX_PATH limit, and does not
+/// rename any file. On ASCII the last backslash or space resets the dot
+/// search; forward slash is not an extension delimiter in the native API.
+pub fn rename_ascii_path_extension(address: u32, path: &[u8], extension: &[u8]) -> Result<Reply> {
+    const MAX_PATH: usize = 260;
+    if path.len() >= MAX_PATH || extension.len() >= MAX_PATH
+        || path.contains(&0) || extension.contains(&0)
+        || !path.is_ascii() || !extension.is_ascii()
+    {
+        return Err("PathRenameExtensionA outside deterministic ASCII MAX_PATH contract".into());
+    }
+    let mut end = path.len();
+    for (index, &byte) in path.iter().enumerate() {
+        match byte {
+            b'.' => end = index,
+            b'\\' | b' ' => end = path.len(),
+            _ => {}
+        }
+    }
+    if end + extension.len() >= MAX_PATH {
+        return Ok(Reply::value(0));
+    }
+    let mut bytes = Vec::with_capacity(end + extension.len() + 1);
+    bytes.extend_from_slice(&path[..end]);
+    bytes.extend_from_slice(extension);
+    bytes.push(0);
+    Ok(Reply::with_bytes(1, address, bytes))
 }
 
 /// Source4356A0 exact wsprintf %s resource path, bytes preserved as ANSI.
@@ -2596,6 +2659,9 @@ pub fn import_request(
                     if let Some(slot)=crate::character_saves::slot(text) {return Ok((Request::OpenCharacterWrite{slot},28));}
                     if let Some(name)=crate::replay_saves::name(text){return Ok((Request::OpenReplayWrite{name},28));}
                     if let Some(name)=crate::gallery_saves::name(text){return Ok((Request::OpenGalleryWrite{name},28));}
+                }
+                if crate::replay_saves::is_area_record_path(&path) {
+                    return Ok((Request::OpenAreaRecordWrite, 28));
                 }
                 if path.eq_ignore_ascii_case(b".\\Data\\SaveData\\KeyConfig.cdt") {
                     return Ok((Request::OpenKeyConfigWrite, 28));

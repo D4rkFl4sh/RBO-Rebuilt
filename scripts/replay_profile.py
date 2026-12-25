@@ -103,7 +103,7 @@ def commit(config,profile,interrupted=False):
 def prepare(config,profile,history):
  config=directory(config);profile=directory(profile);history=directory(history);known=index(profile);latest={}
  for run in history.iterdir():
-  if run.name==config.parent.name or run.is_symlink():continue
+  if run.name==config.parent.name or run.is_symlink() or (run/'secondary-session.flag').is_file():continue
   folder=run/'configuration'
   if not folder.is_dir():continue
   directory(folder)

@@ -11,6 +11,7 @@ pub(super) struct Texture {
     last_upload: Option<(u32, String)>,
 }
 impl Texture {
+    pub(super) fn has_lock(&self) -> bool { self.locked.is_some() }
     pub(super) fn release_owned(&mut self) -> u32 {
         if self.pointer == 0 {
             return 0;

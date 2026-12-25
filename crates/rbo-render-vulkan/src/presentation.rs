@@ -4,12 +4,14 @@ use crate::Result;
 pub struct Presentation {
     pub wide: bool,
     pub size: [u32; 2],
+    keep_aspect_ratio: bool,
 }
 impl Default for Presentation {
     fn default() -> Self {
         Self {
             wide: false,
             size: [640, 480],
+            keep_aspect_ratio: true,
         }
     }
 }
@@ -21,7 +23,11 @@ impl Presentation {
         if wide && size[0] * 9 != size[1] * 16 {
             return Err("Native16:9 requires a supported16:9 resolution".into());
         }
-        Ok(Self { wide, size })
+        Ok(Self { wide, size, keep_aspect_ratio: true })
+    }
+    pub fn with_aspect_ratio(mut self, enabled: bool) -> Self {
+        self.keep_aspect_ratio = enabled;
+        self
     }
     pub fn applies(self, source: [u32; 2]) -> bool {
         self.wide && source == [640, 480]
@@ -246,9 +252,9 @@ impl Presentation {
         let [w, h] = size;
         let wide = self.applies(source);
         let legacy = source == [640, 480] && !Self::playable(scene);
-        let ratio = if wide {
+        let ratio = if self.keep_aspect_ratio && wide {
             [16u64, 9]
-        } else if legacy {
+        } else if self.keep_aspect_ratio && source == [640, 480] {
             [4, 3]
         } else {
             [u64::from(w), u64::from(h)]
@@ -385,6 +391,24 @@ mod tests {
         assert_eq!(p.copy_rect([640,480],[640,480],[10,20,30,60],[40,80]).unwrap(),([20,30,60,90],[80,120]));
         assert!(Presentation::new(false,[0,0]).is_err());
     }
+    #[test]
+    fn aspect_ratio_fits_the_live_client_or_stretches_when_disabled() {
+        let standard = Presentation::new(false, [1280, 960]).unwrap();
+        let wide = Presentation::new(true, [1280, 720]).unwrap();
+        for (p, client, expected) in [
+            (standard, [1600, 900], [200, 0, 1200, 900]),
+            (standard, [800, 1000], [0, 200, 800, 600]),
+            (wide, [1600, 1200], [0, 150, 1600, 900]),
+            (wide, [800, 450], [0, 0, 800, 450]),
+        ] {
+            assert_eq!(p.output([640, 480], client, Some(0)).1, expected);
+            assert_eq!(
+                p.with_aspect_ratio(false).output([640, 480], client, Some(0)).1,
+                [0, 0, client[0], client[1]],
+            );
+        }
+    }
+
     #[test]
     fn native_four_by_three_capture_returns_original_logical_pixels() {
         let p=Presentation::new(false,[1280,960]).unwrap();let mut pixels=vec![0;1280*960*4];

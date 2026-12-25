@@ -88,3 +88,35 @@ sha2 packages and the Windows system CNG provider through windows-sys
 locally in the Portable and any redistributable installers are separate
 distribution decisions. Audit the matching vendor redistribution terms
 and whether each binary actually needs the component before packaging.
+
+## Experimental GGRS rollback adapter
+
+GGRS 0.11.1 is an optional Rust runtime dependency enabled by the
+`online-experiment` feature. The Windows host opts into that feature for
+the title's isolated direct-IP connection test. bincode and getrandom
+are used by its bounded message transport and session token creation.
+It is resolved through Cargo with pinned versions and checksums in Cargo.lock.
+No dependency source is distributed by this change. The notices below and the
+upstream package license files are retained for future distribution review.
+The varinteger package identifies MIT in its README and metadata but provides
+no full license text; its original README is retained.
+
+| Crate | Version | Upstream license expression | Upstream |
+|---|---|---|---|
+| anyhow | 1.0.105 | `MIT OR Apache-2.0` | [source](https://github.com/dtolnay/anyhow) |
+| bincode | 1.3.3 | `MIT` | [source](https://github.com/servo/bincode) |
+| bitfield-rle | 0.2.1 | `MIT OR Apache-2.0` | [source](https://github.com/datrs/bitfield-rle) |
+| getrandom | 0.2.17 | `MIT OR Apache-2.0` | [source](https://github.com/rust-random/getrandom) |
+| ggrs | 0.11.1 | `MIT OR Apache-2.0` | [source](https://github.com/gschup/ggrs) |
+| instant | 0.1.13 | `BSD-3-Clause` | [source](https://github.com/sebcrozet/instant) |
+| ppv-lite86 | 0.2.21 | `MIT OR Apache-2.0` | [source](https://github.com/cryptocorrosion/cryptocorrosion) |
+| rand | 0.8.8 | `MIT OR Apache-2.0` | [source](https://github.com/rust-random/rand) |
+| rand_chacha | 0.3.1 | `MIT OR Apache-2.0` | [source](https://github.com/rust-random/rand) |
+| rand_core | 0.6.4 | `MIT OR Apache-2.0` | [source](https://github.com/rust-random/rand) |
+| tracing | 0.1.45 | `MIT` | [source](https://github.com/tokio-rs/tracing) |
+| tracing-attributes | 0.1.32 | `MIT` | [source](https://github.com/tokio-rs/tracing) |
+| tracing-core | 0.1.37 | `MIT` | [source](https://github.com/tokio-rs/tracing) |
+| varinteger | 1.0.6 | `MIT` | [source](https://github.com/mafintosh/varinteger-rs) |
+| wasi | 0.11.1+wasi-snapshot-preview1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | [source](https://github.com/bytecodealliance/wasi) |
+| zerocopy | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` | [source](https://github.com/google/zerocopy) |
+| zerocopy-derive | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` | [source](https://github.com/google/zerocopy) |
