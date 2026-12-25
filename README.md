@@ -41,7 +41,7 @@ If you would like to support the maintainer, you can do so on [Ko-fi](https://ko
 
 ## Download
 
-There is **no public download**. Invited testers receive a Portable package privately and can check for updates in the app. A supported copy of the original game is required.
+Check [GitHub Releases](https://github.com/D4rkFl4sh/RBO-Rebuilt/releases) for public Windows setup packages. Setup recompiles the game locally from your own supported copy of Ragnarok Battle Offline. The same public release page serves testers and other users. Keep your existing UserData when moving to a new local installation.
 
 ## Screenshots
 
@@ -61,8 +61,9 @@ There is **no public download**. Invited testers receive a Portable package priv
 - **Graphics** — Vulkan, Direct3D 11 and legacy Direct3D 9. OpenGL is a future target.
 - **Timing** — simulation targets 120 updates per second independently of rendering after the opening.
 - **Performance** — parallel resource decoding, faster paths for animation math and optional frame-time diagnostics. Loading and combat performance still vary by PC.
-- **Input** — configurable keyboard controls. Controller support and the original local multiplayer experience still need end-to-end verification.
-- **Game content** — the base campaign is playable. Support for all three expansions is a future goal.
+- **Input** — configurable keyboard controls. Controller support and the original local multiplayer experience are available. Controller compatibility still varies by device.
+- **Game content** — only the base game is currently supported. The three expansions are unavailable.
+- **Online** — experimental peer-to-peer co-op with rollback. Lobby connection and character exchange have worked across PCs. A startup synchronization mismatch can prevent entry into the tavern. Online gameplay and progression across PCs still need validation.
 
 ## Status
 
