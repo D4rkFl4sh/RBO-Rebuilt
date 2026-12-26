@@ -15,6 +15,7 @@
   <a href="#features">Features</a> ·
   <a href="#status">Status</a> ·
   <a href="#credits--acknowledgements">Credits</a>
+  <a href="#Support">Support</a>
 </p>
 
 <p align="center">
