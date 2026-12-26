@@ -15,6 +15,7 @@
   <a href="#features">Features</a> ·
   <a href="#status">Status</a> ·
   <a href="#faq">FAQ</a> ·
+  <a href="#support-me-on-ko-fi">Support me on Ko-fi</a> ·
   <a href="#credits--acknowledgements">Credits</a>
 </p>
 
@@ -35,10 +36,6 @@
 > [!WARNING]
 > **Work in Progress**<br>
 > A maintainer has completed the base campaign through the credits. This development build still has crashes, graphics issues and performance drops. Back up your saves before testing.
-
-## Support
-
-If you would like to support the maintainer, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
 
 ## Download
 
@@ -139,6 +136,10 @@ I'm working on synchronizing the game across PCs so each player can bring a char
 5. Enter your RBO-Rebuilt version and the steps to reproduce the problem. Include the stage, area, or menu if relevant. Review `logs.zip` for personal information before attaching it to the public issue.
 
 The **Performance report** form also includes an optional field for your CPU, GPU, and RAM.
+
+## Support me on Ko-fi
+
+If you'd like to support RBO-Rebuilt, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
 
 ## Credits & Acknowledgements
 
