@@ -130,6 +130,16 @@ When I started working on the recompilation, the base game had serious performan
 
 I'm working on synchronizing the game across PCs so each player can bring a character from their own local save. Rollback netcode is implemented, but multiplayer tests showed that synchronization and rollback still need work before online play is reliable.
 
+### How do I report a bug or a performance problem?
+
+1. Open **Settings** in the launcher and enable diagnostic logs.
+2. Reproduce the problem, then close the game so the launcher can finish saving the logs.
+3. Open the folder where RBO-Rebuilt is installed. Inside it, open **UserData** and find **logs.zip**. The full relative path is `UserData/logs.zip`.
+4. Open [GitHub Issues](https://github.com/D4rkFl4sh/RBO-Rebuilt/issues/new/choose) and choose **Bug report** for crashes, visual glitches, or unexpected behavior, or **Performance report** for low FPS or APS, stuttering, or slow loading.
+5. Enter your RBO-Rebuilt version and the steps to reproduce the problem. Include the stage, area, or menu if relevant. Review `logs.zip` for personal information before attaching it to the public issue.
+
+The **Performance report** form also includes an optional field for your CPU, GPU, and RAM.
+
 ## Credits & Acknowledgements
 
 Thanks to French-Bread and the original creators of *Ragnarok Battle Offline* for the game this project aims to preserve.
