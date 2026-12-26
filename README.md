@@ -152,7 +152,7 @@ Two Rust projects informed the technical approach. These credits acknowledge res
 
 ## Documentation
 
-[Architecture](docs/architecture/OVERVIEW.md) · [Project Specification](docs/PROJECT_SPECIFICATION.md) · [Development Roadmap](docs/development/PROJECT_PHASES.md) · [Changelog](CHANGELOG.md) · [Compatibility Matrix](docs/compatibility/COMPATIBILITY_MATRIX.md) · [Content Policy](docs/legal/CONTENT_POLICY.md) · [License](LICENSE)
+[Architecture](docs/architecture/OVERVIEW.md) · [Project Specification](docs/PROJECT_SPECIFICATION.md) · [Development Roadmap](docs/development/PROJECT_PHASES.md) · [Changelog](https://github.com/D4rkFl4sh/RBO-Rebuilt/releases) · [Compatibility Matrix](docs/compatibility/COMPATIBILITY_MATRIX.md) · [Content Policy](docs/legal/CONTENT_POLICY.md) · [License](LICENSE)
 
 ## License
 
