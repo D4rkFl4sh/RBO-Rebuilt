@@ -22,6 +22,59 @@ function Get-PlainFolder($path){
 function Is-WithIn($path,$parent){
  $path -ieq $parent -or $path.StartsWith($parent.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)
 }
+function Install-VerifiedFiles($staging,$destination){
+ $prefix=$staging.TrimEnd('\')+'\'
+ $directories=@(Get-ChildItem -LiteralPath $staging -Directory -Recurse -Force |
+  Sort-Object {$_.FullName.Length})
+ $files=@(Get-ChildItem -LiteralPath $staging -File -Recurse -Force |
+  Sort-Object @{Expression={$_.Name -eq 'portable-package.json'}})
+ foreach($directory in $directories){
+  $relative=$directory.FullName.Substring($prefix.Length)
+  $existing=Get-Item -LiteralPath (Join-Path $destination $relative) -Force -ErrorAction SilentlyContinue
+  if($existing -and ($existing -isnot [IO.DirectoryInfo] -or
+     ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))){
+   throw "Installation path conflicts with an existing item: $relative"
+  }
+ }
+ $toInstall=@(foreach($file in $files){
+  $relative=$file.FullName.Substring($prefix.Length)
+  $target=Join-Path $destination $relative
+  $existing=Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+  if($existing){
+   if($relative.StartsWith('UserData\',[StringComparison]::OrdinalIgnoreCase) -and
+      $existing -is [IO.FileInfo] -and !($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
+   throw "Installation would overwrite an existing file: $relative"
+  }
+  [pscustomobject]@{source=$file.FullName;target=$target}
+ })
+ $created=[Collections.Generic.List[string]]::new()
+ $moved=[Collections.Generic.List[string]]::new()
+ try{
+  foreach($directory in $directories){
+   $target=Join-Path $destination $directory.FullName.Substring($prefix.Length)
+   if(!(Test-Path -LiteralPath $target)){
+    New-Item -ItemType Directory -Path $target -ErrorAction Stop | Out-Null
+    $created.Add($target)
+   }
+   $null=Get-PlainFolder $target
+  }
+  foreach($file in $toInstall){
+   $null=Get-PlainFolder (Split-Path -Parent $file.target)
+   [IO.File]::Move($file.source,$file.target)
+   $moved.Add($file.target)
+  }
+ }catch{
+  for($i=$moved.Count-1;$i -ge 0;$i--){
+   [IO.File]::Delete($moved[$i])
+  }
+  for($i=$created.Count-1;$i -ge 0;$i--){
+   if(!@(Get-ChildItem -LiteralPath $created[$i] -Force).Count){
+    [IO.Directory]::Delete($created[$i],$false)
+   }
+  }
+  throw
+ }
+}
 $code=1
 $work=$null
 $createdWork=$false
@@ -58,9 +111,9 @@ try {
  $directDestination=$package.recompile_only -eq $true
  if($directDestination){
   $output=$selectedDestination
-  $parent=Split-Path -Parent $output
-  if(!$parent -or @(Get-ChildItem -LiteralPath $output -Force).Count -ne 0){
-   throw 'Select an empty installation folder.'
+  $parent=$output
+  if(Test-Path -LiteralPath (Join-Path $output 'portable-package.json')){
+   throw 'This folder already contains an RBO-Rebuilt installation. Use the installed launcher to check for updates.'
   }
  }else{
   $parent=$selectedDestination
@@ -153,7 +206,7 @@ try {
  }
  $files=@(foreach($entry in $package.files){
   if($openingSource -and $entry.category -eq 'prepared_movie'){continue}
-  if($entry.category -notin @('launcher','launcher_script','default_configuration','vc_runtime','game_data','prepared_movie','runtime_metadata','verification_script','notices')){continue}
+  if($entry.category -notin @('launcher','launcher_script','launcher_artwork','default_configuration','vc_runtime','game_data','prepared_movie','runtime_metadata','verification_script','notices')){continue}
   if($entry.category -eq 'game_data'){
    if(!$entry.path.StartsWith('GameData/',[StringComparison]::Ordinal)){throw 'Incompatible game data path.'}
    $source=Join-Path $original ($entry.path.Substring(9))
@@ -198,14 +251,8 @@ try {
  }
  Report 97 'Installing the verified build'
  if($directDestination){
-  # Only remove the verified empty destination, never an existing game or data.
   if((Get-PlainFolder $output) -ne $selectedDestination){throw 'Installation folder changed.'}
-  [IO.Directory]::Delete($output,$false)
-  try{[IO.Directory]::Move($install,$output)}
-  catch{
-   if(!(Test-Path -LiteralPath $output)){[void][IO.Directory]::CreateDirectory($output)}
-   throw
-  }
+  Install-VerifiedFiles $install $output
  }else{[IO.Directory]::Move($install,$output)}
  @{success=$true;output=$output;game_executed=$false}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
  $code=0

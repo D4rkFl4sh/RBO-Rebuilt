@@ -99,7 +99,7 @@ def portable_ui(root, include_tester_media=False):
     if ui.count(needle)!=1:raise ValueError('Launcher storage contract changed')
     ui=ui.replace(needle,"$store=Join-Path $root 'UserData'")
     start=ui.index('$results.Add_Click({');end=ui.index('$manage=New-Object',start)
-    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Logging is off.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path $root ([IO.File]::ReadAllText($p).Trim());if(!(Test-Path -LiteralPath $folder) -and (Test-Path -LiteralPath ($folder+'.zip') -PathType Leaf)){$folder+='.zip'};if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No logs at this location.'}}else{$status.Text='No completed session yet.'}})
+    ui=ui[:start]+'''$results.Add_Click({if(-not $logs.Checked){$status.Text='Logging is off.';return};$p=Join-Path (Get-PlayStore) 'last-result.path';if(Test-Path -LiteralPath $p){$folder=Join-Path (Get-PlayRoot) ([IO.File]::ReadAllText($p).Trim());if(!(Test-Path -LiteralPath $folder) -and (Test-Path -LiteralPath ($folder+'.zip') -PathType Leaf)){$folder+='.zip'};if(Test-Path -LiteralPath $folder){Start-Process explorer.exe -ArgumentList ('"'+$folder+'"')}else{$status.Text='No logs at this location.'}}else{$status.Text='No completed session yet.'}})
 '''+ui[end:]
     ui=ui.replace("$manage.Text='Builds'","$manage.Text='Check for Updates'").replace("'rbo_builder.ps1'","'tester_dialog.ps1'")
     if "tester_dialog.ps1" not in ui or "rbo_builder.ps1" in ui:raise ValueError("Portable launcher role mismatch")
@@ -119,13 +119,13 @@ def portable_ui(root, include_tester_media=False):
     after = '$lastCode=$gameProcess.ExitCode'
     if ui.count(before) != 1 or ui.count(after) != 1:
         raise ValueError('Launcher session hooks changed')
-    ui = ui.replace(before, """ $resultPointer=Join-Path $store 'last-result.path'
+    ui = ui.replace(before, """ $resultPointer=Join-Path (Get-PlayStore) 'last-result.path'
  $script:previousResult=''
  try {
   if(Test-Path -LiteralPath $resultPointer -PathType Leaf){$script:previousResult=[IO.File]::ReadAllText($resultPointer).Trim()}
  } catch {$script:previousResult=$null}
 """ + before)
-    ui = ui.replace(after, after + "\n   if($logs.Checked -and $null -ne $script:previousResult){Complete-RboPortableResult $store $script:previousResult}")
+    ui = ui.replace(after, after + "\n   if($logs.Checked -and $null -ne $script:previousResult){Complete-RboPortableResult (Get-PlayStore) $script:previousResult}")
     if include_tester_media:
         marker = 'New-Item -ItemType Directory -Path $store -Force | Out-Null'
         if ui.count(marker) != 1:

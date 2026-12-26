@@ -2199,3 +2199,21 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 
 - Standalone releases declare game-only diagnostics. Release logs omit the hardware inventory, operating system version, GPU name, and adapter memory budgets.
 - Use the Bugs or Performance form to attach UserData/logs.zip. Hardware specifications are optional and appear only on the Performance form.
+
+## Standalone installation destination feedback
+
+- Check that the selected installation folder is empty before starting the standalone compilation worker. Keep the failure message in the launcher so the user can select another folder.
+- Guard timer cleanup when an asynchronous launcher request has already finished.
+
+## Install into a folder with existing files
+
+- The standalone launcher installs into the selected folder, preserving unrelated files and existing UserData. If a game file would overwrite an existing file, the installer reports the conflicting path.
+
+## Keep the standalone launcher responsive during recompilation
+
+- Poll compilation progress and completion from the main window without running a nested event loop.
+
+## Standalone launcher artwork and Play action
+
+- Package the nine supplied gallery images as launcher artwork and copy them into the installed launcher.
+- Enable Play in the same standalone launcher after recompilation and remember the selected installation for the next launch.

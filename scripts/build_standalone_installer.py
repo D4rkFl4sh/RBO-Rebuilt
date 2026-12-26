@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -13,7 +14,19 @@ import tomllib
 import os
 import zipfile
 
-from build_portable import portable_ui, is_english_patch_override
+from build_portable import portable_ui, is_english_patch_override, seed_gallery
+
+
+def release_changelog(markdown):
+    """Keep explicitly versioned release sections starting at 2.9.0."""
+    headings = list(re.finditer(r"(?m)^##[ \t]+([^\r\n]+)", markdown))
+    entries = []
+    for index, heading in enumerate(headings):
+        version = re.match(r"^\[?v?(\d+\.\d+\.\d+)\]?(?=\s|$)", heading[1])
+        if version and tuple(map(int, version[1].split("."))) >= (2, 9, 0):
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(markdown)
+            entries.append(markdown[heading.start():end].strip())
+    return "# Release changelog\n" + ("\n" + "\n\n".join(entries) + "\n" if entries else "")
 
 
 def record(name, data, category):
@@ -144,7 +157,12 @@ def main():
     content["scripts/run_current_test.ps1"] = (
         (root / "scripts/portable_runner.ps1").read_text(encoding="utf-8-sig").encode("utf-8-sig"),
         "launcher_script")
-    content["CHANGELOG.md"] = ((root / "docs/development/CHANGELOG.md").read_bytes(), "notices")
+    changelog = (root / "docs/development/CHANGELOG.md").read_text(encoding="utf-8-sig")
+    content["CHANGELOG.md"] = (release_changelog(changelog).encode("utf-8"), "notices")
+    def add_artwork(source, relative):
+        content["Artwork/" + Path(relative).name] = (source.read_bytes(), "launcher_artwork")
+
+    seed_gallery(root, add_artwork)
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         content[name] = ((root / name).read_bytes(), "notices")
     for name, (data, category) in content.items():

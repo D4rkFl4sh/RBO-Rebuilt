@@ -262,6 +262,25 @@ if($ValidateOnly){
 }
 $root=Split-Path -Parent $PSScriptRoot
 $store=Join-Path $root 'out/launcher'
+$installedGame=@{root=$null;version=$null}
+$findSetupInstallation={
+ param([string]$path,[string]$sourceHash)
+ if(!$path){return}
+ $manifestPath=Join-Path $path 'portable-package.json'
+ if(!(Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
+    !(Test-Path -LiteralPath (Join-Path $path 'scripts/run_current_test.ps1') -PathType Leaf) -or
+    !(Test-Path -LiteralPath (Join-Path $path 'Runtime/rbo-bounded-init.exe') -PathType Leaf)){return}
+ $candidate=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+ if($candidate.locally_recompiled -eq $true -and $candidate.source_sha256 -ceq $sourceHash){return $candidate}
+}
+function Get-PlayRoot {
+ if($installedGame.root){return $installedGame.root}
+ return $root
+}
+function Get-PlayStore {
+ if($installedGame.root){return (Join-Path $installedGame.root 'UserData')}
+ return $store
+}
 New-Item -ItemType Directory -Path $store -Force | Out-Null
 if(!$ValidateLayout){[void][RboWindowChrome]::SetCurrentProcessExplicitAppUserModelID('RBO.Rebuilt.Launcher')}
 function Get-RebuiltGameIcon([string]$imageFolder){
@@ -323,21 +342,34 @@ function Set-RebuiltWindowIcon([string]$originalExecutable){
  }catch{Write-Verbose $_.Exception.Message;$form.Icon=[Drawing.SystemIcons]::Application}
 }
 $settingsFile=Join-Path $store 'settings.json'
+$launcherPackagePath=Join-Path $root 'portable-package.json'
+$preferencesSource=$settingsFile
+if($env:RBO_STANDALONE_SETUP -eq '1' -and (Test-Path -LiteralPath $launcherPackagePath -PathType Leaf)){
+ try{
+  $setupPackage=Get-Content -LiteralPath $launcherPackagePath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $savedSetupPath=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/Setup/build-folders.json'
+  if($setupPackage.recompile_only -and (Test-Path -LiteralPath $savedSetupPath -PathType Leaf)){
+   $savedSetup=Get-Content -LiteralPath $savedSetupPath -Raw -Encoding UTF8 | ConvertFrom-Json
+   if(& $findSetupInstallation $savedSetup.destination $setupPackage.source_sha256){
+    $preferencesSource=Join-Path $savedSetup.destination 'UserData/settings.json'
+   }
+  }
+ }catch{Write-Verbose $_.Exception.Message}
+}
 $prefs=$null
 $preferencesRecovered=$false
-if(Test-Path -LiteralPath $settingsFile){
+if(Test-Path -LiteralPath $preferencesSource){
  try{
-  $prefs=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop
+  $prefs=Get-Content -LiteralPath $preferencesSource -Raw -Encoding UTF8|ConvertFrom-Json -ErrorAction Stop
   if($prefs -isnot [pscustomobject]){throw 'Settings invalida.'}
  }catch{
-  Copy-Item -LiteralPath $settingsFile -Destination ($settingsFile+'.invalid-'+[Guid]::NewGuid().ToString('N')) -ErrorAction Stop
+  Copy-Item -LiteralPath $preferencesSource -Destination ($preferencesSource+'.invalid-'+[Guid]::NewGuid().ToString('N')) -ErrorAction Stop
   $prefs=$null
   $preferencesRecovered=$true
  }
 }
 # A fresh standalone release starts with the requested settings. Existing
 # preferences and user changes made before compilation are retained.
-$launcherPackagePath=Join-Path $root 'portable-package.json'
 if(!$ValidateLayout -and (Test-Path -LiteralPath $launcherPackagePath -PathType Leaf)){
  # Older signed updates deliver the script, not a replacement .exe.
  # Keep the previous executable usable and create the new entry point only
@@ -368,6 +400,7 @@ if(!$prefs -and (Test-Path -LiteralPath $launcherPackagePath -PathType Leaf)){
 [Windows.Forms.Application]::EnableVisualStyles()
 $form=New-Object Windows.Forms.Form
 function Get-LauncherBuildVersion {
+    if($installedGame.version){return $installedGame.version}
     & (Join-Path $PSScriptRoot 'project_version.ps1') -SelectedBuild
 }
 function Refresh-LauncherVersion {
@@ -519,6 +552,8 @@ $logs=New-Object Windows.Forms.CheckBox;$logs.Text='Save diagnostic logs';$logs.
 $refreshApi={if($graphicsApi.SelectedIndex -eq 1){$nativeWide.Checked=$false;$windowMode.SelectedIndex=0;$nativeWide.Enabled=$false;$windowMode.Enabled=$false}else{$nativeWide.Enabled=$true;$windowMode.Enabled=$true}}
 $graphicsApi.Add_SelectedIndexChanged($refreshApi);& $refreshApi
 function SavePreferences {
+ param([switch]$SetupOnly)
+ $settingsFile=if($installedGame.root -and !$SetupOnly){Join-Path (Get-PlayStore) 'settings.json'}else{$settingsFile}
  $value=@{resolution=[string]$resolution.SelectedItem;controls=$playerBindings[0];controls_p2=$playerBindings[1];controls_p3=$playerBindings[2];volume_percent=[int]$audioSliders.Master.Value;sfx_volume=[int]$audioSliders.SFX.Value;music_volume=[int]$audioSliders.Music.Value;keep_aspect_ratio=[bool]$keepAspect.Checked;native_widescreen=[bool]$nativeWide.Checked;window_mode=$modeNames[$windowMode.SelectedIndex];pause_on_focus_loss=[bool]$pauseFocus.Checked;graphics_api=$apiNames[$graphicsApi.SelectedIndex];enable_logs=[bool]$logs.Checked}
  # Preserve independent fields that this version of the launcher does not edit.
  if($prefs){
@@ -657,7 +692,9 @@ $start.Add_Click({try{
   }
  }) -join ','
  $runner=Join-Path $PSScriptRoot 'run_current_test.ps1'
- $runnerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$runner+'"'),'-SettingsFile',('"'+$settingsFile+'"'))
+ if($installedGame.root){$runner=Join-Path $installedGame.root 'scripts/run_current_test.ps1'}
+ $gameSettings=Join-Path (Get-PlayStore) 'settings.json'
+ $runnerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$runner+'"'),'-SettingsFile',('"'+$gameSettings+'"'))
  if($secondary){$runnerArgs+='-SecondarySession'}
  $script:process=Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $runnerArgs -WindowStyle Hidden -PassThru
  $script:gameProcesses.Add($script:process)
@@ -948,6 +985,9 @@ if($portable -or $localBuilder){
  $cover.AccessibleName='Game artwork'
  $form.Controls.Add($cover)
  $galleryFolder=if($portable){Join-Path $store 'Gallery'}else{Join-Path $root ('Galer'+[char]0x00ed+'a')}
+ if($portable -and !(Test-Path -LiteralPath $galleryFolder -PathType Container)){
+  $galleryFolder=Join-Path $root 'Artwork'
+ }
  function Read-LauncherArtwork([string]$path){
   $source=[Drawing.Image]::FromFile($path)
   try{return [Drawing.Bitmap]::new($source)}finally{$source.Dispose()}
@@ -1070,14 +1110,36 @@ if($portable -or $localBuilder){
  }
  $recompile=New-Object Windows.Forms.Button
  $recompile.Text='Build'
- $releaseBuild=@{output=$null}
+ $setSetupPlayTarget={
+  param([string]$path)
+  $installedGame.root=$null
+  $installedGame.version=$null
+  $start.Enabled=$results.Enabled=$false
+  $candidate=& $findSetupInstallation $path $portableManifest.source_sha256
+  if($candidate){
+   $installedGame.root=$path
+   $installedGame.version=$candidate.product_version
+  }
+  $start.Enabled=$results.Enabled=[bool]$installedGame.root
+ }.GetNewClosure()
+ $onBuildComplete={
+  param($result)
+  if(!$result.success){
+   $status.Text=$result.message
+   if($result.job){$status.Text+=" Check build logs in $($result.job)."}
+   return
+  }
+  try{
+   & $setSetupPlayTarget $result.output
+   $status.Text=if($installedGame.root){'Build complete. Select Play to start the game.'}
+                else{'Build complete. The installation could not be opened from this launcher.'}
+  }catch{
+   $status.Text='Build complete. Could not enable Play. '+$_.Exception.Message
+  }
+ }.GetNewClosure()
  $recompile.Add_Click({
   if($script:process){$status.Text='Close the game before recompiling.';return}
   try{
-   if($releaseBuild.output){
-    Start-Process explorer.exe -ArgumentList ('"'+$releaseBuild.output+'"')
-    return
-   }
    if(!(Test-Path -LiteralPath $recompileScript -PathType Leaf)){
     $status.Text='Update this Portable to enable recompilation.'
     return
@@ -1087,18 +1149,11 @@ if($portable -or $localBuilder){
    if(!(Get-ExistingPickerFolder $destinationFolderField.Text)){
     $status.Text='Select an existing install location under Game folders.';return
    }
-   if($portableManifest.recompile_only){SavePreferences}
+   if($portableManifest.recompile_only){SavePreferences -SetupOnly}
    if($portableManifest.recompile_only -and $env:RBO_STANDALONE_SETUP -eq '1'){
     $status.Text='Recompiling your game...'
-    $result=& $recompileScript -OriginalExecutable $source -DestinationFolder $destinationFolderField.Text -OnProgress $reportBuildProgress -Inline
-    if($result.success){
-     $releaseBuild.output=$result.output
-     $recompile.Text='Open folder'
-     $status.Text='Build complete. Open folder to start the installed launcher.'
-    }else{
-     $status.Text=$result.message
-     if($result.job){$status.Text+=" Check build logs in $($result.job)."}
-    }
+    & $recompileScript -OriginalExecutable $source -DestinationFolder $destinationFolderField.Text -OnProgress $reportBuildProgress -OnComplete $onBuildComplete -Inline
+    return
    }else{
     & $recompileScript -OriginalExecutable $source -DestinationFolder $destinationFolderField.Text -OnProgress $reportBuildProgress -StartWhenReady
    }
@@ -1141,7 +1196,7 @@ if($portable -or $localBuilder){
  $results.Text='View Logs'
  $primary=[Drawing.Color]::FromArgb(30,91,153)
  $secondary=[Drawing.Color]::White
- $buttons=if($portableManifest.recompile_only){@($checkUpdates,$settings)}
+ $buttons=if($portableManifest.recompile_only){@($start,$checkUpdates,$settings,$results)}
           elseif($portableManifest.locally_recompiled){@($start,$checkUpdates,$settings,$results)}
           elseif($portable){@($start,$checkUpdates,$settings,$results)}
           else{@($start,$checkUpdates,$buildHistory,$settings,$results)}
@@ -1171,9 +1226,27 @@ if($portable -or $localBuilder){
  $newsTitle=Add-HomeLabel $news 'News & updates' 12 8 417 25
  $newsTitle.Font=[Drawing.Font]::new('Segoe UI',11,[Drawing.FontStyle]::Bold)
  $notesPath=if($portable){Join-Path $root 'CHANGELOG.md'}else{Join-Path $root 'docs/development/CHANGELOG.md'}
- $newsText=Add-HomeLabel $news 'No changelog available.' 12 39 417 54
+ $noNews=if($publicReleaseMode){'No release notes for version 2.9.0 or later.'}else{'No changelog available.'}
+ $newsText=Add-HomeLabel $news $noNews 12 39 417 54
  $newsState=@{text='';worker=$null;pending=$null}
+ $releaseNotesMinimum=[version]'2.9.0'
+ function Get-VersionedReleaseNotes([string]$markdown,[version]$minimum){
+  $headings=[regex]::Matches($markdown,'(?m)^##[ \t]+([^\r\n]+)')
+  for($i=0;$i -lt $headings.Count;$i++){
+   $heading=$headings[$i]
+   if($heading.Groups[1].Value -notmatch '^\[?v?(\d+\.\d+\.\d+)\]?(?=\s|$)'){continue}
+   $version=$null
+   if(![version]::TryParse($Matches[1],[ref]$version) -or $version -lt $minimum){continue}
+   $end=if($i+1 -lt $headings.Count){$headings[$i+1].Index}else{$markdown.Length}
+   [pscustomobject]@{version=$version;markdown=$markdown.Substring($heading.Index,$end-$heading.Index).Trim()}
+  }
+ }
  function Set-NewsContent([string]$title,[string]$notes){
+  if($publicReleaseMode -and !$title){
+   $sections=@(Get-VersionedReleaseNotes $notes $releaseNotesMinimum | Sort-Object version)
+   if(!$sections.Count){return}
+   $notes=$sections.markdown -join "`n`n"
+  }
   $newsState.text=$notes
   if(!$title){
    $entries=[regex]::Matches($notes,'(?m)^## (?<title>[^\r\n]+)')
@@ -1207,26 +1280,35 @@ if($portable -or $localBuilder){
  })
  $newsPoll=New-Object Windows.Forms.Timer
  $newsPoll.Interval=250
- $newsPoll.Add_Tick({
-  if(!$newsState.pending.IsCompleted){return}
-  $newsPoll.Stop()
+ $newsPoll.Add_Tick({param($sender,$eventArgs)
+  if(!$newsState.pending -or !$newsState.pending.IsCompleted){return}
+  $sender.Stop()
   try{
    $result=$newsState.worker.EndInvoke($newsState.pending) | Select-Object -First 1
    if($result -and $result.text){
     Set-NewsContent $result.title $result.text
-    $viewNotes.Enabled=$true
+    $viewNotes.Enabled=[bool]$newsState.text
    }
   }catch{Write-Verbose $_.Exception.Message}
-  finally{$newsState.worker.Dispose();$newsState.worker=$null;$newsState.pending=$null}
+  finally{
+   if($newsState.worker){$newsState.worker.Dispose()}
+   $newsState.worker=$null
+   $newsState.pending=$null
+  }
  })
  $form.Add_Shown({
   $newsState.worker=[PowerShell]::Create()
   [void]$newsState.worker.AddScript({
+   param([version]$minimum)
    try{
     $release=Invoke-RestMethod -Uri 'https://api.github.com/repos/D4rkFl4sh/RBO-Rebuilt/releases/latest' -UserAgent 'RBO-Rebuilt' -TimeoutSec 8 -ErrorAction Stop
     if(!$release.draft -and !$release.prerelease -and $release.body){
-     $title=if($release.name){$release.name}else{$release.tag_name}
-     return @{title=$title;text=$release.body}
+     $version=$null
+     if(!$minimum -or ($release.tag_name -cmatch '^v(\d+\.\d+\.\d+)$' -and
+        [version]::TryParse($Matches[1],[ref]$version) -and $version -ge $minimum)){
+      $title=if($release.name){$release.name}else{$release.tag_name}
+      return @{title=$title;text=$release.body}
+     }
     }
    }catch{}
    try{
@@ -1234,14 +1316,18 @@ if($portable -or $localBuilder){
     $body=[Text.Encoding]::UTF8.GetString($markdown.RawContentStream.ToArray())
     return @{title='';text=$body}
    }catch{}
-  }.ToString())
+  }.ToString()).AddArgument($(if($publicReleaseMode){$releaseNotesMinimum}))
   $newsState.pending=$newsState.worker.BeginInvoke()
   $newsPoll.Start()
  })
  $folders=New-HomePanel 482 505 456 140
  $foldersTitle=Add-HomeLabel $folders 'Game folders' 12 8 340 25
  $foldersTitle.Font=[Drawing.Font]::new('Segoe UI',11,[Drawing.FontStyle]::Bold)
- $folderFile=Join-Path $store 'build-folders.json'
+ $folderStore=if($portableManifest.recompile_only -and $env:RBO_STANDALONE_SETUP -eq '1'){
+  Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/Setup'
+ }else{$store}
+ [void][IO.Directory]::CreateDirectory($folderStore)
+ $folderFile=Join-Path $folderStore 'build-folders.json'
  $savedFolders=$null
  try{if(Test-Path -LiteralPath $folderFile -PathType Leaf){$savedFolders=Get-Content -LiteralPath $folderFile -Raw | ConvertFrom-Json}}catch{Write-Verbose $_.Exception.Message}
  function Get-ExistingPickerFolder([string]$path){
@@ -1294,6 +1380,9 @@ if($portable -or $localBuilder){
      Set-RebuiltWindowIcon $selected
      try{Set-OriginalGameArtwork $selected}catch{Write-Verbose $_.Exception.Message}
      $status.Text='Original executable selected.'
+    }elseif($portableManifest.recompile_only){
+     & $setSetupPlayTarget $selected
+     if($installedGame.root){$status.Text='Select Play to start the installed game.'}
     }
    }catch{$status.Text='Could not save the selection. '+$_.Exception.Message}
    finally{if($picker){$picker.Dispose()}}
@@ -1306,6 +1395,9 @@ if($portable -or $localBuilder){
  Set-LauncherButtonStyle $recompile ([Drawing.Color]::FromArgb(30,91,153)) ([Drawing.Color]::White)
  $folders.Controls.Add($recompile)
  $destinationFolderField=Add-FolderPicker 'Install location' 82 $(if($savedFolders.destination){$savedFolders.destination}else{$folderDefault})
+ if($portableManifest.recompile_only){
+  try{& $setSetupPlayTarget $destinationFolderField.Text}catch{Write-Verbose $_.Exception.Message}
+ }
  $buildPanel=New-HomePanel 20 657 918 45
  $buildPhase=Add-HomeLabel $buildPanel 'Ready to recompile' 10 11 296 24
  $buildBar=New-Object Windows.Forms.Panel
@@ -1314,6 +1406,7 @@ if($portable -or $localBuilder){
  $buildBar.BackColor=$buildPanel.BackColor
  $buildBar.Tag=0
  $buildBar.Add_Paint({param($sender,$paint)
+  if(!$sender.Parent){return}
   $paint.Graphics.Clear($sender.Parent.BackColor)
   $paint.Graphics.SmoothingMode='AntiAlias'
   $w=$sender.ClientSize.Width
@@ -1347,7 +1440,8 @@ if($portable -or $localBuilder){
   $buildEta.Text=if($eta){$eta -replace '^(Approx\. remaining: |Restan aprox\. )','ETA '}else{'ETA --'}
  }.GetNewClosure()
  $status.SetBounds(686,432,252,58)
- $status.Text=if($portableManifest.recompile_only){'Select your original game and a destination. Open the new Portable when it is ready.'}
+ $status.Text=if($installedGame.root){'Select Play to start the installed game.'}
+              elseif($portableManifest.recompile_only){'Select your original game and a destination, then select Build.'}
               elseif($preferencesRecovered){'A copy of the invalid settings was saved.'}
               elseif($portable){'Select Play to launch the game.'}
               else{'Ready to play.'}
@@ -1378,6 +1472,7 @@ if($portable -or $localBuilder){
  }
  foreach($panel in @($news,$folders,$buildPanel)){
   $panel.Add_Paint({param($sender,$paint)
+   if(!$sender.Parent){return}
    $paint.Graphics.Clear($sender.Parent.BackColor)
    Draw-HomeFrame $paint.Graphics 0 0 $sender.ClientSize.Width $sender.ClientSize.Height
   })
@@ -1448,7 +1543,10 @@ if($portable -or $localBuilder){
 
 try{
  if($ValidateLayout){
-  $expectedPrimary=if($portableManifest.recompile_only){$recompile}else{$start}
+  $expectedPrimary=$start
+  if($portableManifest.recompile_only -and $start.Enabled -ne [bool]$installedGame.root){
+   throw 'Play must reflect whether a verified installation is selected.'
+  }
   $expectsUpdate=$portable -and !$portableManifest.recompile_only -and !$portableManifest.locally_recompiled
   if($portable -and ($expectedPrimary.FindForm() -ne $form -or $resolution.FindForm() -ne $settingsForm -or
       ($expectsUpdate -and $manage.FindForm() -ne $form))){

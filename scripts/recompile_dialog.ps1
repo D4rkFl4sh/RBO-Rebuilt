@@ -1,5 +1,5 @@
 # Local developer recompilation dialog. Called from the launcher.
-param([string]$OriginalFolder,[string]$OriginalExecutable,[string]$DestinationFolder,[scriptblock]$OnProgress,[switch]$StartWhenReady,[switch]$Inline)
+param([string]$OriginalFolder,[string]$OriginalExecutable,[string]$DestinationFolder,[scriptblock]$OnProgress,[scriptblock]$OnComplete,[switch]$StartWhenReady,[switch]$Inline)
 $root=Split-Path -Parent $PSScriptRoot
 $portableBuild=Test-Path -LiteralPath (Join-Path $root 'portable-package.json') -PathType Leaf
 $standaloneSetup=$env:RBO_STANDALONE_SETUP -eq '1' -and $portableBuild
@@ -104,6 +104,7 @@ $buildStatus=Add-BuildLabel '' 18 (253+$offset) 614 61
 $openResult=Add-BuildButton 'Open folder' 18 (326+$offset) 124
 $openResult.Enabled=$false
 $state=@{}
+$finishInline=$null
 $clock=[Diagnostics.Stopwatch]::new()
 $timerBuild=New-Object Windows.Forms.Timer
 $timerBuild.Interval=500
@@ -156,7 +157,7 @@ $startBuild={
  }
 }
 $beginBuild.Add_Click($startBuild)
-$timerBuild.Add_Tick({
+$pollBuild={
  if(!$state.process){return}
  if(Test-Path -LiteralPath $state.log){
   $milestone=Select-String -LiteralPath $state.log -Pattern '^RBO_BUILD_PROGRESS[|]([0-9]{1,2})[|](.+)$' | Select-Object -Last 1
@@ -218,39 +219,50 @@ $timerBuild.Add_Tick({
  }
  $beginBuild.Enabled=$sourceButton.Enabled=$destinationButton.Enabled=$openResult.Enabled=$true
  if($showKit){$kitButton.Enabled=$checkTools.Enabled=$true}
- if($OnProgress){& $OnProgress $progress.Value $buildStatus.Text ''}
-})
+ try{
+  if($OnProgress){& $OnProgress $progress.Value $buildStatus.Text ''}
+ }finally{
+  if($finishInline){& $finishInline}
+ }
+}
 $buildDialog.Add_FormClosing({param($sender,$eventArgs)
  if($state.process){$eventArgs.Cancel=$true}
 })
+$asyncStarted=$false
 try{
  if($standaloneSetup -and $env:RBO_INSTALLER_VALIDATE -eq '1'){
   if($showKit -or $sourceButton.Text -ne 'Browse'){throw 'Standalone input contract failed.'}
   return
  }
  if($Inline){
-  if(!$standaloneSetup -or !$OriginalExecutable -or !$DestinationFolder -or !$form){
+  if(!$standaloneSetup -or !$OriginalExecutable -or !$DestinationFolder -or !$form -or !$OnComplete){
    throw 'Inline recompilation requires the standalone launcher and both paths.'
   }
-  # Reuse the existing worker and timer without displaying the auxiliary form.
-  $wasEnabled=$form.Enabled
-  $form.Enabled=$false
-  $preventClose={param($sender,$eventArgs) $eventArgs.Cancel=$true}
-  $form.Add_FormClosing($preventClose)
-  try{
-   & $startBuild
-   while($state.process){
-    [Windows.Forms.Application]::DoEvents()
-    Start-Sleep -Milliseconds 50
+  $owner=$form
+  $wasEnabled=$owner.Enabled
+  $preventClose=[Windows.Forms.FormClosingEventHandler]{param($sender,$eventArgs) $eventArgs.Cancel=$true}
+  $finishInline={
+   $result=[pscustomobject]@{success=[bool]$state.output;output=$state.output;message=$buildStatus.Text;job=$state.job}
+   try{
+    $owner.Remove_FormClosing($preventClose)
+    $owner.Enabled=$wasEnabled
+    & $OnComplete $result
+   }finally{
+    $timerBuild.Dispose()
+    $buildDialog.Dispose()
    }
-   return [pscustomobject]@{success=[bool]$state.output;output=$state.output;message=$buildStatus.Text;job=$state.job}
-  }finally{
-   $form.Remove_FormClosing($preventClose)
-   $form.Enabled=$wasEnabled
-  }
+  }.GetNewClosure()
+  # Keep the worker state and controls in the timer's own scope once this script returns.
+  $timerBuild.Add_Tick($pollBuild.GetNewClosure())
+  $owner.Add_FormClosing($preventClose)
+  $owner.Enabled=$false
+  & $startBuild
+  if($state.process){$asyncStarted=$true}else{& $finishInline}
+  return
  }
+ $timerBuild.Add_Tick($pollBuild)
  if($StartWhenReady -and $OriginalExecutable -and $DestinationFolder -and (!$showKit -or $kitField.Text)){
   $buildDialog.Add_Shown({$beginBuild.PerformClick()})
  }
  if($form){[void]$buildDialog.ShowDialog($form)}else{[void]$buildDialog.ShowDialog()}
-}finally{$timerBuild.Dispose();$buildDialog.Dispose()}
+}finally{if(!$asyncStarted -and !$finishInline){$timerBuild.Dispose();$buildDialog.Dispose()}}
