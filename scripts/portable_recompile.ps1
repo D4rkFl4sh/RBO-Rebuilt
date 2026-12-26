@@ -23,7 +23,7 @@ function Get-PlainFolder($path){
 function Is-WithIn($path,$parent){
  $path -ieq $parent -or $path.StartsWith($parent.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)
 }
-function Install-VerifiedFiles($staging,$destination,$previous,$backup){
+function Install-VerifiedFiles($staging,$destination,[bool]$updateExisting,$backup){
  $prefix=$staging.TrimEnd('\')+'\'
  $directories=@(Get-ChildItem -LiteralPath $staging -Directory -Recurse -Force |
   Sort-Object {$_.FullName.Length})
@@ -37,8 +37,6 @@ function Install-VerifiedFiles($staging,$destination,$previous,$backup){
    throw "Installation path conflicts with an existing item: $relative"
   }
  }
- $managed=@{}
- if($previous){foreach($entry in $previous.files){$managed[$entry.path.Replace('/','\')]=$entry.sha256}}
  $toInstall=@(foreach($file in $files){
   $relative=$file.FullName.Substring($prefix.Length)
   $target=Join-Path $destination $relative
@@ -46,15 +44,12 @@ function Install-VerifiedFiles($staging,$destination,$previous,$backup){
   if($existing){
    if($relative.StartsWith('UserData\',[StringComparison]::OrdinalIgnoreCase) -and
       $existing -is [IO.FileInfo] -and !($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
-   if(!$previous -or $existing -isnot [IO.FileInfo] -or
+   if(!$updateExisting -or $existing -isnot [IO.FileInfo] -or
       ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)){
     throw "Installation would overwrite an existing file: $relative"
    }
    $currentHash=Sha256 $target
-   if($relative -ine 'portable-package.json' -and $currentHash -cne $managed[$relative]){
-    throw "Update would overwrite an unmanaged or modified file: $relative"
-   }
-   if($currentHash -ceq (Sha256 $file.FullName)){continue}
+   if($currentHash -ieq (Sha256 $file.FullName)){continue}
   }
   [pscustomobject]@{source=$file.FullName;target=$target;hash=$(if($existing){$currentHash});relative=$relative}
  })
@@ -298,7 +293,7 @@ try {
  if($directDestination){
   if((Get-PlainFolder $output) -ne $selectedDestination){throw 'Installation folder changed.'}
   if($UpdateExisting -and (Sha256 $installedManifest) -cne $installedHash){throw 'The installed version changed during the update.'}
-  Install-VerifiedFiles $install $output $previous (Join-Path $work 'update-backup')
+  Install-VerifiedFiles $install $output ([bool]$UpdateExisting) (Join-Path $work 'update-backup')
  }else{[IO.Directory]::Move($install,$output)}
  @{success=$true;output=$output;game_executed=$false}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
  $code=0

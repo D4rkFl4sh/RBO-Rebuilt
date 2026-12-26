@@ -372,24 +372,43 @@ if(Test-Path -LiteralPath $preferencesSource){
   $preferencesRecovered=$true
  }
 }
-# A fresh standalone release starts with the requested settings. Existing
-# preferences and user changes made before compilation are retained.
-if(!$ValidateLayout -and (Test-Path -LiteralPath $launcherPackagePath -PathType Leaf)){
- # Older signed updates deliver the script, not a replacement .exe.
- # Keep the previous executable usable and create the new entry point only
- # when its original bytes match the installed inventory.
- $legacyExe=Join-Path $root 'RBO-Native.exe'
- $rebuiltExe=Join-Path $root 'RBO-Rebuilt.exe'
- if((Test-Path -LiteralPath $legacyExe -PathType Leaf) -and !(Test-Path -LiteralPath $rebuiltExe)){
-  try{
-   $installedPackage=Get-Content -LiteralPath $launcherPackagePath -Raw -Encoding UTF8 | ConvertFrom-Json
-   $legacyEntry=$installedPackage.files | Where-Object {$_.path -ceq 'RBO-Native.exe'} | Select-Object -First 1
-   if($legacyEntry -and (Get-FileHash -LiteralPath $legacyExe -Algorithm SHA256).Hash -eq $legacyEntry.sha256){
-    [IO.File]::Copy($legacyExe,$rebuiltExe,$false)
-   }
-  }catch{Write-Verbose $_.Exception.Message}
- }
+function Register-RboLegacyLauncher([string]$portableRoot){
+ $manifest=Join-Path $portableRoot 'portable-package.json'
+ if(!(Test-Path -LiteralPath $manifest -PathType Leaf)){return}
+ $manifestHash=(Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+ $package=Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+ if($package.schema_version -ne 1 -or $package.recompile_only -or
+    @($package.files | Where-Object {$_.path -ieq 'RBO-Rebuilt.exe'}).Count){return}
+ $legacy=@($package.files | Where-Object {$_.path -ieq 'RBO-Native.exe' -and $_.category -ceq 'launcher'})
+ if($legacy.Count -ne 1 -or $legacy[0].sha256 -notmatch '^[a-f0-9]{64}$'){return}
+ $original=Get-Item -LiteralPath (Join-Path $portableRoot 'RBO-Native.exe') -Force -ErrorAction SilentlyContinue
+ if($original -isnot [IO.FileInfo] -or ($original.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $original.Length -ne $legacy[0].bytes -or
+    (Get-FileHash -LiteralPath $original.FullName -Algorithm SHA256).Hash -ine $legacy[0].sha256){return}
+ $alias=Join-Path $portableRoot 'RBO-Rebuilt.exe'
+ if(!(Test-Path -LiteralPath $alias)){[IO.File]::Copy($original.FullName,$alias,$false)}
+ $item=Get-Item -LiteralPath $alias -Force
+ if($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $item.Length -ne $original.Length -or
+    (Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash -ine $legacy[0].sha256){return}
+
+ # The published v0.2.91 installer recognizes files registered in this inventory.
+ $package.files=@($package.files)+@([pscustomobject]@{
+  path='RBO-Rebuilt.exe';category='launcher';bytes=$item.Length;sha256=$legacy[0].sha256
+ })
+ $pending=$manifest+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+ try{
+  [IO.File]::WriteAllText($pending,($package | ConvertTo-Json -Depth 20),[Text.UTF8Encoding]::new($false))
+  if((Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -cne $manifestHash){
+   throw 'The Portable inventory changed while preparing the launcher update.'
+  }
+  [IO.File]::Replace($pending,$manifest,[NullString]::Value)
+ }finally{[IO.File]::Delete($pending)}
 }
+if(!$ValidateLayout){
+ try{Register-RboLegacyLauncher $root}catch{Write-Verbose $_.Exception.Message}
+}
+# A fresh standalone release starts with the requested settings.
 if(!$prefs -and (Test-Path -LiteralPath $launcherPackagePath -PathType Leaf)){
  $launcherPackage=Get-Content -LiteralPath $launcherPackagePath -Raw -Encoding UTF8 | ConvertFrom-Json
  if($launcherPackage.recompile_only -or $launcherPackage.locally_recompiled){
@@ -717,6 +736,7 @@ $downloadPoll.Interval=400
 function Start-PublicUpdateDownload {
  if($publicDownload.pending){return}
  $publicDownload.target=Get-PlayRoot
+ Register-RboLegacyLauncher $publicDownload.target
  $publicDownload.original=$originalGameField.Text
  if(!$publicDownload.original){
   $savedPath=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/Setup/build-folders.json'

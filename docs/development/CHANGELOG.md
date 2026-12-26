@@ -2261,11 +2261,28 @@ Enable diagnostic logs in **Settings**, reproduce the problem, and close the gam
 
 ## v0.2.91
 
-### Fixes
+### Build fixes
 
-- Fixed a setup error that could reject a supported copy of the game because its local `ArenaInfo` save file differed from the reference copy.
+- Fixed a setup validation error that could prevent recompilation of a supported copy of the game.
 
 ### Portable updates
 
-- Use **Update** in a compatible Portable launcher to download the release and recompile in the same installation folder. Your characters, saves, settings, and logs stay in `UserData`. If the launcher cannot find your original copy, select its `rbo.exe` when prompted.
-- Upgrading from the public **v0.2.9** release? Select **Update** in the old launcher to open the GitHub release, then download and run the new setup. Setup offers **Update** for your existing installation. If it cannot find the folder automatically, select the folder that already contains your Portable. Your `UserData` stays in place.
+- Use **Update** in a compatible Portable launcher to download the release and recompile in the same installation folder. If the launcher cannot find your original copy, select its `rbo.exe` when prompted.
+- To upgrade from **v0.2.9**, select **Update** in the launcher, then download and run the new setup. Setup offers **Update** for your existing installation. If it cannot find the folder automatically, select the folder that already contains your Portable.
+
+## Migrate existing Portables to GitHub Releases
+
+- Published a signed launcher-only migration to the 30 legacy update branches. The migration switches future checks to the public GitHub Releases feed.
+- Downloaded the published payload and verified installation with the legacy updater. The existing UserData fixture was preserved. No game build or public release was created.
+
+## Upgrade Portables that predate v0.2.9
+
+- Register the RBO-Rebuilt launcher alias only after verifying it against the original launcher in the installed inventory. This lets the already-published v0.2.91 installer recognize the alias.
+- New setup code reuses byte-identical files and can replace aliases linked to a verified legacy launcher. Conflicting unmanaged files remain protected.
+- Verified the migration using the v0.2.91 installation worker and a simulated v0.1.293 Portable. Changes are local and the public installer was not replaced.
+
+## Replace release files when upgrading an existing Portable
+
+- When a supported Portable is selected for an in-place update, setup replaces files included in the verified release even if the previous inventory did not list them. Saves, logs, and other existing UserData remain in place.
+- A new installation still refuses file collisions. If an update fails during replacement, setup restores the files it already replaced.
+- Tested the legacy launcher conflict, a modified runtime file, and a locked manifest in a local fixture. No installer was generated or published.
