@@ -261,8 +261,10 @@ if($ValidateOnly){
  Write-Output 'Key mapping and volume validated; boolean preferences validated without forms, player or game.';return
 }
 $root=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'product_version_order.ps1')
 $store=Join-Path $root 'out/launcher'
 $installedGame=@{root=$null;version=$null}
+$setupUpdateTarget=if($env:RBO_STANDALONE_SETUP -eq '1'){$env:RBO_UPDATE_TARGET}
 $findSetupInstallation={
  param([string]$path,[string]$sourceHash)
  if(!$path){return}
@@ -271,7 +273,9 @@ $findSetupInstallation={
     !(Test-Path -LiteralPath (Join-Path $path 'scripts/run_current_test.ps1') -PathType Leaf) -or
     !(Test-Path -LiteralPath (Join-Path $path 'Runtime/rbo-bounded-init.exe') -PathType Leaf)){return}
  $candidate=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
- if($candidate.locally_recompiled -eq $true -and $candidate.source_sha256 -ceq $sourceHash){return $candidate}
+ if($candidate.schema_version -eq 1 -and !$candidate.recompile_only -and $candidate.runtime_sha256 -and
+    ($candidate.locally_recompiled -eq $true -or $candidate.personal_copy -eq $true) -and
+    $candidate.source_sha256 -ceq $sourceHash){return $candidate}
 }
 function Get-PlayRoot {
  if($installedGame.root){return $installedGame.root}
@@ -606,13 +610,18 @@ $openUpdateOrBuilder={
   if($script:process){throw 'Wait for the game to exit.'}
   if($portable){
    if($previewedUpdate.available){
-    Start-Process ('https://github.com/D4rkFl4sh/RBO-Rebuilt/releases/tag/v'+$previewedUpdate.available)
+    if(!$previewedUpdate.asset -or !$previewedUpdate.asset.inPlace -or
+       ($portableManifest.recompile_only -and !$installedGame.root)){
+     Start-Process ('https://github.com/D4rkFl4sh/RBO-Rebuilt/releases/tag/v'+$previewedUpdate.available)
+    }else{
+     Start-PublicUpdateDownload
+    }
    }else{[void](Start-AutomaticUpdateCheck -Manual)}
    return
   }
   & $manageScript
   Refresh-LauncherVersion
-  if($previewedUpdate.available -and [version](Get-LauncherBuildVersion) -ge [version]$previewedUpdate.available){
+  if($previewedUpdate.available -and (Get-RboVersionOrderKey (Get-LauncherBuildVersion)) -ge (Get-RboVersionOrderKey $previewedUpdate.available)){
    Set-PrimaryAction $null
   }
  }catch{[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt')}
@@ -701,12 +710,75 @@ $start.Add_Click({try{
  $start.Text='Play';$start.Enabled=$true;$save.Enabled=$false;$manage.Enabled=$false
  $status.Text="$($script:gameProcesses.Count) game instance(s) running. Additional instances use isolated test saves."
 }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt')|Out-Null}})
-$previewedUpdate=@{available=$null;worker=$null;pending=$null;manual=$false;manualAvailable=$false}
+$previewedUpdate=@{available=$null;asset=$null;worker=$null;pending=$null;manual=$false;manualAvailable=$false}
+$publicDownload=@{worker=$null;pending=$null;target=$null;original=$null}
+$downloadPoll=New-Object Windows.Forms.Timer
+$downloadPoll.Interval=400
+function Start-PublicUpdateDownload {
+ if($publicDownload.pending){return}
+ $publicDownload.target=Get-PlayRoot
+ $publicDownload.original=$originalGameField.Text
+ if(!$publicDownload.original){
+  $savedPath=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/Setup/build-folders.json'
+  if(Test-Path -LiteralPath $savedPath -PathType Leaf){
+   try{
+    $savedSetup=Get-Content -LiteralPath $savedPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($savedSetup.destination -ieq $publicDownload.target){$publicDownload.original=$savedSetup.original}
+   }catch{Write-Verbose $_.Exception.Message}
+  }
+ }
+ $asset=$previewedUpdate.asset
+ $publicDownload.worker=[PowerShell]::Create()
+ try{
+  [void]$publicDownload.worker.AddCommand((Join-Path $PSScriptRoot 'public_update.ps1')).
+   AddParameter('Version',$asset.version).AddParameter('Size',$asset.size).AddParameter('Digest',$asset.digest)
+  $publicDownload.pending=$publicDownload.worker.BeginInvoke()
+  $start.Enabled=$checkUpdates.Enabled=$recompile.Enabled=$false
+  $status.Text="Downloading version $($asset.version)..."
+  & $reportBuildProgress 0 'Downloading the verified update' 'Calculating...'
+  $downloadPoll.Start()
+ }catch{
+  $publicDownload.worker.Dispose()
+  $publicDownload.worker=$null
+  $publicDownload.pending=$null
+  throw
+ }
+}
+$downloadPoll.Add_Tick({param($sender,$eventArgs)
+ if(!$publicDownload.pending -or !$publicDownload.pending.IsCompleted){return}
+ $sender.Stop()
+ $launched=$false
+ try{
+  $paths=@($publicDownload.worker.EndInvoke($publicDownload.pending))
+  if($publicDownload.worker.HadErrors -or $paths.Count -ne 1){throw 'Could not download and verify the update.'}
+  $priorTarget=$env:RBO_UPDATE_TARGET
+  $priorOriginal=$env:RBO_UPDATE_ORIGINAL
+  try{
+   $env:RBO_UPDATE_TARGET=$publicDownload.target
+   $env:RBO_UPDATE_ORIGINAL=$publicDownload.original
+   Start-Process -FilePath ([string]$paths[0])
+   $launched=$true
+  }finally{
+   $env:RBO_UPDATE_TARGET=$priorTarget
+   $env:RBO_UPDATE_ORIGINAL=$priorOriginal
+  }
+ }catch{
+  $status.Text=$_.Exception.Message
+  & $reportBuildProgress 0 'Update stopped' ''
+ }finally{
+  $publicDownload.worker.Dispose()
+  $publicDownload.worker=$null
+  $publicDownload.pending=$null
+  $start.Enabled=$checkUpdates.Enabled=$recompile.Enabled=$true
+ }
+ if($launched){$form.Close()}
+})
 $updatePoll=New-Object Windows.Forms.Timer
 $updatePoll.Interval=400
 function Set-PrimaryAction([string]$AvailableVersion,[switch]$Manual){
  $hadUpdate=[bool]$previewedUpdate.available
  $previewedUpdate.available=$AvailableVersion
+ if(!$AvailableVersion){$previewedUpdate.asset=$null}
  $start.Text=if($AvailableVersion -and !$script:process){'Update'}else{'Play'}
  if($Manual -and $AvailableVersion){$previewedUpdate.manualAvailable=$true}
  if(!$AvailableVersion){$previewedUpdate.manualAvailable=$false}
@@ -722,8 +794,11 @@ $updatePoll.Add_Tick({
  try {
   $remote=@($previewedUpdate.worker.EndInvoke($previewedUpdate.pending))
   if($previewedUpdate.worker.HadErrors){throw 'Could not verify the update metadata.'}
-  $available=if($remote.Count){[string]$remote[-1]}
-  if($available -match '^\d+\.\d+\.\d+$' -and [version]$available -gt [version](Get-LauncherBuildVersion)){
+  $asset=if($remote.Count){$remote[-1]}
+  $available=$asset.version
+  $current=if($portableManifest.recompile_only){$portableManifest.product_version}else{Get-LauncherBuildVersion}
+  if($available -and (Get-RboVersionOrderKey $available) -gt (Get-RboVersionOrderKey $current)){
+   $previewedUpdate.asset=$asset
    Set-PrimaryAction $available -Manual:$previewedUpdate.manual
   }elseif($previewedUpdate.manual){
    Set-PrimaryAction $null
@@ -760,7 +835,13 @@ function Start-AutomaticUpdateCheck([switch]$Manual) {
    }
    if($release.draft -or $release.prerelease -or $release.tag_name -cnotmatch '^v([0-9]+[.][0-9]+[.][0-9]+)$'){return}
    $version=$Matches[1]
-   if(@($release.assets | Where-Object {$_.name -ceq "RBO-Rebuilt-v$version.exe" -and $_.state -eq 'uploaded'}).Count -eq 1){$version}
+   $assets=@($release.assets | Where-Object {$_.name -ceq "RBO-Rebuilt-v$version.exe" -and $_.state -eq 'uploaded'})
+   if($assets.Count -eq 1){
+    [pscustomobject]@{
+     version=$version;size=$assets[0].size;digest=$assets[0].digest
+     inPlace=$assets[0].label -ceq 'RBO-Rebuilt in-place update' -and $assets[0].digest -cmatch '^sha256:[a-f0-9]{64}$'
+    }
+   }
   }.ToString())
   $previewedUpdate.pending=$previewedUpdate.worker.BeginInvoke()
   $updatePoll.Start()
@@ -1110,15 +1191,24 @@ if($portable -or $localBuilder){
  }
  $recompile=New-Object Windows.Forms.Button
  $recompile.Text='Build'
+ $setupSelection=@{canUpgrade=$false}
+ $setupVersionKey=if($portableManifest.recompile_only){Get-RboVersionOrderKey $portableManifest.product_version}
+ $versionOrder=${function:Get-RboVersionOrderKey}
  $setSetupPlayTarget={
   param([string]$path)
   $installedGame.root=$null
   $installedGame.version=$null
   $start.Enabled=$results.Enabled=$false
+  $setupSelection.canUpgrade=$false
+  $recompile.Text='Build'
+  $recompile.Enabled=$true
   $candidate=& $findSetupInstallation $path $portableManifest.source_sha256
   if($candidate){
+   $setupSelection.canUpgrade=(& $versionOrder $candidate.product_version) -lt $setupVersionKey
    $installedGame.root=$path
    $installedGame.version=$candidate.product_version
+   $recompile.Enabled=$setupSelection.canUpgrade
+   if($setupSelection.canUpgrade){$recompile.Text='Update'}
   }
   $start.Enabled=$results.Enabled=[bool]$installedGame.root
  }.GetNewClosure()
@@ -1131,6 +1221,7 @@ if($portable -or $localBuilder){
   }
   try{
    & $setSetupPlayTarget $result.output
+   if($setupUpdateTarget -and $installedGame.root){$recompile.Enabled=$false}
    $status.Text=if($installedGame.root){'Build complete. Select Play to start the game.'}
                 else{'Build complete. The installation could not be opened from this launcher.'}
   }catch{
@@ -1151,8 +1242,9 @@ if($portable -or $localBuilder){
    }
    if($portableManifest.recompile_only){SavePreferences -SetupOnly}
    if($portableManifest.recompile_only -and $env:RBO_STANDALONE_SETUP -eq '1'){
-    $status.Text='Recompiling your game...'
-    & $recompileScript -OriginalExecutable $source -DestinationFolder $destinationFolderField.Text -OnProgress $reportBuildProgress -OnComplete $onBuildComplete -Inline
+    $upgrade=[bool]$setupUpdateTarget -or $setupSelection.canUpgrade
+    $status.Text=if($upgrade){'Updating your existing installation...'}else{'Recompiling your game...'}
+    & $recompileScript -OriginalExecutable $source -DestinationFolder $destinationFolderField.Text -OnProgress $reportBuildProgress -OnComplete $onBuildComplete -Inline -UpdateExisting:$upgrade
     return
    }else{
     & $recompileScript -OriginalExecutable $source -DestinationFolder $destinationFolderField.Text -OnProgress $reportBuildProgress -StartWhenReady
@@ -1226,19 +1318,19 @@ if($portable -or $localBuilder){
  $newsTitle=Add-HomeLabel $news 'News & updates' 12 8 417 25
  $newsTitle.Font=[Drawing.Font]::new('Segoe UI',11,[Drawing.FontStyle]::Bold)
  $notesPath=if($portable){Join-Path $root 'CHANGELOG.md'}else{Join-Path $root 'docs/development/CHANGELOG.md'}
- $noNews=if($publicReleaseMode){'No release notes for version 2.9.0 or later.'}else{'No changelog available.'}
+ $noNews=if($publicReleaseMode){'No release notes available.'}else{'No changelog available.'}
  $newsText=Add-HomeLabel $news $noNews 12 39 417 54
  $newsState=@{text='';worker=$null;pending=$null}
- $releaseNotesMinimum=[version]'2.9.0'
- function Get-VersionedReleaseNotes([string]$markdown,[version]$minimum){
+ $releaseNotesMinimum=Get-RboVersionOrderKey '0.2.9'
+ function Get-VersionedReleaseNotes([string]$markdown,[string]$minimum){
   $headings=[regex]::Matches($markdown,'(?m)^##[ \t]+([^\r\n]+)')
   for($i=0;$i -lt $headings.Count;$i++){
    $heading=$headings[$i]
    if($heading.Groups[1].Value -notmatch '^\[?v?(\d+\.\d+\.\d+)\]?(?=\s|$)'){continue}
-   $version=$null
-   if(![version]::TryParse($Matches[1],[ref]$version) -or $version -lt $minimum){continue}
+   try{$key=Get-RboVersionOrderKey $Matches[1]}catch{continue}
+   if($key -lt $minimum){continue}
    $end=if($i+1 -lt $headings.Count){$headings[$i+1].Index}else{$markdown.Length}
-   [pscustomobject]@{version=$version;markdown=$markdown.Substring($heading.Index,$end-$heading.Index).Trim()}
+   [pscustomobject]@{version=$key;markdown=$markdown.Substring($heading.Index,$end-$heading.Index).Trim()}
   }
  }
  function Set-NewsContent([string]$title,[string]$notes){
@@ -1299,24 +1391,26 @@ if($portable -or $localBuilder){
  $form.Add_Shown({
   $newsState.worker=[PowerShell]::Create()
   [void]$newsState.worker.AddScript({
-   param([version]$minimum)
+   param([string]$minimum,[string]$versionOrderSource)
+   $versionOrder=[scriptblock]::Create($versionOrderSource)
    try{
     $release=Invoke-RestMethod -Uri 'https://api.github.com/repos/D4rkFl4sh/RBO-Rebuilt/releases/latest' -UserAgent 'RBO-Rebuilt' -TimeoutSec 8 -ErrorAction Stop
     if(!$release.draft -and !$release.prerelease -and $release.body){
-     $version=$null
      if(!$minimum -or ($release.tag_name -cmatch '^v(\d+\.\d+\.\d+)$' -and
-        [version]::TryParse($Matches[1],[ref]$version) -and $version -ge $minimum)){
+        (& $versionOrder $Matches[1]) -ge $minimum)){
       $title=if($release.name){$release.name}else{$release.tag_name}
       return @{title=$title;text=$release.body}
      }
     }
    }catch{}
+   if($minimum){return}
    try{
     $markdown=Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/D4rkFl4sh/RBO-Rebuilt/main/docs/development/CHANGELOG.md' -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
     $body=[Text.Encoding]::UTF8.GetString($markdown.RawContentStream.ToArray())
     return @{title='';text=$body}
    }catch{}
-  }.ToString()).AddArgument($(if($publicReleaseMode){$releaseNotesMinimum}))
+  }.ToString()).AddArgument($(if($publicReleaseMode){$releaseNotesMinimum})).
+   AddArgument(${function:Get-RboVersionOrderKey}.ToString())
   $newsState.pending=$newsState.worker.BeginInvoke()
   $newsPoll.Start()
  })
@@ -1382,7 +1476,9 @@ if($portable -or $localBuilder){
      $status.Text='Original executable selected.'
     }elseif($portableManifest.recompile_only){
      & $setSetupPlayTarget $selected
-     if($installedGame.root){$status.Text='Select Play to start the installed game.'}
+     if($setupSelection.canUpgrade){$status.Text="Select Update to upgrade v$($installedGame.version) in this folder."}
+     elseif($installedGame.root){$status.Text='Select Play to start the installed game.'}
+     else{$status.Text='Select Build to recompile into this folder.'}
     }
    }catch{$status.Text='Could not save the selection. '+$_.Exception.Message}
    finally{if($picker){$picker.Dispose()}}
@@ -1390,12 +1486,18 @@ if($portable -or $localBuilder){
   return $field
  }
  $folderDefault=if($portableManifest.recompile_only){''}elseif($portable){[Environment]::GetFolderPath('MyDocuments')}else{Join-Path $root 'out/f4-startup'}
- $originalGameField=Add-FolderPicker 'Original game (rbo.exe)' 33 (Resolve-StoredGameExecutable $savedFolders.original) -Executable
+ $originalPath=if($setupUpdateTarget -and $env:RBO_UPDATE_ORIGINAL){$env:RBO_UPDATE_ORIGINAL}else{$savedFolders.original}
+ $originalGameField=Add-FolderPicker 'Original game (rbo.exe)' 33 (Resolve-StoredGameExecutable $originalPath) -Executable
  $recompile.SetBounds(365,5,75,25)
  Set-LauncherButtonStyle $recompile ([Drawing.Color]::FromArgb(30,91,153)) ([Drawing.Color]::White)
  $folders.Controls.Add($recompile)
- $destinationFolderField=Add-FolderPicker 'Install location' 82 $(if($savedFolders.destination){$savedFolders.destination}else{$folderDefault})
- if($portableManifest.recompile_only){
+ $destinationFolderField=Add-FolderPicker 'Install location' 82 $(if($setupUpdateTarget){$setupUpdateTarget}elseif($savedFolders.destination){$savedFolders.destination}else{$folderDefault})
+ if($setupUpdateTarget){
+  $recompile.Text='Update'
+  foreach($control in $folders.Controls){if($control.Tag -and $control.Tag.field -eq $destinationFolderField){$control.Enabled=$false}}
+  $form.Add_Shown({if($originalGameField.Text){$recompile.PerformClick()}})
+ }
+ if($portableManifest.recompile_only -and !$setupUpdateTarget){
   try{& $setSetupPlayTarget $destinationFolderField.Text}catch{Write-Verbose $_.Exception.Message}
  }
  $buildPanel=New-HomePanel 20 657 918 45
@@ -1440,7 +1542,9 @@ if($portable -or $localBuilder){
   $buildEta.Text=if($eta){$eta -replace '^(Approx\. remaining: |Restan aprox\. )','ETA '}else{'ETA --'}
  }.GetNewClosure()
  $status.SetBounds(686,432,252,58)
- $status.Text=if($installedGame.root){'Select Play to start the installed game.'}
+ $status.Text=if($setupUpdateTarget){'Select your original game to update this Portable.'}
+              elseif($setupSelection.canUpgrade){"Select Update to upgrade v$($installedGame.version) in this folder."}
+              elseif($installedGame.root){'Select Play to start the installed game.'}
               elseif($portableManifest.recompile_only){'Select your original game and a destination, then select Build.'}
               elseif($preferencesRecovered){'A copy of the invalid settings was saved.'}
               elseif($portable){'Select Play to launch the game.'}
@@ -1591,6 +1695,9 @@ try{
  $timer.Dispose()
  $updatePoll.Stop()
  $updatePoll.Dispose()
+ $downloadPoll.Stop()
+ $downloadPoll.Dispose()
+ if($publicDownload.worker){$publicDownload.worker.Dispose()}
  if($newsPoll){$newsPoll.Stop();$newsPoll.Dispose()}
  if($newsState -and $newsState.worker){$newsState.worker.Dispose()}
  if($previewedUpdate.worker){$previewedUpdate.worker.Dispose()}

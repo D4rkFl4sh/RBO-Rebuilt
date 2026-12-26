@@ -2217,3 +2217,55 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 
 - Package the nine supplied gallery images as launcher artwork and copy them into the installed launcher.
 - Enable Play in the same standalone launcher after recompilation and remember the selected installation for the next launch.
+
+## v0.2.9
+
+This Windows preview is the starting point for the public changelog. It supports the base campaign of *Ragnarok Battle Offline*. Support for the three expansions is planned for a future release.
+
+### Setup and launcher
+
+- The standalone installer includes the tools needed to recompile the game on a 64-bit Windows PC. You need your own supported copy of the original game.
+- Select the original `rbo.exe` and an installation folder, then click **Build**. The launcher shows the current step, progress, and an estimated time remaining.
+- You can install into a folder that already contains files. Setup preserves existing files and reports any path it would otherwise overwrite.
+- **Play** becomes available in the same launcher after recompilation. The launcher remembers the selected installation.
+- The launcher includes the **Artwork** gallery, **Settings**, **Check for Updates**, and **News & Updates**. When an update is available, the launcher opens its GitHub release page.
+
+### Gameplay and display
+
+- The game retains its original Japanese text and presentation. A native localization tool is planned so the community can create translations using the original assets and typography.
+- Local multiplayer supports up to three players on one PC, with configurable keyboard and controller bindings. Controller compatibility varies by device.
+- Vulkan, Direct3D 11, and legacy Direct3D 9 are available. The launcher offers windowed, borderless fullscreen, and fullscreen modes, plus an aspect ratio lock.
+- **Alt+Enter** toggles between windowed and borderless fullscreen. Native widescreen **16:9** is experimental.
+- After the opening, the simulation targets **120 updates per second** independently of the rendering rate. Performance and stability still vary by system.
+
+### Reporting bugs and performance problems
+
+Enable diagnostic logs in **Settings**, reproduce the problem, and close the game. Attach `UserData/logs.zip` from the installation folder to a [Bug report or Performance report](https://github.com/D4rkFl4sh/RBO-Rebuilt/issues/new/choose). Include the release version and the stage, area, or menu where it happened.
+
+## Refresh the v0.2.9 development assessment
+
+- Update the README badge to v0.2.9 and regenerate the weighted status bars from the existing rubric.
+- Record validated window resizing and local three-player play, replay feedback, and evidence from standalone installation and public distribution. Expansion and performance scores were not reassessed.
+- Verified that the generated README, status report, and progress bars match the assessment.
+
+## Update installed Portables from GitHub Releases
+
+- The launcher downloads a compatible release installer from the Update button and checks its SHA-256 against GitHub release metadata.
+- Setup recompiles in the existing installation, verifies the new files, and switches the package manifest after installing the runtime. Existing UserData stays in place.
+- Verified download checks, managed-file replacement, and rollback after a locked-file failure with local fixtures. A published updater and a tester run are pending.
+
+## Ignore local saves when validating a standalone installation
+
+- Exclude the original copy's DATA/SaveData directory from the standalone installer inventory. Older manifests with those entries also skip them during setup.
+- The tester's v0.2.9 installation failed on ArenaInfo. The v0.2.9 installer manifest contained seven local SaveData entries. Verified that these entries are excluded while packed resources and the opening retain their checksums.
+
+## v0.2.91
+
+### Fixes
+
+- Fixed a setup error that could reject a supported copy of the game because its local `ArenaInfo` save file differed from the reference copy.
+
+### Portable updates
+
+- Use **Update** in a compatible Portable launcher to download the release and recompile in the same installation folder. Your characters, saves, settings, and logs stay in `UserData`. If the launcher cannot find your original copy, select its `rbo.exe` when prompted.
+- Upgrading from the public **v0.2.9** release? Select **Update** in the old launcher to open the GitHub release, then download and run the new setup. Setup offers **Update** for your existing installation. If it cannot find the folder automatically, select the folder that already contains your Portable. Your `UserData` stays in place.

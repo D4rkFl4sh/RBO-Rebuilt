@@ -4,7 +4,6 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
@@ -15,18 +14,16 @@ import os
 import zipfile
 
 from build_portable import portable_ui, is_english_patch_override, seed_gallery
+from release_changelog import release_changelog
 
 
-def release_changelog(markdown):
-    """Keep explicitly versioned release sections starting at 2.9.0."""
-    headings = list(re.finditer(r"(?m)^##[ \t]+([^\r\n]+)", markdown))
-    entries = []
-    for index, heading in enumerate(headings):
-        version = re.match(r"^\[?v?(\d+\.\d+\.\d+)\]?(?=\s|$)", heading[1])
-        if version and tuple(map(int, version[1].split("."))) >= (2, 9, 0):
-            end = headings[index + 1].start() if index + 1 < len(headings) else len(markdown)
-            entries.append(markdown[heading.start():end].strip())
-    return "# Release changelog\n" + ("\n" + "\n\n".join(entries) + "\n" if entries else "")
+def standalone_game_files(files):
+    return [
+        entry for entry in files
+        if entry["category"] == "game_data"
+        and not entry["path"].casefold().startswith("gamedata/data/savedata/")
+        and not is_english_patch_override(entry["path"].removeprefix("GameData/"))
+    ]
 
 
 def record(name, data, category):
@@ -132,13 +129,13 @@ def main():
     # Reuse checksums for the supported original. No game file is read into the archive.
     portable = root / "Portable"
     previous = json.loads((portable / "portable-package.json").read_text(encoding="utf-8-sig"))
-    files = [entry for entry in previous["files"] if entry["category"] == "game_data"
-             and not is_english_patch_override(entry["path"].removeprefix("GameData/"))]
+    files = standalone_game_files(previous["files"])
     manifest = dict(schema_version=1, product_version=v, launcher_version=previous["launcher_version"],
                     graphics_api_version=2, source_sha256=previous["source_sha256"],
                     source_data_policy="base_stage_scripts_and_stage_select_packed",
                     runtime_sha256=None, recompile_only=True, opening_from_original=True,
                     diagnostics_privacy="game_only",
+                    in_place_update=True,
                     initial_user_files=[], files=files)
     content = {
         "RBO-Rebuilt.exe": ((root / "RBO-Rebuilt.exe").read_bytes(), "launcher"),
@@ -152,7 +149,8 @@ def main():
         "Runtime/Defaults/TARanking.sav": (b"", "default_configuration"),
     }
     for script in ("tester_dialog.ps1", "tester_update.ps1", "github_testing.ps1",
-                   "recompile_dialog.ps1", "portable_recompile.ps1", "session_process.ps1"):
+                   "recompile_dialog.ps1", "portable_recompile.ps1", "session_process.ps1",
+                   "public_update.ps1", "product_version_order.ps1"):
         content["scripts/" + script] = ((root / "scripts" / script).read_bytes(), "launcher_script")
     content["scripts/run_current_test.ps1"] = (
         (root / "scripts/portable_runner.ps1").read_text(encoding="utf-8-sig").encode("utf-8-sig"),

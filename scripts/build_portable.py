@@ -90,6 +90,8 @@ def launcher_media_bootstrap(root):
 
 def portable_ui(root, include_tester_media=False):
     ui=(root/'scripts/rbo_launcher.ps1').read_text(encoding='utf-8-sig')
+    version_helper = (root/'scripts/product_version_order.ps1').read_text(encoding='utf-8-sig')
+    ui = ui.replace(". (Join-Path $PSScriptRoot 'product_version_order.ps1')", version_helper.rstrip(), 1)
     controls = json.dumps(read(root/'scripts/default_player1_controls.json'), separators=(',', ':'))
     lookup = "$defaults=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'default_player1_controls.json') -Raw -Encoding UTF8 | ConvertFrom-Json"
     if ui.count(lookup) != 1:
@@ -341,7 +343,7 @@ def main():
     ui=portable_ui(root, include_tester_media=True)
     write('scripts/rbo_launcher.ps1',ui,'launcher_script',bom=True)
     for script in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1',
-                   'recompile_dialog.ps1','portable_recompile.ps1'):
+                   'recompile_dialog.ps1','portable_recompile.ps1','public_update.ps1','product_version_order.ps1'):
         copy(root/'scripts'/script,'scripts/'+script,'launcher_script')
     if not a.public_updates:
         copy(root/'out/update-tools/release/rbo-update.exe','Updater/rbo-update.exe','updater')
@@ -444,6 +446,8 @@ La validacion visual y de funcionamiento en el segundo equipo queda pendiente.
         for name,source in replay_files:usercopy(source,'Configuration/'+name)
     package=dict(schema_version=1,product_version=version,launcher_version=launcher_version,graphics_api_version=manifest.get('graphics_api_version',0),source_build=build.relative_to(root).as_posix(),personal_copy=True,source_sha256=manifest['source_sha256'],source_data_policy=manifest['source_data_policy'],runtime_sha256=digest(exe),opening_bytes=movie['asset_bytes'],opening_sha256=movie['asset_sha256'],backend='Vulkan',available_backends=(['vulkan','d3d9','d3d11'] if manifest.get('graphics_api_version',0)>=2 else ['vulkan','d3d9']),files=files,initial_user_files=mutable,selected_development_build=selection['build'],game_executed=False,manual_acceptance='pending user')
     package['export_development_characters'] = export_characters
+    if a.public_updates:
+        package['update_channel'] = 'github_releases'
     (dest/'portable-package.json').write_text(json.dumps(package,indent=2)+'\n',encoding='utf-8')
     actual=sum(p.stat().st_size for p in dest.rglob('*')if p.is_file())
     print(json.dumps(dict(portable=str(dest),bytes=actual,gb=actual/1e9,gib=actual/1024**3,immutable_files=len(files),user_files=len(mutable),runtime_sha256=package['runtime_sha256'],game_executed=False)))

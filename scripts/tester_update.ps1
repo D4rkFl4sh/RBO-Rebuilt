@@ -33,7 +33,7 @@ function Receive-RboFile($Client,[string]$Url,[string]$Path,[long]$Limit) {
 
 function Get-RboActiveCore($Root,$Package) {
     $pointer=Join-Path $Root 'UserData/active-core.json'
-    if(Test-Path -LiteralPath $pointer){
+    if($Package.update_channel -cne 'github_releases' -and (Test-Path -LiteralPath $pointer)){
         $active=Get-Content -LiteralPath $pointer -Raw -Encoding UTF8 | ConvertFrom-Json
         if($active.base -eq $Package.runtime_sha256){
             if($active.hash -notmatch '^[0-9a-f]{64}$' -or [long]$active.sequence -lt 1){throw 'Estado de actualizacion invalido.'}

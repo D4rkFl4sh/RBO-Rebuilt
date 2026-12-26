@@ -9,6 +9,7 @@ import struct
 import subprocess
 from urllib.parse import urlencode
 import zipfile
+from release_changelog import FIRST_RELEASE, notes_for_release, version_order_key
 
 
 REPOSITORY = "/repos/D4rkFl4sh/RBO-Rebuilt"
@@ -40,7 +41,7 @@ def validate_installer(path, stream):
         if archive.testzip() is not None:
             raise ValueError("The installer archive is damaged.")
     stream.seek(0)
-    return match[1], size
+    return match[1], size, manifest.get("in_place_update") is True
 
 
 def github_token(root, git_executable):
@@ -78,23 +79,31 @@ def github_request(token, method, path, expected, *, payload=None, asset=None, s
         connection.close()
 
 
-def publish(token, version, stream, size):
+def publish(token, version, stream, size, notes=None, in_place=False):
     tag = f"v{version}"
     asset_name = f"RBO-Rebuilt-{tag}.exe"
     existing = github_request(token, "GET", f"{RELEASES}/tags/{tag}", {200, 404})
     if existing.get("id"):
         raise ValueError(f"Release {tag} already exists. Review it on GitHub before retrying.")
-    release = github_request(token, "POST", RELEASES, {201}, payload={
+    payload = {
         "tag_name": tag, "target_commitish": "main", "name": f"RBO-Rebuilt {tag}",
-        "draft": True, "prerelease": False, "generate_release_notes": True,
-    })
+        "draft": True, "prerelease": False, "generate_release_notes": notes is None,
+    }
+    if notes is not None:
+        payload["body"] = notes
+    release = github_request(token, "POST", RELEASES, {201}, payload=payload)
     release_path = f"{RELEASES}/{int(release['id'])}"
     try:
         print(f"Uploading {asset_name} to the draft release...", flush=True)
-        asset = github_request(token, "POST", release_path + "/assets?" + urlencode({"name": asset_name}),
+        asset_fields = {"name": asset_name}
+        if in_place:
+            asset_fields["label"] = "RBO-Rebuilt in-place update"
+        asset = github_request(token, "POST", release_path + "/assets?" + urlencode(asset_fields),
                                {201}, asset=stream, size=size)
         if asset.get("name") != asset_name or asset.get("state") != "uploaded" or asset.get("size") != size:
             raise ValueError("GitHub did not confirm the complete upload.")
+        if in_place and asset.get("label") != asset_fields["label"]:
+            raise ValueError("GitHub did not confirm that this asset supports in-place updates.")
         published = github_request(token, "PATCH", release_path, {200}, payload={"draft": False})
         if published.get("draft") is not False:
             raise ValueError("GitHub did not confirm publication.")
@@ -115,11 +124,15 @@ def main():
         if path.parent != (root / "Release").resolve():
             raise ValueError("Select a generated installer in the project's Release folder.")
         with path.open("rb") as stream:
-            version, size = validate_installer(path, stream)
+            version, size, in_place = validate_installer(path, stream)
+            notes = None
+            if version_order_key(version) >= FIRST_RELEASE:
+                markdown = (root / "docs/development/CHANGELOG.md").read_text(encoding="utf-8-sig")
+                notes = notes_for_release(markdown, version)
             if args.check_only:
                 print(f"Validated RBO-Rebuilt v{version} ({size:,} bytes).")
             else:
-                publish(github_token(root, args.git), version, stream, size)
+                publish(github_token(root, args.git), version, stream, size, notes, in_place)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, http.client.HTTPException) as error:
         parser.exit(1, f"{error}\n")
 

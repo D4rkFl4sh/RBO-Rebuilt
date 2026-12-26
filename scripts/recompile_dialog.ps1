@@ -1,5 +1,5 @@
 # Local developer recompilation dialog. Called from the launcher.
-param([string]$OriginalFolder,[string]$OriginalExecutable,[string]$DestinationFolder,[scriptblock]$OnProgress,[scriptblock]$OnComplete,[switch]$StartWhenReady,[switch]$Inline)
+param([string]$OriginalFolder,[string]$OriginalExecutable,[string]$DestinationFolder,[scriptblock]$OnProgress,[scriptblock]$OnComplete,[switch]$StartWhenReady,[switch]$Inline,[switch]$UpdateExisting)
 $root=Split-Path -Parent $PSScriptRoot
 $portableBuild=Test-Path -LiteralPath (Join-Path $root 'portable-package.json') -PathType Leaf
 $standaloneSetup=$env:RBO_STANDALONE_SETUP -eq '1' -and $portableBuild
@@ -140,6 +140,7 @@ $startBuild={
    '-BuildParent',('"'+$parent+'"'))
   if($showKit){$arguments+=@('-CompilerSource',('"'+$kitField.Text+'"'))}
   elseif(!$portableBuild){$arguments+=@('-Mode','build')}
+  if($UpdateExisting){$arguments+='-UpdateExisting'}
   $state.process=Start-Process -FilePath $shell -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $state.log -RedirectStandardError (Join-Path $state.job 'stderr.log')
   # Retain the process handle so ExitCode is available after it exits.
   $null=$state.process.Handle

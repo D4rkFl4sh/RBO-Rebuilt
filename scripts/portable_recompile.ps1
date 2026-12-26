@@ -4,7 +4,8 @@ param(
  [Parameter(Mandatory=$true)][string]$BuildParent,
  [string]$CompilerSource,
  [Parameter(Mandatory=$true)][string]$JobDirectory,
- [switch]$PrepareOnly
+ [switch]$PrepareOnly,
+ [switch]$UpdateExisting
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -22,7 +23,7 @@ function Get-PlainFolder($path){
 function Is-WithIn($path,$parent){
  $path -ieq $parent -or $path.StartsWith($parent.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)
 }
-function Install-VerifiedFiles($staging,$destination){
+function Install-VerifiedFiles($staging,$destination,$previous,$backup){
  $prefix=$staging.TrimEnd('\')+'\'
  $directories=@(Get-ChildItem -LiteralPath $staging -Directory -Recurse -Force |
   Sort-Object {$_.FullName.Length})
@@ -36,6 +37,8 @@ function Install-VerifiedFiles($staging,$destination){
    throw "Installation path conflicts with an existing item: $relative"
   }
  }
+ $managed=@{}
+ if($previous){foreach($entry in $previous.files){$managed[$entry.path.Replace('/','\')]=$entry.sha256}}
  $toInstall=@(foreach($file in $files){
   $relative=$file.FullName.Substring($prefix.Length)
   $target=Join-Path $destination $relative
@@ -43,12 +46,20 @@ function Install-VerifiedFiles($staging,$destination){
   if($existing){
    if($relative.StartsWith('UserData\',[StringComparison]::OrdinalIgnoreCase) -and
       $existing -is [IO.FileInfo] -and !($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
-   throw "Installation would overwrite an existing file: $relative"
+   if(!$previous -or $existing -isnot [IO.FileInfo] -or
+      ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw "Installation would overwrite an existing file: $relative"
+   }
+   $currentHash=Sha256 $target
+   if($relative -ine 'portable-package.json' -and $currentHash -cne $managed[$relative]){
+    throw "Update would overwrite an unmanaged or modified file: $relative"
+   }
+   if($currentHash -ceq (Sha256 $file.FullName)){continue}
   }
-  [pscustomobject]@{source=$file.FullName;target=$target}
+  [pscustomobject]@{source=$file.FullName;target=$target;hash=$(if($existing){$currentHash});relative=$relative}
  })
  $created=[Collections.Generic.List[string]]::new()
- $moved=[Collections.Generic.List[string]]::new()
+ $moved=[Collections.Generic.List[object]]::new()
  try{
   foreach($directory in $directories){
    $target=Join-Path $destination $directory.FullName.Substring($prefix.Length)
@@ -60,12 +71,24 @@ function Install-VerifiedFiles($staging,$destination){
   }
   foreach($file in $toInstall){
    $null=Get-PlainFolder (Split-Path -Parent $file.target)
-   [IO.File]::Move($file.source,$file.target)
-   $moved.Add($file.target)
+   $saved=$null
+   if($file.hash){
+    if((Sha256 $file.target) -cne $file.hash){throw "File changed during installation: $($file.relative)"}
+    $saved=Join-Path $backup $file.relative
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $saved))
+    [IO.File]::Replace($file.source,$file.target,$saved)
+   }else{
+    [IO.File]::Move($file.source,$file.target)
+   }
+   $moved.Add(@{target=$file.target;backup=$saved})
   }
  }catch{
   for($i=$moved.Count-1;$i -ge 0;$i--){
-   [IO.File]::Delete($moved[$i])
+   if($moved[$i].backup){
+    [IO.File]::Replace($moved[$i].backup,$moved[$i].target,[NullString]::Value)
+   }else{
+    [IO.File]::Delete($moved[$i].target)
+   }
   }
   for($i=$created.Count-1;$i -ge 0;$i--){
    if(!@(Get-ChildItem -LiteralPath $created[$i] -Force).Count){
@@ -79,6 +102,7 @@ $code=1
 $work=$null
 $createdWork=$false
 $lease=$null
+$previous=$null
 try {
  $package=Read-JsonFile (Join-Path $root 'portable-package.json')
  if(!$CompilerSource){$CompilerSource=Join-Path $root 'Compiler'}
@@ -109,10 +133,25 @@ try {
   throw 'Choose a destination outside the original game, Portable, and compiler kit folders.'
  }
  $directDestination=$package.recompile_only -eq $true
+ if($UpdateExisting -and !$directDestination){throw 'Open the standalone installer to update this Portable.'}
  if($directDestination){
   $output=$selectedDestination
   $parent=$output
-  if(Test-Path -LiteralPath (Join-Path $output 'portable-package.json')){
+  $installedManifest=Join-Path $output 'portable-package.json'
+  if($UpdateExisting){
+   . (Join-Path $PSScriptRoot 'product_version_order.ps1')
+   $manifestFile=Get-Item -LiteralPath $installedManifest -Force
+   if($manifestFile -isnot [IO.FileInfo] -or ($manifestFile.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw 'The update destination must be an existing RBO-Rebuilt Portable.'
+   }
+   $installedHash=Sha256 $installedManifest
+   $previous=Read-JsonFile $installedManifest
+   if($previous.schema_version -ne 1 -or $previous.recompile_only -or !$previous.runtime_sha256 -or
+      $previous.source_sha256 -cne $package.source_sha256 -or
+      (Get-RboVersionOrderKey $kit.product_version) -le (Get-RboVersionOrderKey $previous.product_version)){
+    throw 'The update must be newer and support the same original copy as the installed Portable.'
+   }
+  }elseif(Test-Path -LiteralPath $installedManifest){
    throw 'This folder already contains an RBO-Rebuilt installation. Use the installed launcher to check for updates.'
   }
  }else{
@@ -162,7 +201,9 @@ try {
  }
  $store=Join-Path $root 'UserData'
  [IO.Directory]::CreateDirectory($store)|Out-Null
- $lease=[IO.File]::Open((Join-Path $store '.session.lock'),'OpenOrCreate','ReadWrite','None')
+ $leaseStore=if($UpdateExisting){Get-PlainFolder (Join-Path $output 'UserData')}else{$store}
+ $lease=[IO.File]::Open((Join-Path $leaseStore '.session.lock'),'OpenOrCreate','ReadWrite','None')
+ if($UpdateExisting -and (Sha256 $installedManifest) -cne $installedHash){throw 'The installed version changed before updating.'}
  $package=Read-JsonFile (Join-Path $root 'portable-package.json')
  if((Sha256 $game.FullName) -cne $package.source_sha256){throw 'The original copy no longer matches the Portable manifest.'}
  $work=Join-Path $parent ('.rbo-recompile-'+[guid]::NewGuid().ToString('N'))
@@ -206,6 +247,9 @@ try {
  }
  $files=@(foreach($entry in $package.files){
   if($openingSource -and $entry.category -eq 'prepared_movie'){continue}
+  # Older setup manifests may include mutable saves from the reference copy.
+  if($entry.category -eq 'game_data' -and
+     $entry.path.StartsWith('GameData/DATA/SaveData/',[StringComparison]::OrdinalIgnoreCase)){continue}
   if($entry.category -notin @('launcher','launcher_script','launcher_artwork','default_configuration','vc_runtime','game_data','prepared_movie','runtime_metadata','verification_script','notices')){continue}
   if($entry.category -eq 'game_data'){
    if(!$entry.path.StartsWith('GameData/',[StringComparison]::Ordinal)){throw 'Incompatible game data path.'}
@@ -240,8 +284,9 @@ try {
  $package.initial_user_files=@()
  $package.PSObject.Properties.Remove('recompile_only')
  $package | Add-Member -NotePropertyName locally_recompiled -NotePropertyValue $true -Force
+ $package | Add-Member -NotePropertyName update_channel -NotePropertyValue 'github_releases' -Force
  $package | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $install 'portable-package.json') -Encoding UTF8
- if($bundled){
+ if($bundled -and !$UpdateExisting){
   $profileDir=Join-Path $install 'UserData'
   [void][IO.Directory]::CreateDirectory($profileDir)
   foreach($name in 'settings.json','launcher-cover.jpg'){
@@ -252,7 +297,8 @@ try {
  Report 97 'Installing the verified build'
  if($directDestination){
   if((Get-PlainFolder $output) -ne $selectedDestination){throw 'Installation folder changed.'}
-  Install-VerifiedFiles $install $output
+  if($UpdateExisting -and (Sha256 $installedManifest) -cne $installedHash){throw 'The installed version changed during the update.'}
+  Install-VerifiedFiles $install $output $previous (Join-Path $work 'update-backup')
  }else{[IO.Directory]::Move($install,$output)}
  @{success=$true;output=$output;game_executed=$false}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
  $code=0
@@ -263,7 +309,12 @@ try {
  if($lease){$lease.Dispose()}
  if($createdWork -and (Test-Path -LiteralPath $work -PathType Container)){
   $resolved=Get-PlainFolder $work
-  if((Split-Path -Parent $resolved) -ieq $parent -and (Split-Path -Leaf $resolved) -match '^\.rbo-recompile-[0-9a-f]{32}$'){
+  $recoveryFiles=if($code -ne 0 -and $UpdateExisting){
+   Get-ChildItem -LiteralPath (Join-Path $resolved 'update-backup') -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+  }
+  if($recoveryFiles){
+   Write-Warning "Update recovery files were kept in $resolved."
+  }elseif((Split-Path -Parent $resolved) -ieq $parent -and (Split-Path -Leaf $resolved) -match '^\.rbo-recompile-[0-9a-f]{32}$'){
    Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Continue
   }
  }
