@@ -1,14 +1,8 @@
-# RBO-Rebuilt — Development Status
+# Development Status
 
-The maintainer validated the original Japanese Caution screen, skills and dialogue.
-The opening appeared unchanged in the comparison. The next development area is
-online multiplayer. The title menu entry is under implementation; networking,
-deterministic snapshots and rollback remain separate acceptance work. No progress
-weights or scores were changed for the identity change.
+Evaluated on 2026-12-25 for Windows x86-64, base game and Ex1 through Ex3.
 
-Evaluated on 2026-12-13 for Windows x86-64, base game and Ex1 through Ex3.
-
-**Overall progress is 62.6%.**
+**Overall progress is 67.9%.**
 This measures weighted deliverables and their evidence. It does not estimate remaining time, code coverage or playability on every PC.
 
 ## Scoring
@@ -29,9 +23,9 @@ Category progress is the weighted sum of its checkpoints divided by the category
 
 | Area | Share | Milestones | Progress |
 | --- | ---: | --- | ---: |
-| Core & Base Game | 39% | C01, C02, C03, C07, C08 | 78.5% |
-| Graphics, Display & Audio | 17% | C04, C05, C06 | 71.1% |
-| Launcher & Distribution | 13% | C09, C10 | 66.8% |
+| Core & Base Game | 39% | C01, C02, C03, C07, C08 | 85.4% |
+| Graphics, Display & Audio | 17% | C04, C05, C06 | 74.6% |
+| Launcher & Distribution | 13% | C09, C10 | 81.6% |
 | Performance & Stability | 17% | C11, C14 | 63.5% |
 | Expansions | 14% | C12, C13 | 3.2% |
 
@@ -79,13 +73,13 @@ Global share 8%. Current progress 68.0%.
 
 ## C05 — Display & Modern Presentation
 
-Global share 5%. Current progress 80.0%.
+Global share 5%. Current progress 92.0%.
 
 | Acceptance criterion | Internal weight | State | Evidence and remaining gaps |
 | --- | ---: | --- | --- |
 | Classic aspect and window modes | 30% | Verified | User validated 4:3 quality, fullscreen, borderless and minimize. |
 | Native widescreen and fidelity | 40% | Partially Verified | Longplays confirm 16:9 gameplay. Some stage edges and effects still need review. |
-| Live resize and aspect fit | 30% | Implemented | Win32 and viewport tests passed. Visual acceptance is pending. |
+| Live resize and aspect fit | 30% | Verified | The maintainer validated window resizing and Keep Aspect Ratio. |
 
 ## C06 — Audio & Multimedia
 
@@ -99,43 +93,43 @@ Global share 4%. Current progress 66.3%.
 
 ## C07 — Input & Local Multiplayer
 
-Global share 5%. Current progress 42.3%.
+Global share 5%. Current progress 80.0%.
 
 | Acceptance criterion | Internal weight | State | Evidence and remaining gaps |
 | --- | ---: | --- | --- |
 | P1 capture, defaults and persistence | 45% | Partially Verified | Capture is in use. The new arrow/Z/X/C/V mapping and reset need in-game validation. |
-| Independent P2/P3 device and control assignment | 25% | In Development | Three source records exist. Launcher setup for P2/P3 remains pending. |
-| Three players complete a local run | 30% | Not Started | No accepted three-player run on the same PC. |
+| Independent P2/P3 device and control assignment | 25% | Partially Verified | The launcher supports separate control bindings for all three players. The maintainer validated a PS4 controller in v0.2.523. Broader device coverage remains open. |
+| Local play and campaign coverage for three players | 30% | Partially Verified | The maintainer validated local play with three players on one PC. A complete three-player campaign run has not been recorded. |
 
 ## C08 — Persistence, Rankings & Replays
 
-Global share 5%. Current progress 44.3%.
+Global share 5%. Current progress 60.8%.
 
 | Acceptance criterion | Internal weight | State | Evidence and remaining gaps |
 | --- | ---: | --- | --- |
 | Characters and save persistence | 35% | Partially Verified | Characters persist through development sessions. Deletion and migration need full checks. |
 | View Ranking, Character Stats and Best Times | 35% | In Development | Ranking files and persistence paths exist. Best Times and full menu validation remain open. |
-| Replay recording and playback | 30% | In Development | Replay paths exist. Recording and playback acceptance remain pending. |
+| Replay recording and playback | 30% | Partially Verified | The maintainer confirmed that replays work. Coverage across game modes and longer sessions remains open. |
 
 ## C09 — Launcher, Builder & Updates
 
-Global share 8%. Current progress 73.3%.
+Global share 8%. Current progress 87.0%.
 
 | Acceptance criterion | Internal weight | State | Evidence and remaining gaps |
 | --- | ---: | --- | --- |
 | Launcher, API selection and build workflow | 35% | Verified | Used in repeated developer and portable sessions. |
-| Signed private updates and migrations | 40% | Partially Verified | Existing private feed and update tooling. Testers have reported migration and launcher-version issues. |
-| Unified distribution-facing workflow and settings | 25% | In Development | Separate tools remain. In-game Settings is a prototype and the redesigned launcher is future work. |
+| Public update checks and legacy tester migrations | 40% | Partially Verified | The public launcher checks GitHub Releases. Legacy tester launcher migration and installation of updates across different setups still need validation. |
+| Unified distribution-facing workflow and settings | 25% | Partially Verified | The unified launcher compiles the game, provides settings, and can start the installed game. Recompilation succeeded in a tester run, and the Build-to-Play fix passed a simulated completion check. |
 
 ## C10 — Distribution & Build Management
 
-Global share 5%. Current progress 56.5%.
+Global share 5%. Current progress 73.0%.
 
 | Acceptance criterion | Internal weight | State | Evidence and remaining gaps |
 | --- | ---: | --- | --- |
 | Portable packaging and user-data isolation | 35% | Partially Verified | Portable users have provided logs. Fresh-build control defaults and clean installs need validation. |
 | Local artifact retention and rollback | 35% | Implemented | Development selector, integrity checks and synthetic retention tests. Live restoration and portable rollback remain unverified. |
-| Release packaging and publication readiness | 30% | In Development | Source-only rules documented. Public distribution pipeline and rights review remain pending. |
+| Release packaging and publication readiness | 30% | Partially Verified | The v0.2.9 Windows installer is publicly available on GitHub Releases. A standalone installer completed local recompilation, and clean-machine and repeat-install coverage remain open. |
 
 ## C11 — Performance & Optimization
 

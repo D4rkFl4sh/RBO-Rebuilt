@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_on": "2026-12-13",
+  "updated_on": "2026-12-25",
   "scope": "Windows x86-64, base game and Ex1 through Ex3",
   "state_scores": {
     "Not Started": 0,
@@ -192,9 +192,9 @@
         },
         {
           "weight": 30,
-          "state": "Implemented",
+          "state": "Verified",
           "acceptance": "Live resize and aspect fit",
-          "evidence": "Win32 and viewport tests passed. Visual acceptance is pending."
+          "evidence": "The maintainer validated window resizing and Keep Aspect Ratio."
         }
       ]
     },
@@ -236,15 +236,15 @@
         },
         {
           "weight": 25,
-          "state": "In Development",
+          "state": "Partially Verified",
           "acceptance": "Independent P2/P3 device and control assignment",
-          "evidence": "Three source records exist. Launcher setup for P2/P3 remains pending."
+          "evidence": "The launcher supports separate control bindings for all three players. The maintainer validated a PS4 controller in v0.2.523. Broader device coverage remains open."
         },
         {
           "weight": 30,
-          "state": "Not Started",
-          "acceptance": "Three players complete a local run",
-          "evidence": "No accepted three-player run on the same PC."
+          "state": "Partially Verified",
+          "acceptance": "Local play and campaign coverage for three players",
+          "evidence": "The maintainer validated local play with three players on one PC. A complete three-player campaign run has not been recorded."
         }
       ]
     },
@@ -267,9 +267,9 @@
         },
         {
           "weight": 30,
-          "state": "In Development",
+          "state": "Partially Verified",
           "acceptance": "Replay recording and playback",
-          "evidence": "Replay paths exist. Recording and playback acceptance remain pending."
+          "evidence": "The maintainer confirmed that replays work. Coverage across game modes and longer sessions remains open."
         }
       ]
     },
@@ -287,14 +287,14 @@
         {
           "weight": 40,
           "state": "Partially Verified",
-          "acceptance": "Signed private updates and migrations",
-          "evidence": "Existing private feed and update tooling. Testers have reported migration and launcher-version issues."
+          "acceptance": "Public update checks and legacy tester migrations",
+          "evidence": "The public launcher checks GitHub Releases. Legacy tester launcher migration and installation of updates across different setups still need validation."
         },
         {
           "weight": 25,
-          "state": "In Development",
+          "state": "Partially Verified",
           "acceptance": "Unified distribution-facing workflow and settings",
-          "evidence": "Separate tools remain. In-game Settings is a prototype and the redesigned launcher is future work."
+          "evidence": "The unified launcher compiles the game, provides settings, and can start the installed game. Recompilation succeeded in a tester run, and the Build-to-Play fix passed a simulated completion check."
         }
       ]
     },
@@ -317,9 +317,9 @@
         },
         {
           "weight": 30,
-          "state": "In Development",
+          "state": "Partially Verified",
           "acceptance": "Release packaging and publication readiness",
-          "evidence": "Source-only rules documented. Public distribution pipeline and rights review remain pending."
+          "evidence": "The v0.2.9 Windows installer is publicly available on GitHub Releases. A standalone installer completed local recompilation, and clean-machine and repeat-install coverage remain open."
         }
       ]
     },

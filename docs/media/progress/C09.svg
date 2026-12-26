@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="240" height="26" viewBox="0 0 240 26" role="img" aria-labelledby="title">
-  <title id="title">Launcher, Builder &amp; Updates · 73.3%</title>
+  <title id="title">Launcher, Builder &amp; Updates · 87.0%</title>
   <defs><clipPath id="track"><rect width="240" height="26" rx="5"/></clipPath></defs>
   <g clip-path="url(#track)">
     <rect width="240" height="26" fill="#4b5563"/>
-    <rect width="175.8000" height="26" fill="#238636"/>
+    <rect width="208.8000" height="26" fill="#238636"/>
   </g>
-  <text x="120" y="18" text-anchor="middle" font-family="Verdana, sans-serif" font-size="13" font-weight="bold" fill="#fff">73.3%</text>
+  <text x="120" y="18" text-anchor="middle" font-family="Verdana, sans-serif" font-size="13" font-weight="bold" fill="#fff">87.0%</text>
 </svg>

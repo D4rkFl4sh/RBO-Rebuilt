@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/WINDOWS-245ded" alt="Windows x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/MIT_LICENSE-138138" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/WIP-a46106" alt="Work in Progress">
-  <img src="https://img.shields.io/badge/Development-v0.2.0-8250df" alt="Development version 0.2.0">
+  <img src="https://img.shields.io/badge/Development-v0.2.9-8250df" alt="Development version 0.2.9">
 </p>
 
 <p align="center">
@@ -65,17 +65,17 @@ Check [GitHub Releases](https://github.com/D4rkFl4sh/RBO-Rebuilt/releases) for p
 
 ## Status
 
-**Overall progress · 62.6%**
+**Overall progress · 67.9%**
 
-<img src="docs/media/progress/overall.svg" alt="62.6%">
+<img src="docs/media/progress/overall.svg" alt="67.9%">
 
-Last evaluated on 2026-12-13.
+Last evaluated on 2026-12-25.
 
 | Area | Share | Progress |
 | --- | ---: | --- |
-| Core & Base Game | 39% | <img src="docs/media/progress/core.svg" alt="78.5%"> |
-| Graphics, Display & Audio | 17% | <img src="docs/media/progress/graphics.svg" alt="71.1%"> |
-| Launcher & Distribution | 13% | <img src="docs/media/progress/distribution.svg" alt="66.8%"> |
+| Core & Base Game | 39% | <img src="docs/media/progress/core.svg" alt="85.4%"> |
+| Graphics, Display & Audio | 17% | <img src="docs/media/progress/graphics.svg" alt="74.6%"> |
+| Launcher & Distribution | 13% | <img src="docs/media/progress/distribution.svg" alt="81.6%"> |
 | Performance & Stability | 17% | <img src="docs/media/progress/performance.svg" alt="63.5%"> |
 | Expansions | 14% | <img src="docs/media/progress/expansions.svg" alt="3.2%"> |
 
@@ -90,12 +90,12 @@ See [Development Status](docs/development/STATUS.md) for the criteria, evidence 
 | C02 · Static Recompilation & Runtime | 12% | <img src="docs/media/progress/C02.svg" alt="85.0%"> |
 | C03 · Base Game Functionality | 12% | <img src="docs/media/progress/C03.svg" alt="94.0%"> |
 | C04 · Graphics APIs & Rendering | 8% | <img src="docs/media/progress/C04.svg" alt="68.0%"> |
-| C05 · Display & Modern Presentation | 5% | <img src="docs/media/progress/C05.svg" alt="80.0%"> |
+| C05 · Display & Modern Presentation | 5% | <img src="docs/media/progress/C05.svg" alt="92.0%"> |
 | C06 · Audio & Multimedia | 4% | <img src="docs/media/progress/C06.svg" alt="66.3%"> |
-| C07 · Input & Local Multiplayer | 5% | <img src="docs/media/progress/C07.svg" alt="42.3%"> |
-| C08 · Persistence, Rankings & Replays | 5% | <img src="docs/media/progress/C08.svg" alt="44.3%"> |
-| C09 · Launcher, Builder & Updates | 8% | <img src="docs/media/progress/C09.svg" alt="73.3%"> |
-| C10 · Distribution & Build Management | 5% | <img src="docs/media/progress/C10.svg" alt="56.5%"> |
+| C07 · Input & Local Multiplayer | 5% | <img src="docs/media/progress/C07.svg" alt="80.0%"> |
+| C08 · Persistence, Rankings & Replays | 5% | <img src="docs/media/progress/C08.svg" alt="60.8%"> |
+| C09 · Launcher, Builder & Updates | 8% | <img src="docs/media/progress/C09.svg" alt="87.0%"> |
+| C10 · Distribution & Build Management | 5% | <img src="docs/media/progress/C10.svg" alt="73.0%"> |
 | C11 · Performance & Optimization | 10% | <img src="docs/media/progress/C11.svg" alt="63.5%"> |
 | C12 · Expansion Integration | 6% | <img src="docs/media/progress/C12.svg" alt="7.5%"> |
 | C13 · Expansion Functionality | 8% | <img src="docs/media/progress/C13.svg" alt="0.0%"> |
