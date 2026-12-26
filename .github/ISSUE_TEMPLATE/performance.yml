@@ -1,0 +1,34 @@
+name: Performance report
+description: Report low FPS or APS, stuttering, or slow loading.
+title: "[Performance] "
+labels: ["Performance"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: RBO-Rebuilt version
+      placeholder: Enter the version shown in the launcher.
+    validations:
+      required: true
+  - type: textarea
+    id: performance
+    attributes:
+      label: Performance problem
+      description: Include the stage, area or menu, the steps to reproduce, and any FPS, APS or loading times you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Attach logs.zip
+      description: Enable logs in the launcher, reproduce the issue, close the game, and drag UserData/logs.zip here. Review the archive for personal information before posting it publicly. If you cannot generate it, explain why.
+    validations:
+      required: true
+  - type: textarea
+    id: specifications
+    attributes:
+      label: Hardware specifications (optional)
+      description: If you are comfortable sharing them publicly, enter your CPU, GPU and RAM to help us investigate.
+      placeholder: CPU model, GPU model, RAM capacity
+    validations:
+      required: false

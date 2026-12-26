@@ -35,7 +35,8 @@ $api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if
 if($api -eq 'd3d11' -and $package.graphics_api_version -lt 2){throw 'Este paquete todavia no incluye Direct3D 11.'}
 if($api -eq 'd3d9' -and $package.graphics_api_version -lt 1){throw 'Este paquete todavia no incluye el selector de API.'}
 $env:RBO_RENDER_API=$api
-$privateRelease=($package.locally_recompiled -eq $true)
+$privateRelease=($package.diagnostics_privacy -ceq 'game_only' -or
+                 $package.locally_recompiled -eq $true -or $package.recompile_only -eq $true)
 $env:RBO_PRIVATE_DIAGNOSTICS=if($privateRelease){'1'}else{'0'}
 $env:RBO_INPUT_DIAGNOSTICS=if($logging){'1'}else{'0'}
 $env:RBO_FRAME_DIAGNOSTICS=if($logging){'1'}else{'0'}

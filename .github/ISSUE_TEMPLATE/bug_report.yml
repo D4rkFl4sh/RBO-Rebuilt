@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a crash, visual glitch, or unexpected behavior.
+title: "[Bug] "
+labels: ["Bugs"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: RBO-Rebuilt version
+      placeholder: Enter the version shown in the launcher.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the stage, area or menu, and describe what you expected and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Attach logs.zip
+      description: Enable logs in the launcher, reproduce the issue, close the game, and drag UserData/logs.zip here. Review the archive for personal information before posting it publicly. If you cannot generate it, explain why.
+    validations:
+      required: true

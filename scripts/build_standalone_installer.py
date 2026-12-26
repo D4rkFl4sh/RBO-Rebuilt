@@ -125,6 +125,7 @@ def main():
                     graphics_api_version=2, source_sha256=previous["source_sha256"],
                     source_data_policy="base_stage_scripts_and_stage_select_packed",
                     runtime_sha256=None, recompile_only=True, opening_from_original=True,
+                    diagnostics_privacy="game_only",
                     initial_user_files=[], files=files)
     content = {
         "RBO-Rebuilt.exe": ((root / "RBO-Rebuilt.exe").read_bytes(), "launcher"),
