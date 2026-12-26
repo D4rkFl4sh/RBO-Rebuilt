@@ -35,10 +35,6 @@
 > **Work in Progress**<br>
 > A maintainer has completed the base campaign through the credits. This development build still has crashes, graphics issues and performance drops. Back up your saves before testing.
 
-## Support
-
-If you would like to support the maintainer, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
-
 ## Download
 
 Check [GitHub Releases](https://github.com/D4rkFl4sh/RBO-Rebuilt/releases) for public Windows setup packages. Setup recompiles the game locally from your own supported copy of Ragnarok Battle Offline. The same public release page serves testers and other users. Keep your existing UserData when moving to a new local installation.
@@ -133,5 +129,10 @@ Two Rust projects informed the technical approach. These credits acknowledge res
 RBO-Rebuilt's own redistributable code is available under the [MIT License](LICENSE). The license does not cover original game assets, artwork, music, sound effects, trademarks or game data. These remain the property of their respective owners.
 
 ---
+
+## Support
+
+If you would like to support the maintainer, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
+
 
 <p align="center"><strong></strong></p>
