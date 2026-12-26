@@ -128,7 +128,6 @@ Two Rust projects informed the technical approach. These credits acknowledge res
 
 RBO-Rebuilt's own redistributable code is available under the [MIT License](LICENSE). The license does not cover original game assets, artwork, music, sound effects, trademarks or game data. These remain the property of their respective owners.
 
----
 
 ## Support
 
