@@ -35,9 +35,10 @@ function Get-RboTestingIdentity {
 }
 
 function Find-RboChannelGit {
+    param([switch]$Developer)
     $root=Split-Path -Parent $PSScriptRoot
     $bundled=Join-Path $root 'Updater/Git/cmd/git.exe'
-    if(Test-Path -LiteralPath $bundled -PathType Leaf){return $bundled}
+    if(!$Developer -and (Test-Path -LiteralPath $bundled -PathType Leaf)){return $bundled}
 
     $git=Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if($git){return $git.Source}

@@ -2,7 +2,7 @@
 
 ## What is available
 
-Use **RBO-Native.exe** on Windows x86-64. The development launcher reads
+Use **RBO-Rebuilt.exe** on Windows x86-64. The development launcher reads
 the local scripts on startup. Restart it after changing the scripts.
 **Builds** opens the existing build controls inside the same launcher.
 
@@ -11,7 +11,8 @@ the local scripts on startup. Restart it after changing the scripts.
 | Recompile dev build | Always compile and select a new development build |
 | Update dev build | Recompile only if the selected input or tracked build sources changed |
 | Create Portable build | Make a new personal Portable from the selected development build |
-| Update Portable build | Refresh the package, preserve user files and sync signed core patches to private GitHub branches |
+| Update Portable build | Refresh the local package and preserve user files |
+| Update Github Repo | Publish signed patches from the selected development build to the private Testing channel |
 
 Run **Update dev build** first when the runtime code changed. Updating Portable
 alone packages the selected runtime. It also builds the signed-update verifier
@@ -73,13 +74,14 @@ try {
 ```
 
 The standalone command verifies locally by default. In the launcher,
-**Update Portable build** authorizes automatic distribution. Select this
-action only for an approved build. The job saves the previous immutable base
-under `.updates/bases/<image-digest>`, verifies the local Portable, signs
-and reconstructs each compatible patch, then pushes only core.patch,
-manifest.json and manifest.sig. No tag or GitHub Release is created.
+**Update Github Repo** publishes the selected, already compiled development build.
+**Update Portable build** saves the previous immutable base under
+`.updates/bases/<image-digest>` and refreshes the local package independently.
+The publishing job verifies the selected executable and image manifest, signs
+and reconstructs each compatible patch, then pushes the patch, signed manifests
+and tester launcher script. No tag or GitHub Release is created.
 Keep these local bases and publication receipts to support older installations.
-If a push fails, repeat **Update Portable build**. Successful targets are
+If a push fails, repeat **Update Github Repo**. Successful targets are
 skipped. Identical builds generate no new patches. Each retained base costs
 one executable on disk. An incompatible image requires a new Portable.
 The commit field records the checkout HEAD at sync time. The executable
@@ -87,7 +89,7 @@ digest identifies the actual build, including uncommitted changes.
 
 ## Alternative HTTPS Testing service
 
-The private source repository is D4rkFl4sh/RBO-Native. Do not invite testers
+The private source repository is D4rkFl4sh/RBO-Native (renaming to RBO-Rebuilt). Do not invite testers
 to it or give them GitHub source credentials. Use a separate HTTPS artifact
 service with a revocable random credential per tester. The included WSGI
 application is a read-only origin implementation. No service was deployed.

@@ -1,4 +1,10 @@
-# Development Status
+# RBO-Rebuilt — Development Status
+
+The maintainer validated the original Japanese Caution screen, skills and dialogue.
+The opening appeared unchanged in the comparison. The next development area is
+online multiplayer. The title menu entry is under implementation; networking,
+deterministic snapshots and rollback remain separate acceptance work. No progress
+weights or scores were changed for the identity change.
 
 Evaluated on 2026-12-13 for Windows x86-64, base game and Ex1 through Ex3.
 
@@ -178,4 +184,4 @@ Global share 7%. Current progress 63.5%.
 - Manual and automated findings are recorded in the [development changelog](CHANGELOG.md) and the [compatibility matrix](../compatibility/COMPATIBILITY_MATRIX.md). Raw tester logs remain private.
 - Linux, ARM64, localization tools, cosmetic modding, online multiplayer, P2P, rollback netcode and online lobbies are outside this score.
 - The 40% F0–F8 result is preserved in the [historical phases](PROJECT_PHASES.md). Its scope and scoring differ from the current model.
-- [PROJECT_PROGRESS.json](PROJECT_PROGRESS.json) contains the assessment. The README uses this assessment for its progress indicators.
+- [PROJECT_PROGRESS.json](PROJECT_PROGRESS.json) contains the assessment. Run `python scripts/generate_development_status.py --check` to confirm derived files match.

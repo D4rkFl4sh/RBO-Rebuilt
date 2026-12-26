@@ -260,13 +260,14 @@ def main():
     p.add_argument('--update',action='store_true')
     p.add_argument('--skip-character-export', action='store_true')
     p.add_argument('--product-version')
+    p.add_argument('--public-updates', action='store_true')
     p.add_argument('--git-root', type=Path)
     p.add_argument('--game-root',type=Path,default=Path('C:/Decompiler/Projects/RBOOG/Ragnarok Battle Offline OG'))
     a=p.parse_args();root=Path(__file__).resolve().parents[1]
     build=a.build.resolve(strict=True);dest=a.destination.absolute()
     if not build.is_relative_to(root/'out') or dest!=root/'Portable':raise ValueError('Only an ignored local build and the requested Portable folder are allowed')
     if dest.exists()and(dest.is_symlink()or(any(dest.iterdir())and not(dest/'Runtime/portable-runtime.json').is_file())):raise ValueError('Unknown existing portable folder')
-    enrollment=update_channel(root,dest)
+    enrollment=None if a.public_updates else update_channel(root,dest)
     git_root = portable_git_root(a.git_root) if enrollment and enrollment[1]['endpoint'] == GITHUB_TESTING_ORIGIN else None
     shared = shared_tester_key(root) if git_root else None
     old_package=read(dest/'portable-package.json')if(dest/'portable-package.json').is_file()else None
@@ -342,7 +343,8 @@ def main():
     for script in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1',
                    'recompile_dialog.ps1','portable_recompile.ps1'):
         copy(root/'scripts'/script,'scripts/'+script,'launcher_script')
-    copy(root/'out/update-tools/release/rbo-update.exe','Updater/rbo-update.exe','updater')
+    if not a.public_updates:
+        copy(root/'out/update-tools/release/rbo-update.exe','Updater/rbo-update.exe','updater')
     if enrollment:
         key,policy=enrollment
         copy(key,'Updater/update-public.blob','update_public_key')
@@ -379,9 +381,9 @@ el EXE. Las rutas se calculan al iniciar y se adaptan a la letra de la unidad.
 
 UserData contiene tus preferencias y partidas; conserva esta carpeta al actualizar.
 Puedes activar o desactivar los logs en el launcher. Las sesiones con logs se guardan en carpetas separadas dentro de UserData/logs.zip y las copias de partidas en UserData/SaveBackups.
-Para actualizar desde GitHub usa el Git incluido en el paquete y el Cliente OpenSSH de Windows.
-Pulsa Check for Updates para buscar e instalar actualizaciones. Si falta acceso, contacta al administrador.
-No redistribuyas el paquete ni su clave.
+'''+('Select Check for Updates to find new versions on https://github.com/D4rkFl4sh/RBO-Rebuilt/releases.\n'
+     'Keep your UserData when installing a new version.' if a.public_updates else
+     'Legacy private updates require the included Git client and Windows OpenSSH.')+'''
 El launcher permite elegir resolucion, controles, volumen, modo de ventana y pausa.
 Para4:3 directo, desactiva16:9 nativo y selecciona, por ejemplo,1280x960.
 

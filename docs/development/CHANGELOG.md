@@ -1,5 +1,10 @@
 # Development log
 
+## Builder public repository routing
+
+- Update Github Repo pushes source and documentation to `D4rkFl4sh/RBO-Rebuilt` without packaging game files.
+- Portables created or refreshed by the Builder check the same public Releases channel as standalone releases. New packages use anonymous update checks.
+
 The linked archive contains entries 1–273 covering the reference audit, translation experiments, host services, startup, title, controls and early Start Game investigations through December 1, 2026. Entries from December 10 onward follow in full.
 
 [Full historical record in the private archive](https://github.com/D4rkFl4sh/RBO-Native/blob/820509c73d3522c7b4dfa772b8b2d831d3031a99/docs/development/CHANGELOG.md)
@@ -2184,3 +2189,13 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Validate the Windows host with cargo check and parse the updated PowerShell
   scripts. Actual display switching and a fresh setup installation still
   require Windows gameplay validation.
+
+## Builder release publishing and live launcher news
+
+- Publish Release validates a standalone installer from Release and uploads it to a draft before making the release public.
+- The launcher displays the latest public release notes or the changelog from GitHub. The packaged changelog remains available offline.
+
+## Release log privacy and issue forms
+
+- Standalone releases declare game-only diagnostics. Release logs omit the hardware inventory, operating system version, GPU name, and adapter memory budgets.
+- Use the Bugs or Performance form to attach UserData/logs.zip. Hardware specifications are optional and appear only on the Performance form.

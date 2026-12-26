@@ -1171,36 +1171,73 @@ if($portable -or $localBuilder){
  $newsTitle=Add-HomeLabel $news 'News & updates' 12 8 417 25
  $newsTitle.Font=[Drawing.Font]::new('Segoe UI',11,[Drawing.FontStyle]::Bold)
  $notesPath=if($portable){Join-Path $root 'CHANGELOG.md'}else{Join-Path $root 'docs/development/CHANGELOG.md'}
- $newsText=Add-HomeLabel $news 'This package has no changelog.' 12 39 417 54
- if(Test-Path -LiteralPath $notesPath -PathType Leaf){
-  $notes=Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8
-  $releases=[regex]::Matches($notes,'(?m)^## (?<title>[^\r\n]+)')
-  if($releases.Count){
-   $current=$releases[$releases.Count-1]
-   $summary=[regex]::Match($notes.Substring($current.Index+$current.Length),'(?m)^- (.+)$')
-   $newsText.Text=$current.Groups['title'].Value
-   if($summary.Success){
-    $newsText.Text+=[Environment]::NewLine+$summary.Groups[1].Value.Trim()
-   }
+ $newsText=Add-HomeLabel $news 'No changelog available.' 12 39 417 54
+ $newsState=@{text='';worker=$null;pending=$null}
+ function Set-NewsContent([string]$title,[string]$notes){
+  $newsState.text=$notes
+  if(!$title){
+   $entries=[regex]::Matches($notes,'(?m)^## (?<title>[^\r\n]+)')
+   if(!$entries.Count){return}
+   $entry=$entries[$entries.Count-1]
+   $title=$entry.Groups['title'].Value
+   $notes=$notes.Substring($entry.Index+$entry.Length)
   }
-  $viewNotes=New-Object Windows.Forms.Button
-  $viewNotes.Text='View changelog'
-  $viewNotes.SetBounds(12,99,152,29)
-  $news.Controls.Add($viewNotes)
-  $viewNotes.Add_Click({
-   $viewer=New-Object Windows.Forms.Form
-   $viewer.Text='RBO-Rebuilt | Changelog'
-   $viewer.StartPosition='CenterParent'
-   $viewer.ClientSize=[Drawing.Size]::new(720,490)
-   $notesBox=New-Object Windows.Forms.TextBox
-   $notesBox.Multiline=$true;$notesBox.ReadOnly=$true;$notesBox.ScrollBars='Vertical';$notesBox.Dock='Fill'
-   $notesBox.Text=(Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8) -replace '\r?\n',[Environment]::NewLine
-   $notesBox.SelectionStart=$notesBox.TextLength
-   $notesBox.ScrollToCaret()
-   $viewer.Controls.Add($notesBox)
-   try{[void]$viewer.ShowDialog($form)}finally{$viewer.Dispose()}
-  })
+  $summary=($notes -split '\r?\n' | Where-Object {$_ -match '^\s*(?:[-*]\s+)?[^#\s]'} | Select-Object -First 1)
+  $newsText.Text=$title
+  if($summary){$newsText.Text+=[Environment]::NewLine+($summary -replace '^\s*[-*]\s+','').Trim()}
  }
+ if(Test-Path -LiteralPath $notesPath -PathType Leaf){
+  Set-NewsContent '' (Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8)
+ }
+ $viewNotes=New-Object Windows.Forms.Button
+ $viewNotes.Text='View changelog'
+ $viewNotes.Enabled=[bool]$newsState.text
+ $viewNotes.SetBounds(12,99,152,29)
+ $news.Controls.Add($viewNotes)
+ $viewNotes.Add_Click({
+  $viewer=New-Object Windows.Forms.Form
+  $viewer.Text='RBO-Rebuilt | Changelog'
+  $viewer.StartPosition='CenterParent'
+  $viewer.ClientSize=[Drawing.Size]::new(720,490)
+  $notesBox=New-Object Windows.Forms.TextBox
+  $notesBox.Multiline=$true;$notesBox.ReadOnly=$true;$notesBox.ScrollBars='Vertical';$notesBox.Dock='Fill'
+  $notesBox.Text=$newsState.text -replace '\r?\n',[Environment]::NewLine
+  $viewer.Controls.Add($notesBox)
+  try{[void]$viewer.ShowDialog($form)}finally{$viewer.Dispose()}
+ })
+ $newsPoll=New-Object Windows.Forms.Timer
+ $newsPoll.Interval=250
+ $newsPoll.Add_Tick({
+  if(!$newsState.pending.IsCompleted){return}
+  $newsPoll.Stop()
+  try{
+   $result=$newsState.worker.EndInvoke($newsState.pending) | Select-Object -First 1
+   if($result -and $result.text){
+    Set-NewsContent $result.title $result.text
+    $viewNotes.Enabled=$true
+   }
+  }catch{Write-Verbose $_.Exception.Message}
+  finally{$newsState.worker.Dispose();$newsState.worker=$null;$newsState.pending=$null}
+ })
+ $form.Add_Shown({
+  $newsState.worker=[PowerShell]::Create()
+  [void]$newsState.worker.AddScript({
+   try{
+    $release=Invoke-RestMethod -Uri 'https://api.github.com/repos/D4rkFl4sh/RBO-Rebuilt/releases/latest' -UserAgent 'RBO-Rebuilt' -TimeoutSec 8 -ErrorAction Stop
+    if(!$release.draft -and !$release.prerelease -and $release.body){
+     $title=if($release.name){$release.name}else{$release.tag_name}
+     return @{title=$title;text=$release.body}
+    }
+   }catch{}
+   try{
+    $markdown=Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/D4rkFl4sh/RBO-Rebuilt/main/docs/development/CHANGELOG.md' -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
+    $body=[Text.Encoding]::UTF8.GetString($markdown.RawContentStream.ToArray())
+    return @{title='';text=$body}
+   }catch{}
+  }.ToString())
+  $newsState.pending=$newsState.worker.BeginInvoke()
+  $newsPoll.Start()
+ })
  $folders=New-HomePanel 482 505 456 140
  $foldersTitle=Add-HomeLabel $folders 'Game folders' 12 8 340 25
  $foldersTitle.Font=[Drawing.Font]::new('Segoe UI',11,[Drawing.FontStyle]::Bold)
@@ -1456,6 +1493,8 @@ try{
  $timer.Dispose()
  $updatePoll.Stop()
  $updatePoll.Dispose()
+ if($newsPoll){$newsPoll.Stop();$newsPoll.Dispose()}
+ if($newsState -and $newsState.worker){$newsState.worker.Dispose()}
  if($previewedUpdate.worker){$previewedUpdate.worker.Dispose()}
  if($cover -and $cover.Image){$cover.Image.Dispose()}
  if($galleryLogo -and $galleryLogo.Image){$galleryLogo.Image.Dispose()}

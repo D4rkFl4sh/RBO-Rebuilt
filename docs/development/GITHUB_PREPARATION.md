@@ -1,7 +1,7 @@
 # GitHub preparation audit
 
 Audit date: December 10, 2026. Proposed owner: `D4rkFl4sh`. Proposed private
-repository: `RBO-Native`. Source preparation is local. No commits, tags, pushes,
+repository: `RBO-Rebuilt`. Source preparation is local. No commits, tags, pushes,
 remote changes, releases, or deletions were made.
 
 ## Storage baseline

@@ -14,8 +14,7 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#status">Status</a> ·
-  <a href="#credits--acknowledgements">Credits</a> ·
-  <a href="#Support">Support</a>
+  <a href="#credits--acknowledgements">Credits</a>
 </p>
 
 <p align="center">
@@ -35,6 +34,10 @@
 > [!WARNING]
 > **Work in Progress**<br>
 > A maintainer has completed the base campaign through the credits. This development build still has crashes, graphics issues and performance drops. Back up your saves before testing.
+
+## Support
+
+If you would like to support the maintainer, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
 
 ## Download
 
@@ -129,10 +132,6 @@ Two Rust projects informed the technical approach. These credits acknowledge res
 
 RBO-Rebuilt's own redistributable code is available under the [MIT License](LICENSE). The license does not cover original game assets, artwork, music, sound effects, trademarks or game data. These remain the property of their respective owners.
 
-
-## Support
-
-If you would like to support the maintainer, you can do so on [Ko-fi](https://ko-fi.com/temphex). Contributions are voluntary.
-
+---
 
 <p align="center"><strong></strong></p>

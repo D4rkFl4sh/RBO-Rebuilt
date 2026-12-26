@@ -590,7 +590,7 @@
       "trigger": "A runnable native build reproduces actual game startup/title imagery or animation, with clear launch and feedback instructions; a blank window is insufficient.",
       "scope": "Translated startup/title/menu observed; navigation/window fixes are candidates, no gameplay",
       "build": "out/f4-startup/depth-clear-20261201-001",
-      "launcher": "RBO-Native.exe",
+      "launcher": "RBO-Rebuilt.exe",
       "guide": "docs/development/LAUNCHER.md",
       "f4_complete": false,
       "title_reached": true,

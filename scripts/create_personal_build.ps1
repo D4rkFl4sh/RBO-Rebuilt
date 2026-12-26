@@ -1,5 +1,5 @@
-# Local build assistant. Original installation is input only and is never run.
-param([switch]$Recompile,[switch]$SkipPortable,[switch]$ValidateOnly,[switch]$SkipCharacterExport,[string]$ProductVersion,[ValidateSet('create','update')][string]$PortableOperation='update',[string]$GameExecutable='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe',[string]$BuildParent,[scriptblock]$ReportProgress)
+﻿# Local build assistant. Original installation is input only and is never run.
+param([switch]$Recompile,[switch]$SkipPortable,[switch]$ValidateOnly,[switch]$SkipCharacterExport,[switch]$PublicUpdates,[string]$ProductVersion,[ValidateSet('create','update')][string]$PortableOperation='update',[string]$GameExecutable='C:\Decompiler\Projects\RBOOG\Ragnarok Battle Offline OG\rbo.exe',[string]$BuildParent,[scriptblock]$ReportProgress)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $python='C:\Decompiler\Projects\tools\rbo-native\python\Scripts\python.exe'
@@ -49,13 +49,16 @@ try{
  }
  if($SkipPortable){Write-Host ('Build creada y seleccionada: '+$build);return}
  Write-Host 'Preparando Portable y verificando los archivos. UserData se conserva al actualizar.'
- $env:CARGO_HOME='C:\Decompiler\Projects\tools\rbo-native\rust\cargo'
- $env:RUSTUP_HOME='C:\Decompiler\Projects\tools\rbo-native\rust\rustup'
- & (Join-Path $env:CARGO_HOME 'bin/cargo.exe') +1.100.0 build --release --locked --offline -p rbo-update --target-dir out/update-tools
- if($LASTEXITCODE -ne 0){throw 'No se pudo construir el actualizador.'}
+ if(!$PublicUpdates){
+  $env:CARGO_HOME='C:\Decompiler\Projects\tools\rbo-native\rust\cargo'
+  $env:RUSTUP_HOME='C:\Decompiler\Projects\tools\rbo-native\rust\rustup'
+  & (Join-Path $env:CARGO_HOME 'bin/cargo.exe') +1.100.0 build --release --locked --offline -p rbo-update --target-dir out/update-tools
+  if($LASTEXITCODE -ne 0){throw 'No se pudo construir el actualizador.'}
+ }
  $portableArgs=@((Join-Path $PSScriptRoot 'build_portable.py'),'--build',$build,'--product-version',$version,'--destination',(Join-Path $root 'Portable'),'--game-root',(Split-Path -Parent $GameExecutable))
  $channelPolicy=Join-Path $root '.updates/testing/update-policy.json'
- if(-not $env:RBO_PORTABLE_GIT_ROOT -and (Test-Path -LiteralPath $channelPolicy)){
+ if($PublicUpdates){$portableArgs+='--public-updates'}
+ elseif(-not $env:RBO_PORTABLE_GIT_ROOT -and (Test-Path -LiteralPath $channelPolicy)){
   $policy=Get-Content -LiteralPath $channelPolicy -Raw -Encoding UTF8 | ConvertFrom-Json
   if($policy.endpoint -ceq 'https://github.com/D4rkFl4sh/RBO-Native-Updates'){
    # The desktop Builder may have neither Git in PATH nor permission to
