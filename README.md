@@ -14,6 +14,7 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#status">Status</a> ·
+  <a href="#faq">FAQ</a> ·
   <a href="#credits--acknowledgements">Credits</a>
 </p>
 
@@ -114,6 +115,20 @@ See [Development Status](docs/development/STATUS.md) for the criteria, evidence 
 The goal is to preserve 100% of the original experience while improving performance on modern hardware, supporting more graphics APIs and making future ports easier. **v0.7.0** targets full compatibility with the base game and all three expansions.
 
 After **v1.0.0**, the project may explore native localization tools, cosmetic mods, and online multiplayer with peer-to-peer connections, rollback netcode and lobbies for up to three players. Mods would be limited to cosmetic changes that preserve gameplay mechanics.
+
+## FAQ
+
+### Why is the game in Japanese without the English patch?
+
+I plan to build a native localization tool that lets anyone translate the game using its original assets, including its typography. That would make it easier for the community to create translations in more languages, such as English and Spanish.
+
+### Why weren't all three expansions supported from the start?
+
+When I started working on the recompilation, the base game had serious performance bottlenecks. Improving performance took priority then and remains a priority today. I want the game to run well on modest hardware and make it easier to port to other platforms in the future.
+
+### Why isn't online multiplayer ready yet?
+
+I'm working on synchronizing the game across PCs so each player can bring a character from their own local save. Rollback netcode is implemented, but multiplayer tests showed that synchronization and rollback still need work before online play is reliable.
 
 ## Credits & Acknowledgements
 
