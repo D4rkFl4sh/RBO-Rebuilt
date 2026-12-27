@@ -19,7 +19,10 @@ try {
   $python=Join-Path $root '../tools/rbo-native/python/Scripts/python.exe'
   . (Join-Path $PSScriptRoot 'github_testing.ps1')
   $gitExecutable=Find-RboChannelGit -Developer
-  & $python -B (Join-Path $PSScriptRoot 'publish_release.py') --git $gitExecutable $ReleaseInstaller
+  $releaseArguments=@('--git',$gitExecutable)
+  $releaseNotesPath=Join-Path $job 'release-notes.md'
+  if(Test-Path -LiteralPath $releaseNotesPath -PathType Leaf){$releaseArguments+=@('--notes-file',$releaseNotesPath)}
+  & $python -B (Join-Path $PSScriptRoot 'publish_release.py') @releaseArguments $ReleaseInstaller
   if($LASTEXITCODE){throw 'The release could not be published. See the job log.'}
   @{success=$true;mode=$Mode;game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
   exit 0

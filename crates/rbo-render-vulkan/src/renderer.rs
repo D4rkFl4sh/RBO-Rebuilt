@@ -388,15 +388,32 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         Ok(())
     }
     pub fn new() -> Result<Self> {
+        Self::with_gpu_preference(crate::modern::GpuPreference::Automatic)
+    }
+    pub(crate) fn with_gpu_preference(preference: crate::modern::GpuPreference) -> Result<Self> {
+        use crate::modern::GpuPreference;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..Default::default()
         });
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+        let selected = match preference {
+            GpuPreference::Device { vendor, device } => instance
+                .enumerate_adapters(wgpu::Backends::VULKAN)
+                .into_iter()
+                .find(|adapter| {
+                    let info = adapter.get_info();
+                    info.vendor == vendor && info.device == device
+                }),
+            _ => None,
+        };
+        let adapter = selected.or_else(|| pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: match preference {
+                GpuPreference::Integrated => wgpu::PowerPreference::LowPower,
+                _ => wgpu::PowerPreference::HighPerformance,
+            },
             force_fallback_adapter: false,
             compatible_surface: None,
-        }))
+        })))
         .ok_or("Vulkan adapter unavailable")?;
         let info = adapter.get_info();
         if info.backend != wgpu::Backend::Vulkan {

@@ -149,7 +149,7 @@ def main():
         "Runtime/Defaults/TARanking.sav": (b"", "default_configuration"),
     }
     for script in ("tester_dialog.ps1", "tester_update.ps1", "github_testing.ps1",
-                   "recompile_dialog.ps1", "portable_recompile.ps1", "session_process.ps1",
+                   "recompile_dialog.ps1", "portable_recompile.ps1", "build_cache.ps1", "session_process.ps1",
                    "public_update.ps1", "product_version_order.ps1"):
         content["scripts/" + script] = ((root / "scripts" / script).read_bytes(), "launcher_script")
     content["scripts/run_current_test.ps1"] = (

@@ -1,5 +1,77 @@
 # Development log
 
+## Recompilation cache and installer startup
+
+- Keep the developer title-frame workspace stable and reuse generated
+  source while the original executable, generator and lockfile match.
+  Retained builds still receive independent copies.
+- Keep the Portable compiler's source paths, vendored dependencies,
+  generated project and Cargo target in a local build cache protected by
+  a job lock. Reuse verified installed game data and the prepared opening
+  in place. Development Portable packaging already reuses the prepared
+  opening after checking the original movie hash.
+- Extract the launcher and its UI files first. Defer compiler, toolchain
+  and vendor extraction until the user starts Build. The installer still
+  copies its embedded ZIP to disk before reading it.
+- Added phase timings and verified cache hits, deferred extraction, and
+  script syntax with synthetic inputs. The optimization level is unchanged.
+  No full build was generated, so end-to-end speedup and gameplay timing
+  have not been measured.
+
+## Detected GPU names in Settings
+
+- List active PCI graphics adapters reported by Windows. One detected
+  adapter produces one selectable entry. Automatic remains a fallback
+  when enumeration yields no compatible entries.
+- Save the selected PCI vendor and device IDs. Vulkan and Direct3D 11
+  look up the selected model explicitly and fall back to their default
+  adapter if it is unavailable. Preserve older GPU preferences.
+
+## Launcher graphics adapter preference
+
+- Settings provides Automatic, Integrated GPU, and Dedicated GPU.
+  Development and Portable launchers pass the saved preference to the
+  native renderer. Vulkan uses its power preference and Direct3D 11
+  uses DXGI adapter preference where available.
+- Direct3D 9 keeps its default adapter. Existing settings default to
+  Automatic and release logs keep their existing privacy policy.
+
+## Resizable launcher and build diagnostics
+
+- Show complete, selectable build errors in the scrollable Status area
+  below View Logs. The progress row shows a short failure status, and
+  View Logs opens the failed build's log folder.
+- Enable resizing from the launcher frame. Scale and lay out the artwork,
+  actions, folders, news, and progress cards within the available client
+  area. Center the layout on very wide displays.
+- Validated launcher initialization and control bounds at 820×640 and
+  1600×940 without opening a window.
+
+## Unlabeled Windows installers and update actions
+
+- Publish Release uploads the versioned Windows installer without a GitHub
+  label. Removed labels from the existing v0.2.91, v0.2.92, and v0.2.94
+  assets without replacing their files.
+- Check for Updates only checks for releases. The primary Update action
+  downloads, verifies and opens setup for the existing installation.
+- Previously shipped launchers still contain their original label check
+  and browser fallback. Running a newer setup against the existing
+  folder installs the new launcher and preserves UserData.
+
+## Builder release notes editor
+
+- The Publish Release dialog accepts Markdown notes for the selected
+  installer. Blank notes use the development changelog. The Builder
+  passes custom notes through a UTF-8 job file.
+
+## In-place update compatibility
+
+- Publish the canonical versioned installer filename with the display
+  label required by installed launchers through v0.2.94. The new launcher
+  accepts a versioned installer with a SHA-256 digest regardless of label.
+- The new update action downloads and verifies the installer, or reports
+  the missing metadata or installation folder inside the launcher.
+
 ## Standalone launcher missing after extraction
 
 - A tester's v0.2.92 build result identifies the missing input as the
@@ -2414,6 +2486,11 @@ Enable diagnostic logs in **Settings**, reproduce the problem, and close the gam
 ## v0.2.92
 
 Fixed an issue that prevented older tester releases from updating through the new repository.
+
+## v0.2.94
+
+- Fixed a setup issue that could interrupt recompilation when the extracted launcher was missing.
+- Setup now verifies installation files before compilation and reports the missing file if a required input is unavailable.
 
 ## Native 16:9 corrections for View Ranking and Stages 1–3
 

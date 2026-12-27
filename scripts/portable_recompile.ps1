@@ -9,9 +9,14 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'build_cache.ps1')
 function Read-JsonFile($path){Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json}
 function Sha256($path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
 function Report($percent,$phase){
+ if($script:buildClock){
+  Write-Output ('RBO_BUILD_TIMING|{0}|{1:F1} ms' -f $script:buildPhase,$script:buildClock.Elapsed.TotalMilliseconds)
+  $script:buildClock.Restart()
+ }else{$script:buildClock=[Diagnostics.Stopwatch]::StartNew()}
  $script:buildPhase=$phase
  Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"
 }
@@ -100,10 +105,17 @@ $code=1
 $work=$null
 $createdWork=$false
 $lease=$null
+$cacheLease=$null
 $previous=$null
 $buildPhase='Checking original game and destination'
 try {
  $package=Read-JsonFile (Join-Path $root 'portable-package.json')
+ if($package.recompile_only -and $env:RBO_STANDALONE_SETUP -eq '1' -and
+    $env:RBO_SETUP_PAYLOAD_ZIP -and
+    (Join-Path (Split-Path -Parent $root) 'payload.zip') -ieq $env:RBO_SETUP_PAYLOAD_ZIP){
+  Report 1 'Preparing bundled compiler tools'
+  Expand-RboCompilerPayload $env:RBO_SETUP_PAYLOAD_ZIP $root
+ }
  if(!$CompilerSource){$CompilerSource=Join-Path $root 'Compiler'}
  $compiler=Get-PlainFolder $CompilerSource
  $kit=Read-JsonFile (Join-Path $compiler 'compiler-kit.json')
@@ -186,9 +198,6 @@ try {
   $env:Path=$gnuBin+';'+$rustBin+';'+$env:Path
   $env:CARGO_HOME=Join-Path $root 'CargoHome'
   [IO.Directory]::CreateDirectory($env:CARGO_HOME)|Out-Null
-  $vendorPath=(Join-Path $root 'Vendor').Replace([char]92,'/')|ConvertTo-Json -Compress
-  $cargoConfig=@('[source.crates-io]','replace-with = "vendored"','[source.vendored]',"directory = $vendorPath")
-  [IO.File]::WriteAllLines((Join-Path $env:CARGO_HOME 'config.toml'),$cargoConfig,[Text.UTF8Encoding]::new($false))
   $toolchain=@()
   $offline=@('--offline')
  }else{
@@ -208,13 +217,54 @@ try {
  $work=Join-Path $parent ('.rbo-recompile-'+[guid]::NewGuid().ToString('N'))
  $null=New-Item -ItemType Directory -Path $work
  $createdWork=$true
- $generated=Join-Path $work 'generated'
- $target=Join-Path $work 'cargo-target'
+ $cache=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/BuildCache'
+ $cacheLease=Open-RboBuildCache $cache
+ $target=Join-Path $cache 'cargo-target'
+ if($bundled){
+  # Setup's extraction path changes every time. Keep Cargo's local path
+  # dependencies and their timestamps stable across installer versions.
+  $stableCompiler=Join-Path $cache 'Compiler'
+  $compilerPrefix=$compiler.TrimEnd('\')+'\'
+  $kitPaths=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach($file in Get-ChildItem -LiteralPath $compiler -Recurse -File){
+   $relative=$file.FullName.Substring($compilerPrefix.Length)
+   [void]$kitPaths.Add($relative)
+   Copy-RboChangedFile $file.FullName (Join-Path $stableCompiler $relative)
+  }
+  $stablePrefix=$stableCompiler.TrimEnd('\')+'\'
+  foreach($file in Get-ChildItem -LiteralPath $stableCompiler -Recurse -File){
+   if(!$kitPaths.Contains($file.FullName.Substring($stablePrefix.Length))){[IO.File]::Delete($file.FullName)}
+  }
+  $compiler=$stableCompiler
+  $stableVendor=Join-Path $cache 'Vendor'
+  $vendorReceipt=Join-Path $stableVendor '.rbo-lock'
+  $vendorKey=Sha256 (Join-Path $compiler 'Cargo.lock')
+  if(!(Test-Path -LiteralPath $vendorReceipt -PathType Leaf) -or [IO.File]::ReadAllText($vendorReceipt) -cne $vendorKey){
+   Remove-RboCacheTree $cache 'Vendor.pending'
+   $pendingVendor=Join-Path $cache 'Vendor.pending'
+   Copy-Item -LiteralPath (Join-Path $root 'Vendor') -Destination $pendingVendor -Recurse
+   [IO.File]::WriteAllText((Join-Path $pendingVendor '.rbo-lock'),$vendorKey)
+   Remove-RboCacheTree $cache 'Vendor'
+   [IO.Directory]::Move($pendingVendor,$stableVendor)
+  }
+  $vendorPath=$stableVendor.Replace([char]92,'/')|ConvertTo-Json -Compress
+  $cargoConfig=@('[source.crates-io]','replace-with = "vendored"','[source.vendored]',"directory = $vendorPath")
+  [IO.File]::WriteAllLines((Join-Path $env:CARGO_HOME 'config.toml'),$cargoConfig,[Text.UTF8Encoding]::new($false))
+ }
  $install=Join-Path $work 'portable'
  Report 3 'Preparing and verifying installation files'
  function Install-File($source,$relative,$category,$sha){
   if($relative -notmatch '^[^/\\:]+(?:/[^/\\:]+)*$' -or @($relative.Split('/') | Where-Object {$_ -in '.','..'}).Count){
    throw 'Invalid package path.'
+  }
+  if($UpdateExisting -and $category -eq 'game_data' -and $sha){
+   $existing=Get-Item -LiteralPath (Join-Path $output $relative) -Force -ErrorAction SilentlyContinue
+   if($existing -is [IO.FileInfo] -and !($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    $null=Get-PlainFolder $existing.Directory.FullName
+    if((Sha256 $existing.FullName) -ceq $sha){
+     return [pscustomobject]@{path=$relative;bytes=$existing.Length;sha256=$sha;category=$category}
+    }
+   }
   }
   if(!(Test-Path -LiteralPath $source -PathType Leaf)){
    throw "Missing build input ($category): $relative. Source: $source"
@@ -257,25 +307,41 @@ try {
   Report 4 'Preparing the opening from your copy'
   $movie=Join-Path $install 'Media/opening.avi'
   [IO.Directory]::CreateDirectory((Split-Path -Parent $movie))|Out-Null
-  & $ffmpeg -hide_banner -loglevel error -nostdin -n -i $openingSource -map '0:v:0' -map '0:a:0' -c:v rawvideo -pix_fmt bgr24 -r '30000/1001' -fps_mode cfr -c:a pcm_s16le -ar 44100 -f avi $movie
-  if($LASTEXITCODE){throw 'Could not prepare the opening from your original copy.'}
-  $movieEntry=[pscustomobject]@{path='Media/opening.avi';bytes=(Get-Item -LiteralPath $movie).Length;sha256=(Sha256 $movie);category='prepared_movie'}
+  $oldMovie=@($previous.files | Where-Object {$_.path -ceq 'Media/opening.avi' -and $_.category -eq 'prepared_movie'})
+  $oldOpening=@($previous.files | Where-Object {$_.path -ieq 'GameData/DATA/Movie/opening.mpg'})
+  $installedMovie=Join-Path $output 'Media/opening.avi'
+  if($oldMovie.Count -eq 1 -and $oldOpening.Count -eq 1 -and
+     (!$previous.opening_format -or $previous.opening_format -ceq 'avi-bgr24-pcm-ntsc-v1') -and
+     $oldOpening[0].sha256 -ceq $openingEntry[0].sha256 -and
+     (Test-Path -LiteralPath $installedMovie -PathType Leaf) -and
+     (Sha256 $installedMovie) -ceq $oldMovie[0].sha256){
+   $null=Get-PlainFolder (Split-Path -Parent $installedMovie)
+   $movieEntry=[pscustomobject]@{path='Media/opening.avi';bytes=(Get-Item -LiteralPath $installedMovie).Length;sha256=$oldMovie[0].sha256;category='prepared_movie'}
+  }else{
+   & $ffmpeg -hide_banner -loglevel error -nostdin -n -i $openingSource -map '0:v:0' -map '0:a:0' -c:v rawvideo -pix_fmt bgr24 -r '30000/1001' -fps_mode cfr -c:a pcm_s16le -ar 44100 -f avi $movie
+   if($LASTEXITCODE){throw 'Could not prepare the opening from your original copy.'}
+   $movieEntry=[pscustomobject]@{path='Media/opening.avi';bytes=(Get-Item -LiteralPath $movie).Length;sha256=(Sha256 $movie);category='prepared_movie'}
+  }
   $files+=$movieEntry
   $package|Add-Member -NotePropertyName opening_bytes -NotePropertyValue $movieEntry.bytes -Force
   $package|Add-Member -NotePropertyName opening_sha256 -NotePropertyValue $movieEntry.sha256 -Force
+  $package|Add-Member -NotePropertyName opening_format -NotePropertyValue 'avi-bgr24-pcm-ntsc-v1' -Force
   $package.PSObject.Properties.Remove('opening_from_original')
  }
  $sourceManifest=Join-Path $compiler 'Cargo.toml'
  Report 5 'Generating code from rbo.exe'
- Push-Location $compiler
- try {
-  & $cargoPath @toolchain run @offline --target-dir $target --release --locked --manifest-path $sourceManifest -p rbo-recomp -- prepare-title-frame $game.FullName $generated
-  if($LASTEXITCODE){throw 'Could not translate the original executable.'}
- }finally{Pop-Location}
+ $key=Get-RboBuildKey @('prepare-title-frame',$package.source_sha256,$compiler) @(
+  (Join-Path $compiler 'crates/rbo-recomp'),(Join-Path $compiler 'Cargo.lock'),(Join-Path $PSScriptRoot 'build_cache.ps1'))
+ $generated=Get-RboGeneratedProject $cache $key {
+  param($path)
+  Push-Location $compiler
+  try {
+   & $cargoPath @toolchain run @offline --target-dir $target --release --locked --manifest-path $sourceManifest -p rbo-recomp -- prepare-title-frame $game.FullName $path
+   if($LASTEXITCODE){throw 'Could not translate the original executable.'}
+  }finally{Pop-Location}
+ }
  $manifest=Join-Path $generated 'Cargo.toml'
  Report 20 'Preparing dependencies'
- & $cargoPath @toolchain tree @offline --manifest-path $manifest | Out-Null
- if($LASTEXITCODE){throw 'Could not prepare the Rust dependencies.'}
  Report 30 'Compiling the native executable'
  $env:CARGO_PROFILE_DEV_OPT_LEVEL='3'
  $env:CARGO_PROFILE_DEV_DEBUG='0'
@@ -314,6 +380,7 @@ try {
  [Console]::Error.WriteLine("$buildPhase`n$($failure.Exception.Message)`n$details")
  @{success=$false;phase=$buildPhase;message=$failure.Exception.Message}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
 }finally{
+ if($cacheLease){$cacheLease.Dispose()}
  if($lease){$lease.Dispose()}
  if($createdWork -and (Test-Path -LiteralPath $work -PathType Container)){
   $resolved=Get-PlainFolder $work

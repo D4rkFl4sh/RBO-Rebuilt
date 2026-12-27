@@ -13,6 +13,7 @@
 )
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'build_cache.ps1')
 $versionScript = Join-Path $PSScriptRoot 'project_version.ps1'
 $version = if ($PSBoundParameters.ContainsKey('ProductVersion')) {
     & $versionScript -VersionToValidate $ProductVersion
@@ -41,20 +42,44 @@ $env:CARGO_INCREMENTAL='0'
 $env:CARGO_PROFILE_DEV_OVERFLOW_CHECKS='true'
 $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS='true'
 $sharedLease=$null
+$cacheLease=$null
 Push-Location $projectRoot
 try {
     $prepare=switch($Profile){'pac'{'prepare-pac'} 'wndproc'{'prepare-wndproc'} 'window'{'prepare-window'} 'timers'{'prepare-timers'} 'lifecycle'{'prepare-lifecycle'} 'seed'{'prepare-seed'} 'pre-engine'{'prepare-pre-engine'} 'engine-prefix'{'prepare-engine-prefix'} 'system-data'{'prepare-system-data'} 'engine-system'{'prepare-engine-system'} 'engine-config'{'prepare-engine-config'} 'visual-prefix'{'prepare-visual-prefix'} 'image-decode'{'prepare-image-decode'} 'texture-upload'{'prepare-texture-upload'} 'uv-vertices'{'prepare-uv-vertices'} 'uv-draw'{'prepare-uv-draw'} 'uv-calibration'{'prepare-uv-calibration'} 'uv-readback'{'prepare-uv-readback'} 'game-tables'{'prepare-game-tables'} 'font-tables'{'prepare-font-tables'} 'audio-bootstrap'{'prepare-audio-bootstrap'} 'area-records'{'prepare-area-records'} 'scene-tables'{'prepare-scene-tables'} 'system-messages'{'prepare-system-messages'} 'pre-scene'{'prepare-pre-scene'} 'intro-init'{'prepare-intro-init'} 'intro-frame'{'prepare-intro-frame'} 'title-frame'{'prepare-title-frame'} 'device-arrays'{'prepare-device-arrays'} 'conditions'{'prepare-condition-fragments'} 'input-callback'{'prepare-input-callback'} 'resource-lookup'{'prepare-resource-lookup'} 'resource-read'{'prepare-resource-read'} 'audio-thread'{'prepare-audio-thread'} default{'prepare-init'}}
     if($ReportProgress){& $ReportProgress 5 'Generating code from rbo.exe'}
-    & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $destination
-    if ($LASTEXITCODE -ne 0) {throw 'Source identification, destination validation or generation failed.'}
+    $cached=$BuildOnly -and !$IsolatedTarget -and $Profile -eq 'title-frame'
+    if($cached){
+        $cache=Join-Path $projectRoot 'target/rbo-generated'
+        $cacheLease=Open-RboBuildCache $cache
+        $key=Get-RboBuildKey @($prepare,(Get-FileHash -LiteralPath $source).Hash) @(
+            (Join-Path $projectRoot 'crates/rbo-recomp'),(Join-Path $projectRoot 'Cargo.lock'),
+            (Join-Path $projectRoot 'rust-toolchain.toml'),(Join-Path $PSScriptRoot 'build_cache.ps1'))
+        $generated=Get-RboGeneratedProject $cache $key {
+            param($path)
+            & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $path
+            if($LASTEXITCODE){throw 'Source identification, destination validation or generation failed.'}
+            & $cargo +1.100.0 fmt --manifest-path (Join-Path $path 'Cargo.toml')
+            if($LASTEXITCODE){throw 'Generated Rust formatting failed.'}
+        }
+        [void][IO.Directory]::CreateDirectory($destination)
+        foreach($entry in 'src','image','Cargo.toml','Cargo.lock','build-manifest.json'){
+            Copy-Item -LiteralPath (Join-Path $generated $entry) -Destination $destination -Recurse
+        }
+    }else{
+        & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $destination
+        if($LASTEXITCODE){throw 'Source identification, destination validation or generation failed.'}
+        $generated=$destination
+    }
     if($ReportProgress){& $ReportProgress 20 'Preparing dependencies'}
-    $manifest=Join-Path $destination 'Cargo.toml'
+    $manifest=Join-Path $generated 'Cargo.toml'
     # Preserve versions from the copied workspace lock; generating from scratch
     # could choose newer transitive versions present in a different local cache.
-    & $cargo +1.100.0 tree --offline --manifest-path $manifest | Out-Null
-    if ($LASTEXITCODE -ne 0) {throw 'Dependencies are not available in the external Cargo cache.'}
-    & $cargo +1.100.0 fmt --manifest-path $manifest
-    if ($LASTEXITCODE -ne 0) {throw 'Generated Rust formatting failed.'}
+    if(!$cached){
+        & $cargo +1.100.0 tree --offline --manifest-path $manifest | Out-Null
+        if($LASTEXITCODE){throw 'Dependencies are not available in the external Cargo cache.'}
+        & $cargo +1.100.0 fmt --manifest-path $manifest
+        if($LASTEXITCODE){throw 'Generated Rust formatting failed.'}
+    }
     $buildManifestPath=Join-Path $destination 'build-manifest.json'
     $build=Get-Content -LiteralPath $buildManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
     if($Profile -eq 'title-frame'){$build | Add-Member -NotePropertyName native_presentation_version -NotePropertyValue 1 -Force;$build | Add-Member -NotePropertyName movie_presentation_version -NotePropertyValue 2 -Force;$build | Add-Member -NotePropertyName window_focus_version -NotePropertyValue 1 -Force;$build | Add-Member -NotePropertyName graphics_api_version -NotePropertyValue 2 -Force;$build | Add-Member -NotePropertyName portable_artifact_version -NotePropertyValue 1 -Force}
@@ -83,7 +108,7 @@ try {
     }
     $build | Add-Member -NotePropertyName generated_sources -NotePropertyValue $files -Force
     $projectInputs=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'crates') -Recurse -File | Where-Object { $_.Extension -in @('.rs','.txt','.toml','.wgsl','.hlsl') })
-    $projectInputs+=@(Get-Item -LiteralPath (Join-Path $projectRoot 'Cargo.toml'),(Join-Path $projectRoot 'Cargo.lock'),(Join-Path $projectRoot 'rust-toolchain.toml'),$PSCommandPath)
+    $projectInputs+=@(Get-Item -LiteralPath (Join-Path $projectRoot 'Cargo.toml'),(Join-Path $projectRoot 'Cargo.lock'),(Join-Path $projectRoot 'rust-toolchain.toml'),(Join-Path $PSScriptRoot 'build_cache.ps1'),$PSCommandPath)
     $projectSources=@($projectInputs | Sort-Object FullName -Unique | ForEach-Object {
         @{path=[IO.Path]::GetRelativePath($projectRoot,$_.FullName).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     })
@@ -152,4 +177,4 @@ try {
     $verification | Set-Content -LiteralPath (Join-Path $destination 'verification.json') -Encoding utf8
     Write-Output "Built bounded initialization: $executable"
     Write-Output 'Bounded profile verified. Game/title startup has not been reached.'
-} finally {if($sharedLease){$sharedLease.Dispose()}; Pop-Location; $env:CARGO_INCREMENTAL=$previousIncremental; $env:CARGO_PROFILE_DEV_OPT_LEVEL=$previousOptLevel; $env:CARGO_PROFILE_DEV_OVERFLOW_CHECKS=$previousOverflowChecks; $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=$previousDebugAssertions}
+} finally {if($sharedLease){$sharedLease.Dispose()}; if($cacheLease){$cacheLease.Dispose()}; Pop-Location; $env:CARGO_INCREMENTAL=$previousIncremental; $env:CARGO_PROFILE_DEV_OPT_LEVEL=$previousOptLevel; $env:CARGO_PROFILE_DEV_OVERFLOW_CHECKS=$previousOverflowChecks; $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=$previousDebugAssertions}

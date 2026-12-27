@@ -15,6 +15,9 @@ public static class RboKeyMap {
 // Local modal keyboard capture only; no global hooks or game input injection.
 public sealed class RboDashboardForm : Form {
  public void UseMonitorWorkArea() { MaximizedBounds=Screen.FromControl(this).WorkingArea; }
+ protected override CreateParams CreateParams {
+  get { var parameters = base.CreateParams; parameters.Style |= 0x00040000; return parameters; }
+ }
 }
 public static class RboWindowChrome {
  [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
@@ -571,13 +574,40 @@ $pauseFocus=New-Object Windows.Forms.CheckBox;$pauseFocus.Text='Pause on focus l
 LabelAt 'Graphics API' 20 564
 $graphicsApi=New-Object Windows.Forms.ComboBox;$graphicsApi.Location=New-Object Drawing.Point(230,560);$graphicsApi.Width=180;$graphicsApi.DropDownStyle='DropDownList';@('Vulkan','Direct3D 9 (experimental)','Direct3D 11')|ForEach-Object{[void]$graphicsApi.Items.Add($_)}
 $apiNames=@('vulkan','d3d9','d3d11');$graphicsApi.SelectedIndex=[Array]::IndexOf($apiNames,(Get-GraphicsApi $(if($prefs){$prefs.graphics_api}else{$null})));$form.Controls.Add($graphicsApi)
-$logs=New-Object Windows.Forms.CheckBox;$logs.Text='Save diagnostic logs';$logs.Location=New-Object Drawing.Point(20,594);$logs.AutoSize=$true;$logs.Checked=Get-LogEnabled $(if($prefs){$prefs.enable_logs}else{$null});$form.Controls.Add($logs)
-$refreshApi={if($graphicsApi.SelectedIndex -eq 1){$nativeWide.Checked=$false;$windowMode.SelectedIndex=0;$nativeWide.Enabled=$false;$windowMode.Enabled=$false}else{$nativeWide.Enabled=$true;$windowMode.Enabled=$true}}
+LabelAt 'Graphics adapter' 20 594
+$gpuAdapter=New-Object Windows.Forms.ComboBox
+$gpuAdapter.SetBounds(230,590,180,25)
+$gpuAdapter.DropDownStyle='DropDownList'
+$detectedGpus=@(
+ try{
+  Get-CimInstance -ClassName Win32_VideoController -OperationTimeoutSec 3 -ErrorAction Stop | ForEach-Object {
+   if($_.Name -and $_.ConfigManagerErrorCode -eq 0 -and
+      $_.PNPDeviceID -match '^PCI\\VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})'){
+    [pscustomobject]@{name=$_.Name;id=("$($Matches[1]):$($Matches[2])").ToLowerInvariant()}
+   }
+  } | Sort-Object id -Unique
+ }catch{Write-Verbose 'Could not enumerate graphics adapters.'}
+)
+if(!$detectedGpus.Count){$detectedGpus=@([pscustomobject]@{name='Automatic';id='automatic'})}
+$gpuNames=@($detectedGpus | ForEach-Object {
+ [void]$gpuAdapter.Items.Add($_.name)
+ $_.id
+})
+$gpuAdapter.DropDownWidth=280
+$gpuAdapter.SelectedIndex=[Math]::Max(0,[Array]::IndexOf($gpuNames,[string]$prefs.gpu_preference))
+$form.Controls.Add($gpuAdapter)
+$logs=New-Object Windows.Forms.CheckBox;$logs.Text='Save diagnostic logs';$logs.Location=New-Object Drawing.Point(20,620);$logs.AutoSize=$true;$logs.Checked=Get-LogEnabled $(if($prefs){$prefs.enable_logs}else{$null});$form.Controls.Add($logs)
+$refreshApi={
+ $modernApi=$graphicsApi.SelectedIndex -ne 1
+ if(!$modernApi){$nativeWide.Checked=$false;$windowMode.SelectedIndex=0}
+ $nativeWide.Enabled=$windowMode.Enabled=$gpuAdapter.Enabled=$modernApi
+}
 $graphicsApi.Add_SelectedIndexChanged($refreshApi);& $refreshApi
 function SavePreferences {
  param([switch]$SetupOnly)
  $settingsFile=if($installedGame.root -and !$SetupOnly){Join-Path (Get-PlayStore) 'settings.json'}else{$settingsFile}
  $value=@{resolution=[string]$resolution.SelectedItem;controls=$playerBindings[0];controls_p2=$playerBindings[1];controls_p3=$playerBindings[2];volume_percent=[int]$audioSliders.Master.Value;sfx_volume=[int]$audioSliders.SFX.Value;music_volume=[int]$audioSliders.Music.Value;keep_aspect_ratio=[bool]$keepAspect.Checked;native_widescreen=[bool]$nativeWide.Checked;window_mode=$modeNames[$windowMode.SelectedIndex];pause_on_focus_loss=[bool]$pauseFocus.Checked;graphics_api=$apiNames[$graphicsApi.SelectedIndex];enable_logs=[bool]$logs.Checked}
+ $value.gpu_preference=$gpuNames[$gpuAdapter.SelectedIndex]
  # Preserve independent fields that this version of the launcher does not edit.
  if($prefs){
   foreach($property in $prefs.PSObject.Properties){
@@ -593,12 +623,29 @@ function SavePreferences {
   else{[IO.File]::Move($temporary,$settingsFile)}
  }finally{if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
 }
-$status=New-Object Windows.Forms.Label;$status.Location=New-Object Drawing.Point(20,626);$status.Size=New-Object Drawing.Size(400,34);$status.Text='D3D9 supports windowed 4:3. Diagnostic logs are enabled.';if($preferencesRecovered){$status.Text='A copy of the invalid settings was saved.'};$form.Controls.Add($status)
+$status=New-Object Windows.Forms.TextBox
+$status.SetBounds(20,646,400,26)
+$status.Multiline=$status.ReadOnly=$true
+$status.ScrollBars='Vertical'
+$status.BorderStyle='None'
+$status.AccessibleName='Status and errors'
+$status.Text='D3D9 supports windowed 4:3. Diagnostic logs are enabled.'
+if($preferencesRecovered){$status.Text='A copy of the invalid settings was saved.'}
+$form.Controls.Add($status)
 $save=New-Object Windows.Forms.Button;$save.Text='Save';$save.Location=New-Object Drawing.Point(20,674);$form.Controls.Add($save)
 $save.Add_Click({try{SavePreferences;$status.Text='Settings saved.'}catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt')|Out-Null}})
 $start=New-Object Windows.Forms.Button;$start.Text='Play';$start.Location=New-Object Drawing.Point(118,674);$form.Controls.Add($start)
 $results=New-Object Windows.Forms.Button;$results.Text='Logs';$results.Location=New-Object Drawing.Point(216,674);$results.Width=100;$form.Controls.Add($results)
-$results.Add_Click({if(-not $logs.Checked){$status.Text='Logging is off.';return};$p=Join-Path $store 'last-result.path';if(Test-Path -LiteralPath $p){Start-Process explorer.exe -ArgumentList ('"'+[IO.File]::ReadAllText($p)+'"')}else{$status.Text='No completed session yet.'}})
+$results.Add_Click({param($sender,$eventArgs)
+ if($sender.Tag -and (Test-Path -LiteralPath $sender.Tag -PathType Container)){
+  Start-Process explorer.exe -ArgumentList ('"'+$sender.Tag+'"')
+  return
+ }
+ if(-not $logs.Checked){$status.Text='Logging is off.';return}
+ $p=Join-Path $store 'last-result.path'
+ if(Test-Path -LiteralPath $p){Start-Process explorer.exe -ArgumentList ('"'+[IO.File]::ReadAllText($p)+'"')}
+ else{$status.Text='No completed session yet.'}
+})
 $updatePolicy=Join-Path $store 'update-policy.json'
 $updateTool=Join-Path $store 'rbo-update.exe'
 $updateKey=Join-Path $store 'update-public.blob'
@@ -629,12 +676,16 @@ $openUpdateOrBuilder={
   if($script:process){throw 'Wait for the game to exit.'}
   if($portable){
    if($previewedUpdate.available){
-    if(!$previewedUpdate.asset -or !$previewedUpdate.asset.inPlace -or
-       ($portableManifest.recompile_only -and !$installedGame.root)){
-     Start-Process ('https://github.com/D4rkFl4sh/RBO-Rebuilt/releases/tag/v'+$previewedUpdate.available)
-    }else{
-     Start-PublicUpdateDownload
+    if($portableManifest.recompile_only -and !$installedGame.root){
+     $status.Text='Select your existing installation folder under Game folders, then select Update.'
+     return
     }
+    if(!$previewedUpdate.asset -or !$previewedUpdate.asset.inPlace){
+     Set-PrimaryAction $null
+     $status.Text='GitHub did not provide a verifiable installer for this update. Try Check for Updates again later.'
+     return
+    }
+    Start-PublicUpdateDownload
    }else{[void](Start-AutomaticUpdateCheck -Manual)}
    return
   }
@@ -729,7 +780,7 @@ $start.Add_Click({try{
  $start.Text='Play';$start.Enabled=$true;$save.Enabled=$false;$manage.Enabled=$false
  $status.Text="$($script:gameProcesses.Count) game instance(s) running. Additional instances use isolated test saves."
 }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt')|Out-Null}})
-$previewedUpdate=@{available=$null;asset=$null;worker=$null;pending=$null;manual=$false;manualAvailable=$false}
+$previewedUpdate=@{available=$null;asset=$null;worker=$null;pending=$null;manual=$false}
 $publicDownload=@{worker=$null;pending=$null;target=$null;original=$null}
 $downloadPoll=New-Object Windows.Forms.Timer
 $downloadPoll.Interval=400
@@ -795,16 +846,11 @@ $downloadPoll.Add_Tick({param($sender,$eventArgs)
 })
 $updatePoll=New-Object Windows.Forms.Timer
 $updatePoll.Interval=400
-function Set-PrimaryAction([string]$AvailableVersion,[switch]$Manual){
+function Set-PrimaryAction([string]$AvailableVersion){
  $hadUpdate=[bool]$previewedUpdate.available
  $previewedUpdate.available=$AvailableVersion
  if(!$AvailableVersion){$previewedUpdate.asset=$null}
  $start.Text=if($AvailableVersion -and !$script:process){'Update'}else{'Play'}
- if($Manual -and $AvailableVersion){$previewedUpdate.manualAvailable=$true}
- if(!$AvailableVersion){$previewedUpdate.manualAvailable=$false}
- if($checkUpdates){
-  $checkUpdates.Text=if($previewedUpdate.manualAvailable){'Update'}else{'Check for Updates'}
- }
  if($AvailableVersion){$status.Text="Version $AvailableVersion is available."}
  elseif($hadUpdate){$status.Text="Ready to play."}
 }
@@ -819,7 +865,7 @@ $updatePoll.Add_Tick({
   $current=if($portableManifest.recompile_only){$portableManifest.product_version}else{Get-LauncherBuildVersion}
   if($available -and (Get-RboVersionOrderKey $available) -gt (Get-RboVersionOrderKey $current)){
    $previewedUpdate.asset=$asset
-   Set-PrimaryAction $available -Manual:$previewedUpdate.manual
+   Set-PrimaryAction $available
   }elseif($previewedUpdate.manual){
    Set-PrimaryAction $null
    $status.Text='No updates available.'
@@ -859,7 +905,9 @@ function Start-AutomaticUpdateCheck([switch]$Manual) {
    if($assets.Count -eq 1){
     [pscustomobject]@{
      version=$version;size=$assets[0].size;digest=$assets[0].digest
-     inPlace=$assets[0].label -ceq 'RBO-Rebuilt in-place update' -and $assets[0].digest -cmatch '^sha256:[a-f0-9]{64}$'
+     # Publish Release verifies that versioned installers support in-place
+     # updates. GitHub's display label is not part of the update contract.
+     inPlace=$assets[0].digest -cmatch '^sha256:[a-f0-9]{64}$'
     }
    }
   }.ToString())
@@ -909,6 +957,7 @@ if($portable -or $localBuilder){
  Set-RebuiltWindowIcon ''
  $desk=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
  $form.FormBorderStyle='None'
+ $form.MinimumSize=[Drawing.Size]::new([Math]::Min(770,$desk.Width),[Math]::Min(540,$desk.Height))
  $form.Padding=[Windows.Forms.Padding]::new(1)
  $form.ClientSize=[Drawing.Size]::new([Math]::Min(962,$desk.Width-24),[Math]::Min(756,$desk.Height-22))
  $form.KeyPreview=$true
@@ -980,8 +1029,8 @@ if($portable -or $localBuilder){
  $settingsForm.ForeColor=$form.ForeColor
  $settingsForm.Font=[Drawing.Font]::new('Segoe UI',10)
  $settingsForm.AutoScroll=$true
- $settingsForm.AutoScrollMinSize=[Drawing.Size]::new(760,557)
- $settingsForm.ClientSize=[Drawing.Size]::new([Math]::Min(760,$desk.Width-40),[Math]::Min(557,$desk.Height-65))
+ $settingsForm.AutoScrollMinSize=[Drawing.Size]::new(760,593)
+ $settingsForm.ClientSize=[Drawing.Size]::new([Math]::Min(760,$desk.Width-40),[Math]::Min(593,$desk.Height-65))
  $settingsForm.AutoScaleMode='Dpi'
  $settingLabels=@{}
  foreach($control in $settingsForm.Controls){
@@ -1026,7 +1075,7 @@ if($portable -or $localBuilder){
  }
  Add-SettingsHeading $settingsForm 'Settings' 24 15 450 24
  $buildLabel.SetBounds(26,62,380,24)
- $displayCard=New-SettingsCard 'Display' 24 89 346 219
+ $displayCard=New-SettingsCard 'Display' 24 89 346 255
  Move-Setting $displayCard $settingLabels['Resolution'] 18 51 112 23
  Move-Setting $displayCard $resolution 144 48 183 25
  Move-Setting $displayCard $settingLabels['Window mode'] 18 88 123 23
@@ -1034,12 +1083,14 @@ if($portable -or $localBuilder){
  Move-Setting $displayCard $settingLabels['Graphics API'] 18 125 112 23
  Move-Setting $displayCard $graphicsApi 144 122 183 25
  $nativeWide.Text='Native 16:9 (experimental)'
- Move-Setting $displayCard $nativeWide 18 159 290 22
- Move-Setting $displayCard $keepAspect 18 187 290 22
+ Move-Setting $displayCard $settingLabels['Graphics adapter'] 18 162 123 23
+ Move-Setting $displayCard $gpuAdapter 144 159 183 25
+ Move-Setting $displayCard $nativeWide 18 195 290 22
+ Move-Setting $displayCard $keepAspect 18 223 290 22
  $hint=$settingLabels['16:9 extends the view using the original assets.']
  if($hint){$settingsForm.Controls.Remove($hint);$hint.Dispose()}
 
- $optionsCard=New-SettingsCard 'Audio and preferences' 24 320 346 176
+ $optionsCard=New-SettingsCard 'Audio and preferences' 24 356 346 176
  for($i=0;$i -lt $audioNames.Count;$i++){
   $channel=$audioNames[$i]
   $label=New-Object Windows.Forms.Label
@@ -1072,9 +1123,9 @@ if($portable -or $localBuilder){
  foreach($keyButton in $boxes.Values){Set-LauncherButtonStyle $keyButton $ice $settingsForm.ForeColor}
  Set-LauncherButtonStyle $resetControls $ice $settingsForm.ForeColor
  $settingsStatus.Text='Changes apply the next time you launch the game.'
- $settingsStatus.SetBounds(25,518,430,31)
- $done.SetBounds(493,510,111,37)
- $save.SetBounds(618,510,118,37)
+ $settingsStatus.SetBounds(25,554,430,31)
+ $done.SetBounds(493,546,111,37)
+ $save.SetBounds(618,546,118,37)
  Set-LauncherButtonStyle $done ([Drawing.Color]::White) $settingsForm.ForeColor
  Set-LauncherButtonStyle $save $blue ([Drawing.Color]::White)
  $settingsForm.AcceptButton=$save
@@ -1235,10 +1286,17 @@ if($portable -or $localBuilder){
  $onBuildComplete={
   param($result)
   if(!$result.success){
-   $status.Text=$result.message
-   if($result.job){$status.Text+=" Check build logs in $($result.job)."}
+   $status.Text=($result.message -replace '^Recompilation failed\.\s*',"Recompilation failed.`r`n`r`n")
+   if($result.job){
+    $status.AppendText("`r`n`r`nBuild logs:`r`n$($result.job)")
+    $results.Tag=$result.job
+    $results.Enabled=$true
+   }
+   $status.Select(0,0)
+   $status.ScrollToCaret()
    return
   }
+  $results.Tag=$null
   try{
    & $setSetupPlayTarget $result.output
    if($setupUpdateTarget -and $installedGame.root){$recompile.Enabled=$false}
@@ -1278,7 +1336,7 @@ if($portable -or $localBuilder){
   $checkUpdates=New-Object Windows.Forms.Button
   $checkUpdates.Add_Click({
    if($script:process){$status.Text='Close the game before checking for updates.';return}
-   & $openUpdateOrBuilder
+   [void](Start-AutomaticUpdateCheck -Manual)
   })
  }
  if(!$portable){
@@ -1557,11 +1615,14 @@ if($portable -or $localBuilder){
   $buildBar.Tag=[Math]::Min(100,[Math]::Max(0,$percent))
   $buildBar.AccessibleDescription="$percent %"
   $buildBar.Invalidate()
-  $buildPhase.Text=$phase
+  $buildPhase.Text=if($phase -match '^Recompilation failed\b'){'Build stopped. See Status.'}else{$phase}
   $buildPercent.Text="$percent %"
   $buildEta.Text=if($eta){$eta -replace '^(Approx\. remaining: |Restan aprox\. )','ETA '}else{'ETA --'}
  }.GetNewClosure()
- $status.SetBounds(686,432,252,58)
+ $statusTop=120+51*$buttons.Count+8
+ $statusTitle=Add-HomeLabel $form 'Status' 686 $statusTop 252 25
+ $statusTitle.Font=[Drawing.Font]::new('Segoe UI',10,[Drawing.FontStyle]::Bold)
+ $status.SetBounds(686,($statusTop+27),252,(483-$statusTop-27))
  $status.Text=if($setupUpdateTarget){'Select your original game to update this Portable.'}
               elseif($setupSelection.canUpgrade){"Select Update to upgrade v$($installedGame.version) in this folder."}
               elseif($installedGame.root){'Select Play to start the installed game.'}
@@ -1607,16 +1668,57 @@ if($portable -or $localBuilder){
  $homeContent.SetBounds(1,38,($form.ClientSize.Width-2),($form.ClientSize.Height-39))
  $homeContent.Anchor='Top,Bottom,Left,Right'
  $homeContent.AutoScroll=$true
- $homeContent.AutoScrollMinSize=[Drawing.Size]::new(960,717)
  $homeContent.BackColor=$form.BackColor
+ $homeLayout=@{x=0;sx=1.;sy=1.}
  $homeContent.Add_Paint({param($sender,$paint)
   $offset=$sender.AutoScrollPosition
-  Draw-HomeFrame $paint.Graphics ($offset.X+12) ($offset.Y+12) 656 428
-  Draw-HomeFrame $paint.Graphics ($offset.X+674) ($offset.Y+12) 276 483
+  Draw-HomeFrame $paint.Graphics ($offset.X+$homeLayout.x+12*$homeLayout.sx) ($offset.Y+12*$homeLayout.sy) (656*$homeLayout.sx) (428*$homeLayout.sy)
+  Draw-HomeFrame $paint.Graphics ($offset.X+$homeLayout.x+674*$homeLayout.sx) ($offset.Y+12*$homeLayout.sy) (276*$homeLayout.sx) (483*$homeLayout.sy)
  })
  $existing=@($form.Controls)
  foreach($control in $existing){$homeContent.Controls.Add($control)}
  $form.Controls.Add($homeContent)
+ function Get-HomeLayoutItems($parent){
+  foreach($control in $parent.Controls){
+   [pscustomobject]@{control=$control;bounds=$control.Bounds;rounded=($null -ne $control.Region);topLevel=($parent -eq $homeContent)}
+   Get-HomeLayoutItems $control
+  }
+ }
+ $homeItems=@(Get-HomeLayoutItems $homeContent)
+ $headingSize=$heading.Font.Size
+ function Update-HomeLayout {
+  if($homeContent.ClientSize.Width -lt 80 -or $homeContent.ClientSize.Height -lt 60){return}
+  $scrollWidth=if($homeContent.ClientSize.Height -lt 717){[Windows.Forms.SystemInformation]::VerticalScrollBarWidth}else{0}
+  $width=[Math]::Min(1440,$homeContent.ClientSize.Width-$scrollWidth)
+  $height=[Math]::Max(717,[Math]::Min(1000,$homeContent.ClientSize.Height))
+  $homeLayout.x=[int][Math]::Max(0,[Math]::Floor(($homeContent.ClientSize.Width-$scrollWidth-$width)/2))
+  $homeLayout.sx=$width/960.
+  $homeLayout.sy=$height/717.
+  $scroll=$homeContent.AutoScrollPosition
+  $homeContent.SuspendLayout()
+  try{
+   $homeContent.AutoScrollMinSize=[Drawing.Size]::new(0,$height)
+   $scroll=$homeContent.AutoScrollPosition
+   foreach($item in $homeItems){
+    $b=$item.bounds
+    $x=$b.X*$homeLayout.sx
+    $y=$b.Y*$homeLayout.sy
+    if($item.topLevel){$x+=$homeLayout.x+$scroll.X;$y+=$scroll.Y}
+    $item.control.SetBounds($x,$y,($b.Width*$homeLayout.sx),($b.Height*$homeLayout.sy))
+    if($item.rounded){Set-LauncherCorners $item.control 8}
+    $item.control.Invalidate()
+   }
+   $fontSize=$headingSize*[Math]::Min(1.,$homeLayout.sx)
+   if([Math]::Abs($heading.Font.Size-$fontSize) -gt 0.1){
+    if($dashboardHeadingFont){$dashboardHeadingFont.Dispose()}
+    $script:dashboardHeadingFont=[Drawing.Font]::new('Segoe UI',[single]$fontSize,[Drawing.FontStyle]::Bold)
+    $heading.Font=$dashboardHeadingFont
+   }
+  }finally{$homeContent.ResumeLayout($true)}
+  $homeContent.Invalidate()
+ }
+ $homeContent.Add_SizeChanged({Update-HomeLayout})
+ Update-HomeLayout
 
  $caption=New-Object Windows.Forms.Panel
  $caption.Dock='Top'
@@ -1684,6 +1786,26 @@ try{
    throw 'La pantalla principal no contiene las acciones separadas.'
   }
   if($reportBuildProgress){
+   $originalApiIndex=$graphicsApi.SelectedIndex
+   $graphicsApi.SelectedIndex=1
+   if($gpuAdapter.FindForm() -ne $settingsForm -or $gpuAdapter.Enabled){throw 'The GPU selector must be disabled for Direct3D 9.'}
+   $graphicsApi.SelectedIndex=2
+   if(!$gpuAdapter.Enabled -or $gpuAdapter.Items.Count -ne $detectedGpus.Count -or $gpuAdapter.SelectedIndex -lt 0){
+    throw 'The GPU selector does not match the detected adapters.'
+   }
+   $graphicsApi.SelectedIndex=$originalApiIndex
+   $initialSize=$form.ClientSize
+   foreach($size in @([Drawing.Size]::new(820,640),[Drawing.Size]::new(1600,940))){
+    $form.ClientSize=$size
+    Update-HomeLayout
+    if($folders.Right -gt $homeContent.ClientSize.Width -or
+       $news.Bounds.IntersectsWith($folders.Bounds) -or
+       $status.Top -le $results.Bottom -or !$status.Multiline -or !$status.ReadOnly){
+     throw "Launcher controls overlap or do not fit at $size."
+    }
+   }
+   $form.ClientSize=$initialSize
+   Update-HomeLayout
    $originalBrowser=@($folders.Controls | Where-Object {$_.AccessibleName -eq 'Original game (rbo.exe)'})
    if($foldersTitle.Bounds.IntersectsWith($recompile.Bounds)){throw 'Game folders overlaps Build.'}
    if($originalBrowser.Count -ne 1 -or !$originalBrowser[0].Tag.executable -or $recompile.Parent -ne $folders){
@@ -1697,13 +1819,13 @@ try{
    & $reportBuildProgress 68 'Compiling' 'Restan aprox. 00:00:42'
    Set-PrimaryAction '9.0.0'
    if($start.Text -ne 'Update' -or $checkUpdates.Text -ne 'Check for Updates'){throw 'Automatic update action is invalid.'}
-   Set-PrimaryAction '9.0.0' -Manual
-   if($checkUpdates.Text -ne 'Update'){throw 'Manual confirmation must change Check for Updates to Update.'}
    Set-PrimaryAction $null
    if($start.Text -ne 'Play' -or $checkUpdates.Text -ne 'Check for Updates'){throw 'Actions did not reset after the update cleared.'}
    if($buildBar.Tag -ne 68 -or $buildPercent.Text -ne '68 %' -or $buildEta.Text -ne 'ETA 00:00:42'){
     throw 'La pantalla principal no refleja el progreso recibido.'
    }
+   & $reportBuildProgress 90 'Recompilation failed. A required installer file is missing.' ''
+   if($buildPhase.Text -ne 'Build stopped. See Status.'){throw 'The progress bar displayed full error details.'}
   }
   Write-Output 'Launcher layout initialized without showing a window.'
  }else{
@@ -1726,4 +1848,5 @@ try{
  if($galleryPanel){foreach($tile in $galleryPanel.Controls){if($tile -is [Windows.Forms.PictureBox] -and $tile.Image){$tile.Image.Dispose()}}}
  if($settingsForm){$settingsForm.Dispose()}
  $form.Dispose()
+ if($dashboardHeadingFont){$dashboardHeadingFont.Dispose()}
 }

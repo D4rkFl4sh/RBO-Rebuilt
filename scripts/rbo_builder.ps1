@@ -128,8 +128,38 @@ $run.Add_Click({try{
      $releaseInstaller=$picker.FileName
     }finally{$picker.Dispose()}
     $name=[IO.Path]::GetFileName($releaseInstaller)
-    $choice=[Windows.Forms.MessageBox]::Show($form,"Publish $name to D4rkFl4sh/RBO-Rebuilt?",'Publish Release','YesNo','Question','Button2')
-    if($choice -ne 'Yes'){return}
+    $notesDialog=New-Object Windows.Forms.Form
+    $notesDialog.Text='Publish Release'
+    $notesDialog.ClientSize=[Drawing.Size]::new(600,360)
+    $notesDialog.StartPosition='CenterParent'
+    $notesDialog.FormBorderStyle='FixedDialog'
+    $notesDialog.MaximizeBox=$notesDialog.MinimizeBox=$false
+    $heading=New-Object Windows.Forms.Label
+    $heading.Text="Publish $name to D4rkFl4sh/RBO-Rebuilt"
+    $heading.SetBounds(16,16,568,24)
+    $hint=New-Object Windows.Forms.Label
+    $hint.Text='Release notes (Markdown). Leave blank to use the development changelog.'
+    $hint.SetBounds(16,48,568,22)
+    $editor=New-Object Windows.Forms.TextBox
+    $editor.Multiline=$true
+    $editor.AcceptsReturn=$true
+    $editor.ScrollBars='Vertical'
+    $editor.SetBounds(16,76,568,228)
+    $publish=New-Object Windows.Forms.Button
+    $publish.Text='Publish Release'
+    $publish.DialogResult='OK'
+    $publish.SetBounds(352,320,130,27)
+    $cancel=New-Object Windows.Forms.Button
+    $cancel.Text='Cancel'
+    $cancel.DialogResult='Cancel'
+    $cancel.SetBounds(492,320,92,27)
+    $notesDialog.CancelButton=$cancel
+    $notesDialog.Controls.AddRange(@($heading,$hint,$editor,$publish,$cancel))
+    $notesDialog.ActiveControl=$editor
+    try{
+     if($notesDialog.ShowDialog($form) -ne 'OK'){return}
+     $releaseNotes=$editor.Text
+    }finally{$notesDialog.Dispose()}
  }elseif($operation -eq 'updater-patch'){
 
     $choice=[Windows.Forms.MessageBox]::Show($form,'Incluir Git para Portables antiguos? Elige No solo si todos tienen Updater/Git. Comparte el ZIP solo con testers.','Create Updater Patch','YesNoCancel','Question')
@@ -158,7 +188,12 @@ $run.Add_Click({try{
  $args=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+(Join-Path $PSScriptRoot 'builder_job.ps1')+'"'),'-Mode',$operation,'-JobDirectory',('"'+$script:job+'"'))
  if($operation -notin @('updater-patch','update-github','publish-release')){$args+=@('-ProductVersion',$productVersion)}
  if($operation -notin @('release','updater-patch','update-github','publish-release')){$args+=@('-GameExecutable',('"'+$game.Text+'"'))}
- if($operation -eq 'publish-release'){$args+=@('-ReleaseInstaller',('"'+$releaseInstaller+'"'))}
+ if($operation -eq 'publish-release'){
+  $args+=@('-ReleaseInstaller',('"'+$releaseInstaller+'"'))
+  if(![string]::IsNullOrWhiteSpace($releaseNotes)){
+   [IO.File]::WriteAllText((Join-Path $script:job 'release-notes.md'),$releaseNotes,[Text.UTF8Encoding]::new($false))
+  }
+ }
  if($operation -eq 'update-github' -and $creditCodex.Checked){$args+='-CreditCodex'}
  if($includeGit){$args+='-IncludeGit'}
  if ($skipCharacters) { $args += '-SkipCharacterExport' }

@@ -79,7 +79,7 @@ def github_request(token, method, path, expected, *, payload=None, asset=None, s
         connection.close()
 
 
-def publish(token, version, stream, size, notes=None, in_place=False):
+def publish(token, version, stream, size, notes=None):
     tag = f"v{version}"
     asset_name = f"RBO-Rebuilt-{tag}.exe"
     existing = github_request(token, "GET", f"{RELEASES}/tags/{tag}", {200, 404})
@@ -96,14 +96,12 @@ def publish(token, version, stream, size, notes=None, in_place=False):
     try:
         print(f"Uploading {asset_name} to the draft release...", flush=True)
         asset_fields = {"name": asset_name}
-        if in_place:
-            asset_fields["label"] = "RBO-Rebuilt in-place update"
         asset = github_request(token, "POST", release_path + "/assets?" + urlencode(asset_fields),
                                {201}, asset=stream, size=size)
         if asset.get("name") != asset_name or asset.get("state") != "uploaded" or asset.get("size") != size:
             raise ValueError("GitHub did not confirm the complete upload.")
-        if in_place and asset.get("label") != asset_fields["label"]:
-            raise ValueError("GitHub did not confirm that this asset supports in-place updates.")
+        if asset.get("label"):
+            raise ValueError("GitHub unexpectedly assigned a display label to the installer.")
         published = github_request(token, "PATCH", release_path, {200}, payload={"draft": False})
         if published.get("draft") is not False:
             raise ValueError("GitHub did not confirm publication.")
@@ -116,6 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("installer", type=Path)
     parser.add_argument("--git", default="git")
+    parser.add_argument("--notes-file", type=Path)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -125,14 +124,20 @@ def main():
             raise ValueError("Select a generated installer in the project's Release folder.")
         with path.open("rb") as stream:
             version, size, in_place = validate_installer(path, stream)
+            if not in_place:
+                raise ValueError("Select an installer that supports in-place updates.")
             notes = None
-            if version_order_key(version) >= FIRST_RELEASE:
+            if args.notes_file is not None:
+                notes = args.notes_file.read_text(encoding="utf-8-sig")
+                if not notes.strip():
+                    raise ValueError("Release notes are empty.")
+            elif version_order_key(version) >= FIRST_RELEASE:
                 markdown = (root / "docs/development/CHANGELOG.md").read_text(encoding="utf-8-sig")
                 notes = notes_for_release(markdown, version)
             if args.check_only:
                 print(f"Validated RBO-Rebuilt v{version} ({size:,} bytes).")
             else:
-                publish(github_token(root, args.git), version, stream, size, notes, in_place)
+                publish(github_token(root, args.git), version, stream, size, notes)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, http.client.HTTPException) as error:
         parser.exit(1, f"{error}\n")
 

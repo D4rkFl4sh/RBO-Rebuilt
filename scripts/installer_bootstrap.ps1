@@ -35,8 +35,22 @@ try{
    }
   }finally{$out.Dispose()}
  }finally{$self.Dispose()}
- [IO.Compression.ZipFile]::ExtractToDirectory($zip,$payload)
- [IO.File]::Delete($zip)
+ if($env:RBO_INSTALLER_VALIDATE -eq '1'){
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$payload)
+ }else{
+  $archive=[IO.Compression.ZipFile]::OpenRead($zip)
+  try{
+   $prefix=[IO.Path]::GetFullPath($payload).TrimEnd('\')+'\'
+   foreach($entry in $archive.Entries){
+    if(!$entry.Name -or $entry.FullName -match '^(Compiler|Tools|Vendor)/'){continue}
+    $outputPath=[IO.Path]::GetFullPath((Join-Path $payload $entry.FullName))
+    if(!$outputPath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Invalid setup entry.'}
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $outputPath))
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$outputPath,$false)
+   }
+  }finally{$archive.Dispose()}
+  $env:RBO_SETUP_PAYLOAD_ZIP=$zip
+ }
  $launcher=Join-Path $payload 'RBO-Rebuilt.exe'
  if(!(Test-Path -LiteralPath $launcher -PathType Leaf)){
   throw "Setup could not find its extracted RBO-Rebuilt.exe at $launcher."

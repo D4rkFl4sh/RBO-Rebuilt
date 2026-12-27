@@ -103,13 +103,36 @@ impl Gpu {
         self.vertices.as_ref().map_or(0, |v| v.1)
     }
 
-    pub fn new() -> Result<Self> {
+    pub fn new(preference: crate::modern::GpuPreference) -> Result<Self> {
+        use crate::modern::GpuPreference;
         unsafe {
+            let preferred = match preference {
+                GpuPreference::Automatic => None,
+                GpuPreference::Device { vendor, device } => {
+                    CreateDXGIFactory1::<IDXGIFactory1>().ok().and_then(|factory| {
+                        (0..).map_while(|index| factory.EnumAdapters(index).ok()).find(|adapter| {
+                            let mut desc = DXGI_ADAPTER_DESC::default();
+                            adapter.GetDesc(&mut desc).is_ok()
+                                && desc.VendorId == vendor && desc.DeviceId == device
+                        })
+                    })
+                }
+                preference => {
+                    let priority = if matches!(preference, GpuPreference::Integrated) {
+                        DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                    } else {
+                        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
+                    };
+                    CreateDXGIFactory1::<IDXGIFactory6>().ok().and_then(|factory| {
+                        factory.EnumAdapterByGpuPreference::<IDXGIAdapter>(0, priority).ok()
+                    })
+                }
+            };
             let (mut d, mut c) = (None, None);
             let mut level = D3D_FEATURE_LEVEL_10_0;
             D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                preferred.as_ref(),
+                if preferred.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_HARDWARE },
                 HMODULE(0),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 Some(&[

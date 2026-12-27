@@ -23,6 +23,8 @@ $build=Join-Path $root $selection.build
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Logs debe ser verdadero o falso.'};$enableLogs=$settings.enable_logs}
 $api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11')){throw 'API no compatible.'};$env:RBO_RENDER_API=$api
+$env:RBO_GPU_PREFERENCE=if($settings.gpu_preference -cin @('integrated','dedicated') -or
+ $settings.gpu_preference -match '^[0-9a-f]{4}:[0-9a-f]{4}$'){$settings.gpu_preference}else{'automatic'}
 
 $nativeWide=$false
 if($null -ne $settings.native_widescreen){if($settings.native_widescreen -isnot [bool]){throw '16:9 debe ser verdadero o falso.'};$nativeWide=$settings.native_widescreen}

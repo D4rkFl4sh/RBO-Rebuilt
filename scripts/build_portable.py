@@ -343,7 +343,7 @@ def main():
     ui=portable_ui(root, include_tester_media=True)
     write('scripts/rbo_launcher.ps1',ui,'launcher_script',bom=True)
     for script in ('tester_dialog.ps1','tester_update.ps1','github_testing.ps1',
-                   'recompile_dialog.ps1','portable_recompile.ps1','public_update.ps1','product_version_order.ps1'):
+                   'recompile_dialog.ps1','portable_recompile.ps1','build_cache.ps1','public_update.ps1','product_version_order.ps1'):
         copy(root/'scripts'/script,'scripts/'+script,'launcher_script')
     if not a.public_updates:
         copy(root/'out/update-tools/release/rbo-update.exe','Updater/rbo-update.exe','updater')

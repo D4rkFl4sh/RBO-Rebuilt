@@ -152,7 +152,10 @@ impl Renderer {
     crate::frontend::impl_frontend!();
 
     pub fn new() -> Result<Self> {
-        let gpu = gpu::Gpu::new()?;
+        Self::with_gpu_preference(crate::modern::GpuPreference::Automatic)
+    }
+    pub(crate) fn with_gpu_preference(preference: crate::modern::GpuPreference) -> Result<Self> {
+        let gpu = gpu::Gpu::new(preference)?;
         let name = gpu.name.clone();
         let white = Arc::new(Texture {
             image: gpu.image(1, 1, Some(&[255; 4]))?,

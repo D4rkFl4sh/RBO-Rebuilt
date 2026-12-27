@@ -178,7 +178,19 @@ impl Adapter {
             eprintln!("RBO_METRIC startup renderer_init_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
             return Ok(adapter);
         }
-        let renderer=rbo_render_vulkan::modern::Renderer::new(&selected)?;
+        use rbo_render_vulkan::modern::{GpuPreference, Renderer};
+        let preference = match std::env::var("RBO_GPU_PREFERENCE").as_deref() {
+            Ok("integrated") => GpuPreference::Integrated,
+            Ok("dedicated") => GpuPreference::Dedicated,
+            Ok(value) => value.split_once(':').and_then(|(vendor, device)| {
+                Some(GpuPreference::Device {
+                    vendor: u32::from_str_radix(vendor, 16).ok()?,
+                    device: u32::from_str_radix(device, 16).ok()?,
+                })
+            }).unwrap_or_default(),
+            _ => GpuPreference::Automatic,
+        };
+        let renderer = Renderer::with_gpu_preference(&selected, preference)?;
         if !renderer.supports_depth16(){return Err("Native graphics D16 attachment unavailable".into());}
         let max=renderer.maximum_texture_size();let mut caps=[0;76];caps[7]=0x90000;caps[15]=1;caps[22]=max;caps[23]=max;
         if std::env::var_os("RBO_PRIVATE_DIAGNOSTICS").as_deref() == Some(std::ffi::OsStr::new("1")) {

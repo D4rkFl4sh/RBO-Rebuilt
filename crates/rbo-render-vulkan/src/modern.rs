@@ -1,5 +1,14 @@
 //! Host contract for native graphics; backend choice never selects guest logic.
 use crate::Result;
+#[derive(Clone, Copy, Default)]
+pub enum GpuPreference {
+    #[default]
+    Automatic,
+    Integrated,
+    Dedicated,
+    Device { vendor: u32, device: u32 },
+}
+
 enum Backend {
     Vulkan(super::renderer::Renderer),
     #[cfg(windows)]
@@ -15,10 +24,13 @@ pub struct Renderer {
 }
 impl Renderer {
     pub fn new(api: &str) -> Result<Self> {
+        Self::with_gpu_preference(api, GpuPreference::Automatic)
+    }
+    pub fn with_gpu_preference(api: &str, preference: GpuPreference) -> Result<Self> {
         let backend = match api {
-            "vulkan" => Backend::Vulkan(super::renderer::Renderer::new()?),
+            "vulkan" => Backend::Vulkan(super::renderer::Renderer::with_gpu_preference(preference)?),
             #[cfg(windows)]
-            "d3d11" => Backend::D3d11(super::d3d11::Renderer::new()?),
+            "d3d11" => Backend::D3d11(super::d3d11::Renderer::with_gpu_preference(preference)?),
             _ => return Err("Unsupported native graphics API".into()),
         };
         let name = match &backend {

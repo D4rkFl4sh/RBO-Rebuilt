@@ -158,7 +158,7 @@ fn movie_uses_one_reusable_texture_and_presentation_stays_four_by_three() {
 }
 #[test]
 fn presenter_keeps_movie_orientation_aspect_and_black_margins() {
-    let gpu = gpu::Gpu::new().unwrap();
+    let gpu = gpu::Gpu::new(crate::modern::GpuPreference::Automatic).unwrap();
     let image = gpu
         .image(
             2,
