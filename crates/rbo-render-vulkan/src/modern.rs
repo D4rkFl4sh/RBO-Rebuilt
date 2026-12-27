@@ -10,7 +10,7 @@ pub struct Renderer {
     backend: Backend,
     wide: bool,
     bound: Option<u32>,
-    edge_textures: std::collections::BTreeSet<u32>,
+    edge_textures: std::collections::BTreeMap<u32, u8>,
     edge_draws: u64,
 }
 impl Renderer {
@@ -340,29 +340,45 @@ impl Renderer {
         }
     }
     /// Host authenticates original landscape pixels at upload, once per texture.
-    pub fn landscape_edges(&mut self, id: u32, eligible: bool) {
-        if eligible {
-            self.edge_textures.insert(id);
+    pub fn landscape_edges(&mut self, id: u32, stage: Option<u8>) {
+        if let Some(stage) = stage {
+            self.edge_textures.insert(id, stage);
         } else {
             self.edge_textures.remove(&id);
         }
     }
-    /// Enabled only by the queued Stage2/Area8 metadata. Original draws always run.
+    /// Extend a queued scenery draw from the identified source emitter or a known landscape texture.
     pub fn draw_landscape_edges(
         &mut self,
         bytes: &[u8],
         anchor: Option<u8>,
         projection: Option<f32>,
         scale: Option<f32>,
-        phreeoni: bool,
+        edge: Option<(u8, bool)>,
     ) -> Result<()> {
+        // The legacy rejection keeps a draw if any corner intersects 4:3.
+        // Recheck the final projected actor quad before showing it in the extra margin.
+        if self.wide && anchor == Some(16) {
+            let opacity = crate::presentation::classic_right_opacity(bytes);
+            if opacity == 0. {
+                return Ok(());
+            }
+            if opacity < 1. {
+                if let Ok(mut vertices) = <[u8; 128]>::try_from(bytes) {
+                    for vertex in vertices.chunks_exact_mut(32) {
+                        vertex[19] = (f32::from(vertex[19]) * opacity).round() as u8;
+                    }
+                    return self.draw_anchored_presentation(&vertices, anchor, projection, scale);
+                }
+            }
+        }
         self.draw_anchored_presentation(bytes, anchor, projection, scale)?;
-        if !phreeoni
-            || !self.wide
-            || anchor.is_some()
-            || !self
-                .bound
-                .is_some_and(|id| self.edge_textures.contains(&id))
+        let Some((stage, right)) = edge else { return Ok(()); };
+        let source_scenery = matches!(anchor, Some(14 | 17)) && self.bound.is_some();
+        if !self.wide
+            || (!source_scenery
+                && (!matches!(anchor, None | Some(15))
+                    || self.bound.and_then(|id| self.edge_textures.get(&id)) != Some(&stage)))
         {
             return Ok(());
         }
@@ -374,14 +390,31 @@ impl Renderer {
         if size != [640, 480] {
             return Ok(());
         }
-        for q in crate::sand_edges::mirrored(bytes, 320. / 3.)
-            .into_iter()
-            .flatten()
-        {
-            self.draw_anchored_presentation(&q, None, projection, None)?;
+        let strips = if source_scenery {
+            let mut strips = if anchor == Some(17) {
+                crate::sand_edges::repeated_scenery(bytes, 320. / 3.)
+            } else {
+                crate::sand_edges::mirrored_scenery(bytes, 320. / 3.)
+            };
+            if stage == 2 {
+                // Keep the existing Phreeoni right edge rule. Only the left
+                // side needs the additional source-scenery coverage.
+                strips[1] = self.bound
+                    .filter(|id| self.edge_textures.get(id) == Some(&stage))
+                    .and_then(|_| crate::sand_edges::mirrored(bytes, 320. / 3.)[1]);
+            }
+            strips
+        } else {
+            crate::sand_edges::mirrored(bytes, 320. / 3.)
+        };
+        for (side, strip) in strips.into_iter().enumerate() {
+            // Keep the existing Phreeoni right-edge coverage.
+            if stage != 2 && (side == 1) != right { continue; }
+            let Some(q) = strip else { continue; };
+            self.draw_anchored_presentation(&q, anchor.filter(|&tag| matches!(tag, 14 | 17)), projection, scale)?;
             self.edge_draws += 1;
             if self.edge_draws == 1 {
-                eprintln!("RBO_VISUAL Phreeoni arena landscape edge extension active: native_wide=true original_scale=true");
+                eprintln!("RBO_VISUAL Stage {stage} landscape edge extension active: native_wide=true original_scale=true");
             }
         }
         Ok(())
@@ -390,6 +423,53 @@ impl Renderer {
 #[cfg(test)]
 mod edge_tests {
     use super::*;
+
+    #[test]
+    fn stencil_keeps_mouth_pixels_in_front_of_a_later_pillar_draw() {
+        fn quad(left: f32, right: f32, color: u32) -> [u8; 128] {
+            let mut vertices = [0; 128];
+            for (i, v) in vertices.chunks_exact_mut(32).enumerate() {
+                let x = if i % 2 == 0 { left } else { right };
+                let y = if i < 2 { 100.0f32 } else { 300. };
+                v[..4].copy_from_slice(&x.to_le_bytes());
+                v[4..8].copy_from_slice(&y.to_le_bytes());
+                v[12..16].copy_from_slice(&1.0f32.to_le_bytes());
+                v[16..20].copy_from_slice(&color.to_le_bytes());
+            }
+            vertices
+        }
+        for api in ["vulkan", #[cfg(windows)] "d3d11"] {
+            for (wide, size) in [(false, [640, 480]), (true, [1280, 720])] {
+                let mut r = Renderer::new(api).unwrap();
+                r.presentation(crate::presentation::Presentation::new(wide, size).unwrap()).unwrap();
+                r.scene(Some(0));
+                r.target(1, 640, 480).unwrap();
+                r.clear(3, 0xff000000).unwrap();
+                assert_eq!(r.clear(4, 0).unwrap(), 0);
+                let mouth = quad(300., 360., 0xffff0000);
+                r.draw(&mouth).unwrap();
+                for (state, value) in [(52, 1), (56, 8), (55, 5), (19, 1), (20, 2)] {
+                    r.state(state, value).unwrap();
+                }
+                r.draw(&mouth).unwrap();
+                r.clear(2, 0).unwrap();
+                for (state, value) in [(56, 3), (57, 255), (55, 1), (19, 5), (20, 6)] {
+                    r.state(state, value).unwrap();
+                }
+                let pillar = quad(180., 420., 0xff0000ff);
+                r.draw(&pillar).unwrap();
+                let pixel = |x: usize| (200 * 640 + x) * 4;
+                let pixels = r.readback(1).unwrap();
+                assert_eq!(&pixels[pixel(330)..pixel(330) + 4], &[255, 0, 0, 255]);
+                assert_eq!(&pixels[pixel(230)..pixel(230) + 4], &[0, 0, 255, 255]);
+                r.clear(4, 0).unwrap();
+                r.draw(&pillar).unwrap();
+                let pixels = r.readback(1).unwrap();
+                assert_eq!(&pixels[pixel(330)..pixel(330) + 4], &[0, 0, 255, 255]);
+            }
+        }
+    }
+
     #[test]
     fn extension_requires_wide_room_authentication_and_does_not_survive_texture_reuse() {
         for api in [
@@ -418,22 +498,34 @@ mod edge_tests {
             }
             r.upload(7, 1, 1, &[220, 180, 80, 255]).unwrap();
             r.bind_texture(Some(7)).unwrap();
-            r.draw_landscape_edges(&q, None, None, None, true).unwrap();
+            r.draw_landscape_edges(&q, None, None, None, Some((2, false))).unwrap();
             assert_eq!(r.edge_draws, 0);
-            r.landscape_edges(7, true);
-            r.draw_landscape_edges(&q, None, None, None, false).unwrap();
+            r.landscape_edges(7, Some(2));
+            r.draw_landscape_edges(&q, None, None, None, None).unwrap();
             assert_eq!(r.edge_draws, 0);
-            r.draw_landscape_edges(&q, None, None, None, true).unwrap();
+            r.draw_landscape_edges(&q, None, None, None, Some((2, false))).unwrap();
             assert_eq!(r.edge_draws, 2);
             assert!(r
                 .readback(1)
                 .unwrap()
                 .chunks_exact(4)
                 .all(|p| p == [220, 180, 80, 255]));
-            r.upload(7, 1, 1, &[255, 0, 0, 255]).unwrap();
-            r.draw_landscape_edges(&q, None, None, None, true).unwrap();
+            r.landscape_edges(7, Some(1));
+            r.draw_landscape_edges(&q, None, None, None, Some((3, true))).unwrap();
             assert_eq!(r.edge_draws, 2);
-            r.landscape_edges(7, true);
+            r.draw_landscape_edges(&q, None, None, None, Some((1, false))).unwrap();
+            assert_eq!(r.edge_draws, 3);
+            r.upload(7, 1, 1, &[255, 0, 0, 255]).unwrap();
+            r.draw_landscape_edges(&q, None, None, None, Some((2, false))).unwrap();
+            assert_eq!(r.edge_draws, 3);
+            for vertex in q.chunks_exact_mut(32) {
+                vertex[12..16].copy_from_slice(&1.0f32.to_le_bytes());
+            }
+            r.draw_landscape_edges(&q, None, None, None, Some((1, true))).unwrap();
+            assert_eq!(r.edge_draws, 3);
+            r.draw_landscape_edges(&q, Some(14), None, None, Some((1, true))).unwrap();
+            assert_eq!(r.edge_draws, 4);
+            r.landscape_edges(7, Some(2));
             r.release_texture(7);
             assert!(r.edge_textures.is_empty());
             assert_eq!(r.bound, None);

@@ -212,7 +212,7 @@ impl Renderer {
             width,
             height,
         });
-        self.commands.push(Command::Clear(t.clone(), 3, 0));
+        self.commands.push(Command::Clear(t.clone(), 7, 0));
         self.targets.insert(id, t);
         self.mark_frame_target(id);
         self.current = id;
@@ -254,7 +254,7 @@ impl Renderer {
         let targets: u64 = self
             .targets
             .values()
-            .map(|t| u64::from(t.width) * u64::from(t.height) * 6)
+            .map(|t| u64::from(t.width) * u64::from(t.height) * 8)
             .sum();
         let textures: u64 = self
             .textures

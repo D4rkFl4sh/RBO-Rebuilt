@@ -97,7 +97,7 @@ pub struct Renderer {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
-    pipelines: BTreeMap<[u32; 6], Arc<wgpu::RenderPipeline>>,
+    pipelines: BTreeMap<([u32; 6], [u32; 5]), Arc<wgpu::RenderPipeline>>,
     samplers: [wgpu::Sampler; 4],
     presenter: Option<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
     metrics: EncodeMetrics,
@@ -163,7 +163,7 @@ impl Renderer {
             let index=self.queue.submit(std::iter::empty());self.retire_submission(index);
         }
     }
-    pub fn log_storage(&self){let presentation_bytes:u64=self.movie.iter().chain(self.bezel.iter().map(|v|&v.0)).chain(self.online_frame.iter().map(|v|&v.0)).map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();let targets:u64=self.targets.values().map(|t|u64::from(t.width)*u64::from(t.height)*6).sum();let legacy:u64=self.targets.values().map(|t|u64::from(t.source[0])*u64::from(t.source[1])*6).sum();let textures:u64=self.textures.values().map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();rbo_diagnostics::line(format_args!("RBO_RENDER memory requested_target_bytes={targets} equivalent_legacy_target_bytes={legacy} requested_texture_bytes={textures} presentation_texture_bytes={presentation_bytes} targets={} textures={} native_wide={} render={}x{} note=allocation_sizes_not_resident_vram",self.targets.len(),self.textures.len(),self.presentation.wide,self.presentation.size[0],self.presentation.size[1]));}
+    pub fn log_storage(&self){let presentation_bytes:u64=self.movie.iter().chain(self.bezel.iter().map(|v|&v.0)).chain(self.online_frame.iter().map(|v|&v.0)).map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();let targets:u64=self.targets.values().map(|t|u64::from(t.width)*u64::from(t.height)*8).sum();let legacy:u64=self.targets.values().map(|t|u64::from(t.source[0])*u64::from(t.source[1])*6).sum();let textures:u64=self.textures.values().map(|t|{let s=t._image.size();u64::from(s.width)*u64::from(s.height)*4}).sum();rbo_diagnostics::line(format_args!("RBO_RENDER memory requested_target_bytes={targets} equivalent_legacy_target_bytes={legacy} requested_texture_bytes={textures} presentation_texture_bytes={presentation_bytes} targets={} textures={} native_wide={} render={}x{} note=allocation_sizes_not_resident_vram",self.targets.len(),self.textures.len(),self.presentation.wide,self.presentation.size[0],self.presentation.size[1]));}
     pub fn retained_frame_storage(&self)->u64{self.frame_vertices.as_ref().map_or(0,|v|v.1)+self.frame_uniforms.as_ref().map_or(0,|v|v.1)}
 
 
@@ -612,7 +612,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             &self.device,
             w,
             h,
-            wgpu::TextureFormat::Depth16Unorm,
+            wgpu::TextureFormat::Depth24PlusStencil8,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let t = Arc::new(Target {
@@ -624,7 +624,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             width: w,
             height: h,
         });
-        self.commands.push(Command::Clear(t.clone(), 3, 0));
+        self.commands.push(Command::Clear(t.clone(), 7, 0));
         self.targets.insert(id, t);
         self.mark_frame_target(id);
         self.current = id;
@@ -761,9 +761,9 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         self.pipelines.len()
     }
     fn pipeline(&mut self, s: [u32; 64]) -> Result<Arc<wgpu::RenderPipeline>> {
-        // Only these six fields affect the pipeline descriptor below. Alpha
-        // enable/comparison/reference are dynamic uniforms, not new pipelines.
-        let key = [s[7], s[14], s[19], s[20], s[23], s[27]];
+        // Alpha tests and the stencil reference are dynamic draw state.
+        let stencil = crate::frontend::stencil_key(&s);
+        let key = ([s[7], s[14], s[19], s[20], s[23], s[27]], stencil);
         if let Some(p) = self.pipelines.get(&key) {
             return Ok(p.clone());
         }
@@ -801,7 +801,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             },
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        let compare = match s[23] {
+        let compare = |value| Ok(match value {
             1 => wgpu::CompareFunction::Never,
             2 => wgpu::CompareFunction::Less,
             3 => wgpu::CompareFunction::Equal,
@@ -810,7 +810,22 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             6 => wgpu::CompareFunction::NotEqual,
             7 => wgpu::CompareFunction::GreaterEqual,
             8 => wgpu::CompareFunction::Always,
-            _ => return Err("Vulkan depth comparison".into()),
+            _ => return Err("Vulkan depth/stencil comparison"),
+        });
+        let stencil_op = |value| match value {
+            5 => wgpu::StencilOperation::DecrementClamp,
+            _ => wgpu::StencilOperation::Keep,
+        };
+        let stencil = if stencil[0] == 0 {
+            wgpu::StencilState::default()
+        } else {
+            let face = wgpu::StencilFaceState {
+                compare: compare(stencil[4])?,
+                fail_op: stencil_op(stencil[1]),
+                depth_fail_op: stencil_op(stencil[2]),
+                pass_op: stencil_op(stencil[3]),
+            };
+            wgpu::StencilState { front: face, back: face, read_mask: 0xff, write_mask: 0xff }
         };
         let p = self
             .device
@@ -828,14 +843,14 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth16Unorm,
+                    format: wgpu::TextureFormat::Depth24PlusStencil8,
                     depth_write_enabled: s[7] != 0 && s[14] != 0,
                     depth_compare: if s[7] != 0 {
-                        compare
+                        compare(s[23])?
                     } else {
                         wgpu::CompareFunction::Always
                     },
-                    stencil: Default::default(),
+                    stencil,
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
@@ -1042,7 +1057,10 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                                 },
                                 store: wgpu::StoreOp::Store,
                             }),
-                            stencil_ops: None,
+                            stencil_ops: Some(wgpu::Operations {
+                                load: if flags & 4 != 0 { wgpu::LoadOp::Clear(0xff) } else { wgpu::LoadOp::Load },
+                                store: wgpu::StoreOp::Store,
+                            }),
                         }),
                         timestamp_writes: None,
                         occlusion_query_set: None,
@@ -1068,17 +1086,22 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                                 load: wgpu::LoadOp::Load,
                                 store: wgpu::StoreOp::Store,
                             }),
-                            stencil_ops: None,
+                            stencil_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            }),
                         }),
                         timestamp_writes: None,
                         occlusion_query_set: None,
                     });
                     passes += 1;
                     let mut current_clip=None;
+                    let mut stencil_reference = 0;
                     while let Some(Command::Draw {
                         target: next,
                         viewport: v,
                         scissor: clip,
+                        state,
                         ..
                     }) = commands.get(index)
                     {
@@ -1087,6 +1110,10 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                         }
                         let (range, offset) = ranges[index].as_ref().unwrap();
                         pass.set_pipeline(pipelines[index].as_ref().unwrap());
+                        if state[52] != 0 && stencil_reference != state[57] & 0xff {
+                            stencil_reference = state[57] & 0xff;
+                            pass.set_stencil_reference(stencil_reference);
+                        }
                         pass.set_bind_group(
                             0,
                             bindings[index].as_ref().unwrap().as_ref(),
@@ -1228,10 +1255,19 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
   let mut r=Renderer::new().unwrap();r.presentation(crate::presentation::Presentation::new(true,[1600,900]).unwrap()).unwrap();r.scene(Some(6));r.target(1,640,480).unwrap();r.draw_anchored(&rectangle(-128.,-128.,1024.,768.,0xff00ff00),Some(9)).unwrap();r.draw_anchored(&rectangle(0.,0.,640.,480.,0xffff0000),None).unwrap();r.ensure_target(2,1600,900).unwrap();let src=r.targets.get(&1).unwrap().clone();let dst=r.targets.get(&2).unwrap().clone();r.commands.push(Command::Copy{source:src,destination:dst,rect:[0,0,1600,900],origin:[0,0]});let pixels=r.readback(2).unwrap();for(x,color)in[(100,[0,255,0,255]),(800,[255,0,0,255]),(1500,[0,255,0,255])]{let n=(450*1600+x)*4;assert_eq!(pixels[n..n+4],color,"x{x}");}
  }
  #[test]fn gpu_ranking_background_is_wide_and_tables_and_fades_remain_correct(){
-  let mut r=Renderer::new().unwrap();r.presentation(crate::presentation::Presentation::new(true,[1600,900]).unwrap()).unwrap();r.scene(Some(3));r.target(1,640,480).unwrap();
+  let mut r=Renderer::new().unwrap();r.presentation(crate::presentation::Presentation::new(true,[1600,900]).unwrap()).unwrap();r.scene(Some(10));r.target(1,640,480).unwrap();
   r.draw_anchored(&rectangle(0.,0.,1024.,512.,0xff00ff00),Some(8)).unwrap();r.draw_anchored(&rectangle(0.,0.,640.,480.,0xffff0000),Some(15)).unwrap();
+  for y in [0., 432.] {
+   r.draw_anchored(&rectangle(0., y, 640., 48., 0xff0000ff), Some(13)).unwrap();
+  }
   r.ensure_target(2,1600,900).unwrap();let src=r.targets[&1].clone();let dst=r.targets[&2].clone();r.commands.push(Command::Copy{source:src,destination:dst,rect:[0,0,1600,900],origin:[0,0]});
   let pixels=r.readback(2).unwrap();for(x,color)in[(100,[0,255,0,255]),(800,[255,0,0,255]),(1500,[0,255,0,255])]{let i=(450*1600+x)*4;assert_eq!(pixels[i..i+4],color);}
+  for y in [10, 890] {
+   for x in [0, 800, 1599] {
+    let i = (y * 1600 + x) * 4;
+    assert_eq!(pixels[i..i + 4], [0, 0, 255, 255], "x={x}, y={y}");
+   }
+  }
   r.draw_anchored(&rectangle(0.,0.,640.,480.,0xff000000),Some(15)).unwrap();let src=r.targets[&1].clone();let dst=r.targets[&2].clone();r.commands.push(Command::Copy{source:src,destination:dst,rect:[0,0,1600,900],origin:[0,0]});
   let pixels=r.readback(2).unwrap();assert!(pixels.chunks_exact(4).all(|p|p==[0,0,0,255]));
  }

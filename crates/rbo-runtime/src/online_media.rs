@@ -29,15 +29,6 @@ pub(crate) struct MediaJournal {
     frames: BTreeMap<u64, Arc<Vec<Arc<(Request, MediaContext)>>>>,
 }
 
-// D16 render targets expose no stencil plane. The modern renderer returns
-// D3DERR_INVALIDCALL for this exact source clear, which 0040F1B0 records.
-fn expected_media_result(request: &Request) -> u32 {
-    match request {
-        Request::Direct3DClear { flags: 4, stencil: 0xff, .. } => 0x8876086c,
-        _ => 0,
-    }
-}
-
 impl MediaJournal {
     pub(crate) fn new(objects: BTreeMap<u32, MediaObject>) -> Result<Self> {
         for &object in objects.keys() {
@@ -169,7 +160,7 @@ impl MediaJournal {
             }
             _ => {}
         }
-        Ok(Some(Reply::value(expected_media_result(request))))
+        Ok(Some(Reply::value(0)))
     }
 
     pub(crate) fn discard_confirmed(&mut self, before: u64) {
@@ -194,7 +185,7 @@ impl MediaJournal {
                 let reply = invoke(request, *context).map_err(|error| {
                     format!("Confirmed media frame={frame} command={index} {}: {error}", describe())
                 })?;
-                let expected = expected_media_result(request);
+                let expected = 0;
                 if reply.value != expected || !reply.writes.is_empty() || reply.last_error.is_some() {
                     return Err(format!(
                         "Confirmed media frame={frame} command={index} {}: expected={expected:08x} actual={:08x} writes={} last_error={:?}",
@@ -222,10 +213,10 @@ mod tests {
         };
         let mut journal = MediaJournal::new(BTreeMap::from([(device, MediaObject::Device)])).unwrap();
         assert_eq!(journal.enqueue(3, &request, MediaContext::default()).unwrap().unwrap().value,
-            0x8876086c);
-        let error = journal.flush(4, |_, _| Ok(Reply::value(0))).unwrap_err();
+            0);
+        let error = journal.flush(4, |_, _| Ok(Reply::value(0x8876086c))).unwrap_err();
         assert!(error.contains("frame=3 command=0 Direct3DClear"));
-        assert!(error.contains("expected=8876086c actual=00000000"));
+        assert!(error.contains("expected=00000000 actual=8876086c"));
         assert_eq!(journal.flush(4, |_, _| panic!("retry of irreversible command")).unwrap(), 0);
 
         let request = Request::Direct3DClear { object: device, flags: 2, color: 0, stencil: 0 };

@@ -1,5 +1,14 @@
 //! Shared command capture and presentation transforms for Vulkan and Direct3D11.
 //! Only resource allocation, GPU execution and presentation differ by API.
+pub(crate) fn stencil_key(state: &[u32; 64]) -> [u32; 5] {
+    if state[52] == 0 {
+        return [0; 5];
+    }
+    // DX7 defaults: KEEP on every outcome, ALWAYS compare, full masks.
+    [1, state[53].max(1), state[54].max(1), state[55].max(1),
+        if state[56] == 0 { 8 } else { state[56] }]
+}
+
 macro_rules! impl_frontend {
     () => {
         pub(crate) fn drawing_source_size(&self)->Result<[u32;2]>{self.target_size(self.current)}
@@ -88,9 +97,6 @@ macro_rules! impl_frontend {
             self.linear[if selector == 5 { 0 } else { 1 }] = linear;
         }
         pub fn clear(&mut self, flags: u32, color: u32) -> Result<u32> {
-            if flags == 4 {
-                return Ok(0x8876086c);
-            }
             let target = self
                 .targets
                 .get(&self.current)
@@ -115,6 +121,7 @@ macro_rules! impl_frontend {
                 self.state[14] = 0;
                 self.state[15] = 0;
                 self.state[27] = 0;
+                self.state[52] = 0;
                 self.bound = None;
                 self.viewport = [0, 0, 640, 480, 0f32.to_bits(), 1f32.to_bits()];
                 let margin = self.presentation.shift();
@@ -195,13 +202,13 @@ macro_rules! impl_frontend {
             {
                 if self.presentation.applies(target.source)
                     && matches!(self.scene, Some(0 | 1))
-                    && matches!(player, None | Some(15))
+                    && matches!(player, None | Some(14 | 15))
                 {
                     for v in vertices.chunks_exact_mut(32) {
                         let rhw = f32::from_le_bytes(v[12..16].try_into().unwrap());
                         // Favor the walk plane while cropping: a screen-center
                         // pivot would cut off the player's feet near the bottom.
-                        if rhw > 0. && rhw < 1. {
+                        if rhw > 0. && (rhw < 1. || (player == Some(14) && rhw == 1.)) {
                             for (offset, center) in [(0, 320.), (4, 420.)] {
                                 let value =
                                     f32::from_le_bytes(v[offset..offset + 4].try_into().unwrap());

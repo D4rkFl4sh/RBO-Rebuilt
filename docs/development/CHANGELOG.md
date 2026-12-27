@@ -1,5 +1,129 @@
 # Development log
 
+## Standalone launcher missing after extraction
+
+- A tester's v0.2.92 build result identifies the missing input as the
+  extracted `app/RBO-Rebuilt.exe`. The published local package contains
+  the manifest-matching launcher.
+- Keep each installer extraction under
+  `%LOCALAPPDATA%\RBO-Rebuilt\Setup\Sessions` and check for the launcher
+  immediately after extraction. Cleanup is limited to the current
+  installer session's plain directory.
+- PowerShell parsing and the package launcher hash were verified.
+  Tester-side validation remains pending. No release was generated.
+
+## Standalone build log directory
+
+- Standalone setup now writes new build logs to
+  `%LOCALAPPDATA%\RBO-Rebuilt\BuildJobs`. Existing logs remain accessible
+  at their original location. Portable build logs stay in `UserData\BuildJobs`.
+
+## Standalone release staging diagnostics
+
+- Two users reported an incomplete temporary-path error at 90% on v0.2.92.
+  The existing local installer contains every bundled manifest entry.
+  The cropped messages do not identify the failing file.
+- Stage and verify package inputs and prepare the opening before compiling,
+  so the post-compilation step no longer copies inputs from the installer
+  extraction directory. Missing inputs identify the package file and path.
+  The build job records the failed phase and the full error.
+- The post-demonstration ranking change and the text localization audit
+  are pending while the release issue is investigated.
+
+## Directional widescreen terrain and Egg Picky reveal
+
+- Stage 4 Area 4 and the right edge of Stage 6 Area 2 now repeat the
+  source tile in its original direction. The bridge planks and steps
+  keep the direction of their texture coordinates across the join.
+- The opening left extension in Stage 4 Area 5 follows the projection
+  from world X zero while the scenery is still near the camera. Changes
+  to the combat bound no longer remove that extension prematurely.
+- Stage 2 Area 2 uses an eased opacity ramp across 48 source pixels
+  as the actor enters the original view. The reveal still follows the
+  projected sprite and the original attack and movement script.
+- Visual validation of the joins and the Egg Picky reveal is pending.
+  No game build was generated.
+
+## Native stencil masking for overlapping boss layers
+
+- Vulkan and Direct3D 11 now execute the original queued stencil
+  comparison and mask-writing operations. Source `411270` clears the
+  stencil to `0xff` through `40F1B0`, and `411B2D` writes the mask with
+  a saturating decrement. Depth-only clears preserve the mask.
+- Modern targets use a depth/stencil attachment. Confirmed online media
+  expects the same successful stencil clear as the live renderer.
+- GPU coverage checks that a later pillar draw respects the foreground
+  mask at 4:3 and native 16:9 on both backends. The original Deviace
+  attack still needs visual validation in Stage 5 Area 6. No game build
+  was generated.
+
+## Native widescreen Stage 4 and Stage 6 edges
+
+- Routed Stage 4 Areas 4 and 7 and Stage 6 Area 2 through the original
+  scenery edge extension on either side. Stage 4 Area 5 extends only
+  the opening left edge. The displayed camera bounds determine the
+  side, and moving combat limits do not qualify as opening left edges.
+- The Deviace pillar overlap in Stage 5 Area 6 is visible in both
+  aspect ratios. Located the original attack script and sound cue.
+  The exact draw that needs an ordering or depth correction remains
+  unresolved.
+- Added runtime coverage for both approach directions and for the
+  moving left bound. Visual verification is pending.
+
+## Stage 2 actor visibility and Stage 3 cave exit
+
+- Start the Stage 2 Area 2 actor fade farther from the final right
+  camera boundary at X 6144. The threshold covers the logged camera
+  position at X 5444 while keeping the left side unrestricted.
+- Scope the Stage 3 Area 3 right-side landscape strip to the exit
+  section at X 13824. Allow coverage as the original camera approaches
+  the cave, including the logged position at X 13200.
+- Added regression coverage for both logged camera positions. In-game
+  visibility and cave seam validation remain pending.
+
+## Widescreen cave seams and Stage 2 presentation
+
+- Limited the Stage 2 Area 2 actor cutoff to the final right boundary
+  observed at world X 6144. The render-only fade spans 24 source pixels
+  as partially visible actors enter the classic view.
+- Applied a 1.10 render scale around the walk plane in Stage 2 Areas 8
+  and 9. Scenery strips use the same scale as their source layers.
+- Limited the Stage 3 Areas 3 and 8 right-side strips to the original
+  right camera limit. The room's live right limit, camera X, zoom
+  offset and focal length determine eligibility in source pixels.
+- Passed targeted runtime and renderer tests. The in-game reveal, seam
+  continuity and scale need visual validation. No game build was generated.
+
+## Ranking bands and Stage 2–3 widescreen edges
+
+- The two 640×48 ranking bands come from the loop at `452490` and
+  share queue return address `4525FD`. Corrected the previous attribution
+  to `452728` and `4527DD`, which widened the ranking heading and logo.
+- Applied the source scenery extension used in Stage 1 to the sand on the
+  left of Stage 2 Area 8, the cave on the right of Stage 3 Areas 3 and 8,
+  and the temple on the left of Stage 3 Area 9. The strips mirror nearby
+  original texels at their existing scale.
+- In Stage 2 Area 2, skip tagged actor draws entirely beyond the original
+  right edge at submission. Actors can appear when their projected quad
+  intersects the original view. The radar, actor scripts, level lengths,
+  camera and collision are unchanged. The exact reveal moment still
+  requires an in-game test.
+- Passed 11 runtime presentation tests and 49 renderer tests, including
+  GPU pixel checks at both ends of both ranking bands. No game executable
+  or release package was generated.
+
+## Native widescreen ranking bands and Stage 1 scenery
+
+- Widened the two View Ranking bands identified at queue return addresses
+  `452728` and `4527DD`. The ranking layout retains its original proportions.
+- Tagged Stage 1 scenery from queue return address `401C7E` in the runtime.
+  The renderer can continue flat and atlas-cropped terrain layers using
+  their original texture samples and scale at the Area 3 left edge and
+  Area 6 right edge. The source camera and gameplay state are untouched.
+- Passed all 48 renderer tests, the targeted runtime presentation checks,
+  and `cargo check --locked -p rbo-host-win32`. In-game visual validation is
+  pending. No game executable or release package was generated.
+
 ## Builder public repository routing
 
 - Update Github Repo pushes source and documentation to `D4rkFl4sh/RBO-Rebuilt` without packaging game files.
@@ -2286,3 +2410,14 @@ Enable diagnostic logs in **Settings**, reproduce the problem, and close the gam
 - When a supported Portable is selected for an in-place update, setup replaces files included in the verified release even if the previous inventory did not list them. Saves, logs, and other existing UserData remain in place.
 - A new installation still refuses file collisions. If an update fails during replacement, setup restores the files it already replaced.
 - Tested the legacy launcher conflict, a modified runtime file, and a locked manifest in a local fixture. No installer was generated or published.
+
+## v0.2.92
+
+Fixed an issue that prevented older tester releases from updating through the new repository.
+
+## Native 16:9 corrections for View Ranking and Stages 1–3
+
+- Route source scene 10 through the same scrolling-background presentation as the title. Keep ranking tables and navigation in their original layout.
+- Reuse matched original landscape textures at their source scale for Stage 1 Area 3 left and Area 6 right, Stage 2 Area 8 left, and Stage 3 Areas 3 and 8 right and Area 9 left. The extension carries the adjoining texture coordinates and interpolated depth.
+- Restore the original right-side actor rejection in Stage 2 Area 2 while preserving the wider scenery. No changes to the original enemy activation, camera zoom, radar, or level bounds.
+- Verified presentation and landscape unit tests, offscreen ranking coverage, shared Vulkan and Direct3D 11 edge rendering, and Windows host compilation. Live visual validation is pending. Stage 7 Area 1 is deferred.

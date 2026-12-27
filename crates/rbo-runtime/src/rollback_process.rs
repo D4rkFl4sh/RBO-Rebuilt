@@ -1918,10 +1918,9 @@ mod tests {
     }
 
     #[test]
-    fn source_stencil_clear_replays_the_d16_hresult_and_confirms_it() {
+    fn source_stencil_clear_replays_and_confirms_success() {
         const DEVICE: u32 = crate::com32::OBJECT_BASE;
         const CLEAR: u32 = crate::com32::D3D_DEVICE_STUB + 10 * 16;
-        const INVALID_CALL: u32 = 0x8876086c;
         fn dispatch(machine: &mut Machine) -> Result<Flow> {
             match machine.pc {
                 CHECKPOINT => call(machine, CLEAR, &[DEVICE, 0, 0, 4, 0, 0x3f800000, 0xff], 0x40f1d6),
@@ -1939,14 +1938,14 @@ mod tests {
             .with_media(BTreeMap::from([(DEVICE, MediaObject::Device)])).unwrap();
         let before = execution.capture(LIMIT).unwrap();
         execution.advance_tick(CHECKPOINT, 32).unwrap();
-        assert_eq!(execution.process.machine.try_borrow_mut().unwrap().regs[0], INVALID_CALL);
+        assert_eq!(execution.process.machine.try_borrow_mut().unwrap().regs[0], 0);
         let after = execution.capture(LIMIT).unwrap().state_hash().unwrap();
         execution.restore(&before).unwrap();
         execution.advance_tick(CHECKPOINT, 32).unwrap();
         assert_eq!(execution.capture(LIMIT).unwrap().state_hash().unwrap(), after);
         assert_eq!(execution.confirm_media(1, |request, _| {
             assert!(matches!(request, Request::Direct3DClear { flags: 4, stencil: 0xff, .. }));
-            Ok(Reply::value(INVALID_CALL))
+            Ok(Reply::value(0))
         }).unwrap(), 1);
     }
 

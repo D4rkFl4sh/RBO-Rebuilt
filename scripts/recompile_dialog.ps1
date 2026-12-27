@@ -120,7 +120,7 @@ $startBuild={
    if($showKit -and !$kitField.Text){throw 'Select a trusted compiler kit.'}
    $parent=$destinationField.Text
    $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-   $jobRoot=if($standaloneSetup){Join-Path $env:LOCALAPPDATA 'RBO-Native/BuildJobs'}else{Join-Path $root 'UserData/BuildJobs'}
+   $jobRoot=if($standaloneSetup){Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/BuildJobs'}else{Join-Path $root 'UserData/BuildJobs'}
   }else{
    . (Join-Path $PSScriptRoot 'builder_actions.ps1')
    $parent=Get-RboBuildParent $root $destinationField.Text $sourceField.Text

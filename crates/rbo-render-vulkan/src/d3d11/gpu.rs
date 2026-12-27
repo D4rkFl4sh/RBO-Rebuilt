@@ -47,7 +47,7 @@ pub struct Gpu {
     raster: ID3D11RasterizerState,
     samplers: Vec<ID3D11SamplerState>,
     blends: BTreeMap<[u32; 3], ID3D11BlendState>,
-    depths: BTreeMap<[u32; 3], ID3D11DepthStencilState>,
+    depths: BTreeMap<([u32; 3], [u32; 5]), ID3D11DepthStencilState>,
     swap: Option<IDXGISwapChain>,
     back: Option<ID3D11RenderTargetView>,
     size: [u32; 2],
@@ -349,7 +349,7 @@ impl Gpu {
                         Height: h,
                         MipLevels: 1,
                         ArraySize: 1,
-                        Format: DXGI_FORMAT_D16_UNORM,
+                        Format: DXGI_FORMAT_D24_UNORM_S8_UINT,
                         SampleDesc: DXGI_SAMPLE_DESC {
                             Count: 1,
                             Quality: 0,
@@ -384,12 +384,13 @@ impl Gpu {
                 ];
                 self.context.ClearRenderTargetView(&target.color, &rgba);
             }
-            if flags & 2 != 0 {
+            let depth_stencil_flags = flags >> 1 & 3;
+            if depth_stencil_flags != 0 {
                 self.context.ClearDepthStencilView(
                     &target.depth,
-                    D3D11_CLEAR_DEPTH.0 as u32,
+                    depth_stencil_flags,
                     1.,
-                    0,
+                    0xff,
                 );
             }
         }
@@ -590,11 +591,18 @@ impl Gpu {
                 self.device.CreateBlendState(&desc, Some(&mut b)).rbo()?;
                 self.blends.insert(bkey, b.unwrap());
             }
-            let dkey = [state[7], state[14], state[23]];
+            let stencil = crate::frontend::stencil_key(&state);
+            let dkey = ([state[7], state[14], state[23]], stencil);
             if !self.depths.contains_key(&dkey) {
                 if !(1..=8).contains(&state[23]) {
                     return Err("D3D11 depth comparison".into());
                 }
+                let face = D3D11_DEPTH_STENCILOP_DESC {
+                    StencilFailOp: D3D11_STENCIL_OP(stencil[1].max(1) as i32),
+                    StencilDepthFailOp: D3D11_STENCIL_OP(stencil[2].max(1) as i32),
+                    StencilPassOp: D3D11_STENCIL_OP(stencil[3].max(1) as i32),
+                    StencilFunc: D3D11_COMPARISON_FUNC(if stencil[0] == 0 { 8 } else { stencil[4] as i32 }),
+                };
                 let mut depth = None;
                 self.device
                     .CreateDepthStencilState(
@@ -610,7 +618,11 @@ impl Gpu {
                             } else {
                                 D3D11_COMPARISON_ALWAYS
                             },
-                            ..Default::default()
+                            StencilEnable: (stencil[0] != 0).into(),
+                            StencilReadMask: 0xff,
+                            StencilWriteMask: 0xff,
+                            FrontFace: face,
+                            BackFace: face,
                         },
                         Some(&mut depth),
                     )
@@ -622,7 +634,7 @@ impl Gpu {
                 .OMSetRenderTargets(Some(&[Some(target.color.clone())]), &target.depth);
             self.context
                 .OMSetBlendState(&self.blends[&bkey], None, u32::MAX);
-            self.context.OMSetDepthStencilState(&self.depths[&dkey], 0);
+            self.context.OMSetDepthStencilState(&self.depths[&dkey], state[57] & 0xff);
             self.context.RSSetState(&self.raster);
             self.context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 TopLeftX: viewport[0] as f32,

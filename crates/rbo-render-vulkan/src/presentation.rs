@@ -1,5 +1,20 @@
 //! Host-only native canvas. Never changes guest coordinates or simulation.
 use crate::Result;
+
+pub(crate) fn classic_right_opacity(vertices: &[u8]) -> f32 {
+    let Ok(quad) = <&[u8; 128]>::try_from(vertices) else { return 1.; };
+    let mut left = f32::INFINITY;
+    for v in quad.chunks_exact(32) {
+        let x = f32::from_le_bytes(v[..4].try_into().unwrap());
+        if !x.is_finite() {
+            return 1.;
+        }
+        left = left.min(x);
+    }
+    let t = ((639.5 - left) / 48.).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Presentation {
     pub wide: bool,
@@ -92,10 +107,10 @@ impl Presentation {
         // Most draws are projected world geometry. Avoid UI rectangle analysis
         // there, and in the tavern/title/map where only one anchor is needed.
         let first_flat = vertices.first().is_some() && [1., 100.].contains(&read(vertices, 12));
-        // Main init table4393DC: scene3 enters44CE80 (Ranking), whose
-        //44D130 draw calls the same46B590 backdrop as title scene2.
+        // Scene 10 (View Ranking) calls 46B590 from 45262C,
+        // sharing the scrolling backdrop with title scene 2.
         // Scene8 is startup/logos and keeps its original4:3 presentation.
-        if matches!(scene,Some(2 | 3)) && player == Some(8) {
+        if matches!(scene,Some(2 | 3 | 10)) && player == Some(8) {
             // Source backdrop is wider than the new canvas. Preserve its scale
             // and pan, but clamp translation so neither side can expose black.
             let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -104,7 +119,21 @@ impl Presentation {
             for v in vertices.chunks_exact_mut(32) { let x=read(v,0)+shift; v[..4].copy_from_slice(&x.to_le_bytes()); }
             return;
         }
-        if !matches!(scene, Some(0 | 1)) || !first_flat || matches!(player, Some(0..=2 | 10..=12)) {
+        if scene == Some(10) && player == Some(13) {
+            for v in vertices.chunks_exact_mut(32) {
+                let x = read(v, 0);
+                let x = if (-0.5..=0.).contains(&x) {
+                    -0.5
+                } else if (639.5..=640.).contains(&x) {
+                    self.width()
+                } else {
+                    x * self.width() / 640.
+                };
+                v[..4].copy_from_slice(&x.to_le_bytes());
+            }
+            return;
+        }
+        if !matches!(scene, Some(0 | 1)) || !first_flat || matches!(player, Some(0..=2 | 10..=12 | 14 | 17)) {
             let shift = match (scene, player) {
                 (Some(0 | 1), Some(0)) => 18.,
                 (Some(0 | 1), Some(2)) => self.shift() * 2. - 16.,
@@ -228,7 +257,8 @@ impl Presentation {
     pub fn scissor(self, source: [u32; 2], scene: Option<u32>, tag: Option<u8>) -> [u32; 4] {
         let size = self.extent(source);
         let centered_content = matches!((scene,tag),(Some(6),t) if t!=Some(9))
-            || matches!((scene,tag),(Some(3),t) if t!=Some(8));
+            || matches!((scene,tag),(Some(3),t) if t != Some(8))
+            || matches!((scene,tag),(Some(10),t) if !matches!(t, Some(8 | 13)));
         if self.applies(source) && centered_content {
             let scale = size[1] as f32 / 480.;
             let left = (self.shift() * scale).round() as u32;
@@ -239,7 +269,7 @@ impl Presentation {
         }
     }
     pub fn playable(scene: Option<u32>) -> bool {
-        matches!(scene, Some(0 | 1 | 2 | 3 | 4 | 6))
+        matches!(scene, Some(0 | 1 | 2 | 3 | 4 | 6 | 10))
     }
     /// Full native texture is sampled proportionally. Non-world scenes expose only
     /// its central source 4:3 region; the rest stays black from the present clear.
@@ -419,18 +449,36 @@ mod tests {
     #[test]
     fn ranking_background_fills_wide_canvas_while_tables_keep_source_frame() {
         let p=Presentation::new(true,[1600,900]).unwrap();
-        assert_eq!(p.output([640,480],[1600,900],Some(3)).1,[0,0,1600,900]);
-        assert_eq!(p.scissor([640,480],Some(3),Some(8)),[0,0,1600,900]);
-        for tag in [None,Some(15)] {assert_eq!(p.scissor([640,480],Some(3),tag),[200,0,1200,900]);}
+        assert_eq!(p.output([640,480],[1600,900],Some(10)).1,[0,0,1600,900]);
+        assert_eq!(p.scissor([640,480],Some(10),Some(8)),[0,0,1600,900]);
+        assert_eq!(p.scissor([640,480],Some(10),Some(13)),[0,0,1600,900]);
+        for y in [-0.5, 431.5] {
+            let mut band = quad(-0.5, y, 640., 48., 1.);
+            let original = band.clone();
+            p.translate_anchored([640,480], Some(10), Some(13), &mut band);
+            assert_eq!(x(&band), -0.5);
+            assert_eq!(x(&band[32..]), p.width());
+            for (a, b) in band.chunks_exact(32).zip(original.chunks_exact(32)) {
+                assert_eq!(&a[4..], &b[4..]);
+            }
+        }
+        for tag in [None,Some(15)] {assert_eq!(p.scissor([640,480],Some(10),tag),[200,0,1200,900]);}
         for left in [-170f32,-80.,0.,80.] {
             let mut bg=quad(left,0.,1024.,512.,1.);let original=bg.clone();
-            p.translate_anchored([640,480],Some(3),Some(8),&mut bg);
+            p.translate_anchored([640,480],Some(10),Some(8),&mut bg);
             assert!(x(&bg)<=0.001&&x(&bg[32..])>=p.width()-0.001);
             assert_eq!(x(&bg[32..])-x(&bg),1024.);
             for(a,b)in bg.chunks_exact(32).zip(original.chunks_exact(32)){assert_eq!(&a[4..],&b[4..]);}
         }
-        let mut table=quad(40.,40.,560.,400.,1.);p.translate_anchored([640,480],Some(3),Some(15),&mut table);
+        let mut table=quad(40.,40.,560.,400.,1.);p.translate_anchored([640,480],Some(10),Some(15),&mut table);
         assert!((x(&table)-40.-p.shift()).abs()<0.001);
+    }
+    #[test]
+    fn actor_outside_classic_right_becomes_visible_when_its_animation_reaches_the_view() {
+        assert_eq!(classic_right_opacity(&quad(680., 380., 50., 80., 0.5)), 0.);
+        assert_eq!(classic_right_opacity(&quad(615.5, 380., 50., 80., 0.5)), 0.5);
+        assert_eq!(classic_right_opacity(&quad(590., 380., 50., 80., 0.5)), 1.);
+        assert_eq!(classic_right_opacity(&[]), 1.);
     }
     fn quad(x: f32, y: f32, w: f32, h: f32, rhw: f32) -> Vec<u8> {
         let mut v = vec![0; 128];
@@ -569,7 +617,7 @@ mod tests {
                 ([0., 0., 1600., 900.], [200, 0, 1200, 900])
             );
         }
-        for scene in [Some(0), Some(1), Some(2), Some(4), Some(6),Some(3)] {
+        for scene in [Some(0), Some(1), Some(2), Some(4), Some(6),Some(10)] {
             assert_eq!(
                 p.output([640, 480], [1600, 900], scene).1,
                 [0, 0, 1600, 900]

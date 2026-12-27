@@ -66,17 +66,53 @@ fn stage02_landscape(width:u32,height:u32,pixels_sha256:&str)->bool{
 /// Source may select a 16-bit upload format. Sampling the same 32 positions at
 /// five RGB bits preserves recognition after RGB555/565 expansion. This hashes
 /// only96 bytes, once at upload; no image pixels are retained or embedded here.
-fn stage02_landscape_sample(w:u32,h:u32,rgba:&[u8])->bool{
-    if w!=2048||h!=1024||rgba.len()!=w as usize*h as usize*4{return false;}
-    let mut sample=[0;96];for i in 0..32usize{let x=(i%8*2+1)*w as usize/16;let y=(i/8*2+1)*h as usize/8;let p=(y*w as usize+x)*4;for c in 0..3{sample[i*3+c]=rgba[p+c]>>3;}}
-    matches!(rbo_runtime::image::digest(&sample).as_str(),
-      "fe0c5623915e64f9521c5f04b2e0f8d9a82b0054b6531868a74ea3f50fa63eb1"|
-      "6a581f384e899eee167aed0bb6a3ae798858db5e4fdf280bbc00640096c81982"|
-      "f07c82fd2845265d28645339e308e12bc1d3ec00ceb8e3bd14e84be6b6d36510"|
-      "d858a458dcfc032828b2671dd363d8e7786b0a211dedefc9a9c4212aced458e3"|
-      "a4030ae2232566bade812a095b10789390e0d0163acbca222dcb322eef56ac83"|
-      "7609ab1c5727a9a0fb5d3aabb22fb2f7d7c052c98c15b630a0aa5deac0e2cb59"|
-      "dc2ad5b7350159fcbbc1303f576d8f90ca5c9b975c28090143b4e035e201b70e")
+fn landscape_sample(w: u32, h: u32, rgba: &[u8]) -> Option<u8> {
+    if !matches!((w,h), (2048,1024) | (1024,512)) || rgba.len() != w as usize*h as usize*4 {
+        return None;
+    }
+    let mut sample = [0;96];
+    for i in 0..32usize {
+        let x = (i%8*2+1)*w as usize/16;
+        let y = (i/8*2+1)*h as usize/8;
+        let p = (y*w as usize+x)*4;
+        for c in 0..3 { sample[i*3+c] = rgba[p+c]>>3; }
+    }
+    match ((w,h), rbo_runtime::image::digest(&sample).as_str()) {
+        // BG01_01_01 through BG01_05_01: scenery, grass, path and cliff.
+        ((2048,1024), "ca31632a3161321076eec615004bcc903541796ea116acd8e0f3ad2559ac8d95" |
+          "b697b58e788ed660d06b7c09b88a65387174f3868ebddca5a9a1c85cd1e50f5c" |
+          "d874318ee7515d9cb647d1c86c39ab1eee1a543bc84b1aa286e6b1c8c6465fb9" |
+          "97a4a15b50ad8b1a0f84192041053e54c1b999a2ef0565554031624c042b5ae8" |
+          "249f53c9c11f247e73f1acaba7f6f66bcc07513d2b25ec6da12da5ea6713cb00" |
+          "eafb2e2bfc8a3f025a5314d7ec024d8f3bebb9f986016dd1d91b1f67608d31a8")
+        | ((1024,512), "3d267f83bb880a4983cc2610b3bbf42a76a5c73dbae8d8c9feca69a06cc2f18c") => Some(1),
+        // BG02_01: previous arena layers plus the smaller original landscape tile.
+        ((2048,1024), "fe0c5623915e64f9521c5f04b2e0f8d9a82b0054b6531868a74ea3f50fa63eb1" |
+          "6a581f384e899eee167aed0bb6a3ae798858db5e4fdf280bbc00640096c81982" |
+          "f07c82fd2845265d28645339e308e12bc1d3ec00ceb8e3bd14e84be6b6d36510" |
+          "d858a458dcfc032828b2671dd363d8e7786b0a211dedefc9a9c4212aced458e3" |
+          "a4030ae2232566bade812a095b10789390e0d0163acbca222dcb322eef56ac83" |
+          "7609ab1c5727a9a0fb5d3aabb22fb2f7d7c052c98c15b630a0aa5deac0e2cb59" |
+          "dc2ad5b7350159fcbbc1303f576d8f90ca5c9b975c28090143b4e035e201b70e")
+        | ((1024,512), "ed7dbc11016ee370451c4a72cb20110331c70217c5a45cec5eb84b812abb8039") => Some(2),
+        // BG03_01_01 to BG03_01_04: cave and temple scenery. Skip the props tile.
+        ((2048,1024), "fda6ded8438fd7a54c66315e59bdcf05992d9c8f4e8278926797e0cad498fc41" |
+          "3245b1c2aad90ed35ec83abc527d961b3b1acf5078537edc52ea598e9d10351e" |
+          "4921dbd9a6f3cf300a0867d7221a25c162f3e20ae1c18bf0d152a7ea74af1798" |
+          "5d23954902ef12627a283b9fd7f1859bc04736e333975aa51b535700be866cc0") => Some(3),
+        _ => None,
+    }
+}
+
+fn upload_texture(render: &mut rbo_render_vulkan::modern::Renderer, id: u32, t: &Texture, digest: Option<&str>) -> Result<()> {
+    let (w,h) = (word(&t.descriptor,12),word(&t.descriptor,8));
+    let bytes = rgba(t)?;
+    let stage = landscape_sample(w,h,&bytes).or_else(|| {
+        digest.filter(|sha| stage02_landscape(w,h,sha)).map(|_| 2)
+    });
+    render.upload(id,w,h,&bytes)?;
+    render.landscape_edges(id,stage);
+    Ok(())
 }
 fn rgba(t: &Texture) -> Result<Vec<u8>> {
     let d = &t.descriptor;
@@ -261,7 +297,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
         if let Some(id) = state.pending_upload {
             if !matches!(r, Request::DrawSurfaceLock { object, .. } if *object == id) {
                 let t = state.textures.get_mut(&id).ok_or("Missing pending texture")?;
-                renderer.borrow_mut().upload(id, word(&t.descriptor, 12), word(&t.descriptor, 8), &rgba(t)?)?;
+                upload_texture(&mut renderer.borrow_mut(), id, t, None)?;
                 t.uploaded = true;
                 state.pending_upload = None;
             }
@@ -350,12 +386,9 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let texture = state.textures.get_mut(object).ok_or("Unknown confirmed texture identity")?;
             if texture.pixels.len() != pixels.0.len() { return Err("Confirmed texture upload size mismatch".into()); }
             texture.pixels.copy_from_slice(&pixels.0);
-            let (w,h) = (word(&texture.descriptor,12),word(&texture.descriptor,8));
-            let bytes = rgba(texture)?;
-            let eligible = stage02_landscape_sample(w,h,&bytes) || ((w,h)==(2048,1024) && stage02_landscape(w,h,&rbo_runtime::image::digest(&pixels.0)));
-            let mut render = renderer.borrow_mut();
-            render.upload(*object,w,h,&bytes)?;
-            render.landscape_edges(*object,eligible);
+            let digest = ((word(&texture.descriptor,12),word(&texture.descriptor,8)) == (2048,1024))
+                .then(|| rbo_runtime::image::digest(&pixels.0));
+            upload_texture(&mut renderer.borrow_mut(), *object, texture, digest.as_deref())?;
             texture.uploaded = true;
             if state.pending_upload == Some(*object) { state.pending_upload = None; }
             Reply::value(0)
@@ -641,16 +674,8 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 if !t.uploaded && (w, h) != (2048, 1024) {
                     state.pending_upload = Some(*object);
                 } else {
-                    let bytes = rgba(t)?;
-                    let mut render = renderer.borrow_mut();
-                    render.upload(*object, w, h, &bytes)?;
+                    upload_texture(&mut renderer.borrow_mut(), *object, t, digest)?;
                     t.uploaded = true;
-                    let eligible = digest.is_some_and(|sha| stage02_landscape(w, h, sha))
-                        || stage02_landscape_sample(w, h, &bytes);
-                    render.landscape_edges(*object, eligible);
-                    if eligible {
-                        eprintln!("RBO_VISUAL Stage2 original landscape identified: texture={object} width={w} height={h}");
-                    }
                 }
             }
             drop(machine);
@@ -696,7 +721,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let state = &mut o.graphics.vulkan;
             if let Some(t) = state.textures.get_mut(texture) {
                 if !t.uploaded {
-                    renderer.borrow_mut().upload(*texture, word(&t.descriptor, 12), word(&t.descriptor, 8), &rgba(t)?)?;
+                    upload_texture(&mut renderer.borrow_mut(), *texture, t, None)?;
                     t.uploaded = true;
                     if state.pending_upload == Some(*texture) {
                         state.pending_upload = None;

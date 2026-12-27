@@ -17,7 +17,10 @@ pub struct VisualState {
     anchors: HashMap<u32, Metadata>,
     pub camera: [f32; 2],
     cull_reserve: f32,
-    landscape_edges:bool,
+    landscape_edges: Option<(u8, bool)>,
+    classic_actor_visibility: bool,
+    directional_edge: bool,
+    world_scale: Option<f32>,
 }
 #[derive(Clone,Copy,Default)]
 pub struct Metadata {
@@ -26,7 +29,8 @@ pub struct Metadata {
     /// Multiply by each emitted reciprocal depth in the GPU vertex copy.
     pub background_projection: Option<f32>,
     pub world_scale:Option<f32>,
-    pub landscape_edges:bool,
+    /// One-based stage number and whether the missing edge is on the right.
+    pub landscape_edges: Option<(u8, bool)>,
 }
 impl VisualState {
     /// Emission of each player HUD is delimited by the reviewed source loop
@@ -41,9 +45,22 @@ impl VisualState {
                 // only its horizontal canvas and recenters source coordinates.
                 // No second camera, edge clamp or depth-dependent translation.
                 self.camera=[0.,0.];self.cull_reserve=0.;
-                // Presentation experiment only: base Stage2, zero-based Area7
-                // (Phreeoni). Snapshot with the view; queued nodes keep their scope.
-                self.landscape_edges=phreeoni_room(memory);
+                // Snapshot the presentation room with the view and keep it on queued draws.
+                let room = gameplay_room(memory);
+                let right = memory.read32(0xaf0368).ok();
+                self.landscape_edges = landscape_room(room).filter(|_| match room {
+                    // The exit cave is in the last section. Earlier combat
+                    // sections have their own moving right limits and tile joins.
+                    Some((2, 2)) => right == Some(13824) && near_right_edge(memory, 106.),
+                    Some((2, 7)) => near_right_edge(memory, 8.),
+                    _ => true,
+                }).or_else(|| bridge_room_edge(room, memory));
+                self.directional_edge = matches!(room, Some((3, 3)))
+                    || (room == Some((5, 1)) && self.landscape_edges == Some((6, true)));
+                self.classic_actor_visibility = room == Some((1, 1))
+                    && right == Some(6144)
+                    && near_right_edge(memory, 144.);
+                self.world_scale = matches!(room, Some((1, 7 | 8))).then_some(1.1);
 
             }
             0x464c70 | 0x4659b2 => self.panel = None,
@@ -72,6 +89,11 @@ impl VisualState {
                     (Some(0x461faf | 0x4620a9 | 0x4621b7 | 0x4622b2),_) => Some(10), //Stage/area header.
                     (Some(0x46241b),_) => Some(11), //Clock.
                     (Some(0x465ac3 | 0x465c01 | 0x465d26 | 0x465e65 | 0x465fa3),_) => Some(12), //Currency group.
+                    (Some(0x4525fd),_) => Some(13), //Both 640x48 ranking bands from the 452490 loop.
+                    // The landscape emitter at 401850 can draw both flat and projected layers.
+                    (Some(0x401c7e),_) if self.landscape_edges.is_some() || self.world_scale.is_some() =>
+                        Some(if self.directional_edge { 17 } else { 14 }),
+                    (Some(0x446b04 | 0x446fbd | 0x4476a2),_) if self.classic_actor_visibility => Some(16),
                     (Some(0x402e25),Some(0x462108)) => Some(10), //Stage/area separator.
                     (Some(0x402e25),Some(0x46231d)) => Some(11), //TIME label.
                     _ => layer.filter(|n| *n >= 25).map(|_| 15),
@@ -79,8 +101,8 @@ impl VisualState {
                 // Hor+ does not translate scenery or entities relative to
                 // their source view. Only explicit interface anchors need tags.
                 let background_projection=None;
-                if tag.is_some() || background_projection.is_some() || self.landscape_edges {
-                    self.anchors.insert(vertices, Metadata{anchor:tag,background_projection,world_scale:None,landscape_edges:self.landscape_edges});
+                if tag.is_some() || self.world_scale.is_some() || self.landscape_edges.is_some() {
+                    self.anchors.insert(vertices, Metadata{anchor:tag,background_projection,world_scale:self.world_scale,landscape_edges:self.landscape_edges});
                 } else {
                     self.anchors.remove(&vertices);
                 }
@@ -122,35 +144,188 @@ impl VisualState {
             return (-320f32 / 3. - self.cull_reserve).to_bits();
         }
         if RIGHT.contains(&pc) && value == 640f32.to_bits() {
+            // Stage 2 Area 2 uses the source right cut-off for actor
+            // projection (446740/4470E0). Keep the 401850 scenery wide.
+            if self.classic_actor_visibility && matches!(scene, Some(0 | 1))
+                && RIGHT[4..].contains(&pc)
+            {
+                return value;
+            }
             return (640f32 + 320f32 / 3. + self.cull_reserve).to_bits();
         }
         value
     }
 }
-fn phreeoni_room(memory:&Memory)->bool{
-    (||->Option<bool>{
-        if !matches!(memory.read32(0xd7d0c8).ok()?,0|1){return Some(false);}
-        let index=memory.read32(0xc1d688).ok()?;
-        Some(index<10&&memory.read32(0x4830c0+index*4).ok()?==1&&memory.read32(0xaf036c).ok()?==7)
-    })().unwrap_or(false)
+fn gameplay_room(memory: &Memory) -> Option<(u32, u32)> {
+    if !matches!(memory.read32(0xd7d0c8).ok()?, 0 | 1) {
+        return None;
+    }
+    let index = memory.read32(0xc1d688).ok()?;
+    if index >= 10 {
+        return None;
+    }
+    Some((memory.read32(0x4830c0 + index * 4).ok()?, memory.read32(0xaf036c).ok()?))
+}
+
+/// Compare the original right limit against the source view in screen pixels.
+fn near_right_edge(memory: &Memory, margin: f32) -> bool {
+    projected_edge_distance(memory, true).is_some_and(|distance| distance <= 320. + margin)
+}
+
+fn projected_edge_distance(memory: &Memory, right: bool) -> Option<f32> {
+    let edge = if right { 0xaf0368 } else { 0xaf0460 };
+    project_edge(memory, memory.read32(edge).ok()? as i32, right)
+}
+
+fn project_edge(memory: &Memory, edge: i32, right: bool) -> Option<f32> {
+    let [x, zoom, focal] = [0x482c28, 0x482c30, 0xa2d054]
+        .map(|address| memory.read32(address).ok().map(|word| word as i32 as f32));
+    let focal = focal?;
+    let depth = focal + zoom?;
+    let distance = if right { edge as f32 - x? } else { x? - edge as f32 };
+    (focal > 0. && depth > 0. && distance > 0.).then(|| distance * focal / depth)
+}
+
+fn bridge_room_edge(room: Option<(u32, u32)>, memory: &Memory) -> Option<(u8, bool)> {
+    let stage = match room? {
+        (3, 3 | 6) => 4,
+        // The opening forest tiles remain visible beyond the moving combat
+        // bound. Let each projected tile decide when it leaves the margin.
+        (3, 4) => return project_edge(memory, 0, false)
+            .filter(|distance| *distance <= 480.)
+            .map(|_| (4, false)),
+        (5, 1) => 6,
+        _ => return None,
+    };
+    // In these rooms the opening scenery starts at world X zero. Combat
+    // updates move the left camera limit as the party advances.
+    let left = if memory.read32(0xaf0460).ok() == Some(0) {
+        projected_edge_distance(memory, false).unwrap_or(f32::INFINITY)
+    } else {
+        f32::INFINITY
+    };
+    let right = projected_edge_distance(memory, true).unwrap_or(f32::INFINITY);
+    (left.min(right) <= 320. + 320. / 3.).then_some((stage, right < left))
+}
+/// Stage numbers are one-based in presentation; source area and stage are zero-based.
+fn landscape_room(room: Option<(u32, u32)>) -> Option<(u8, bool)> {
+    match room? {
+        (0, 2) => Some((1, false)),
+        (0, 5) => Some((1, true)),
+        (1, 7) => Some((2, false)),
+        (2, 2 | 7) => Some((3, true)),
+        (2, 8) => Some((3, false)),
+        _ => None,
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Permission;
     #[test]
-    fn landscape_extension_is_only_queued_for_base_stage_two_phreeoni_without_memory_writes(){
-        let mut m=Memory::default();for p in[0x1000,0x483000,0xc1d000,0xaf0000,0xd7d000]{m.map(p,4096,Permission::ReadWrite,"own room fixture",&[]).unwrap();}
+    fn bridge_and_forest_extensions_follow_the_visible_room_edge() {
+        let mut memory = Memory::default();
+        for page in [0x482000, 0xa2d000, 0xaf0000] {
+            memory.map(page, 4096, Permission::ReadWrite, "room bounds", &[]).unwrap();
+        }
+        for (address, value) in [(0x482c30, 280), (0xa2d054, 500), (0xaf0460, 0), (0xaf0368, 2048)] {
+            memory.write32(address, value).unwrap();
+        }
+        for (x, expected_side) in [(499, Some(false)), (1024, None), (1549, Some(true))] {
+            memory.write32(0x482c28, x).unwrap();
+            for (room, stage) in [((3, 3), 4), ((3, 6), 4), ((5, 1), 6)] {
+                assert_eq!(bridge_room_edge(Some(room), &memory), expected_side.map(|side| (stage, side)));
+            }
+            assert_eq!(bridge_room_edge(Some((3, 4)), &memory), (x == 499).then_some((4, false)));
+            assert_eq!(bridge_room_edge(Some((4, 5)), &memory), None);
+        }
+        memory.write32(0xaf0460, 1536).unwrap();
+        memory.write32(0x482c28, 2035).unwrap();
+        assert_eq!(bridge_room_edge(Some((3, 4)), &memory), None);
+        memory.write32(0x482c28, 690).unwrap();
+        assert_eq!(bridge_room_edge(Some((3, 4)), &memory), Some((4, false)));
+    }
+    #[test]
+    fn landscape_extension_is_queued_only_for_selected_wide_edges_without_memory_writes(){
+        let mut m=Memory::default();for p in[0x1000,0x482000,0x483000,0xa2d000,0xc1d000,0xaf0000,0xd7d000]{m.map(p,4096,Permission::ReadWrite,"own room fixture",&[]).unwrap();}
+        for (p, v) in [(0x482c28, 500), (0xaf0368, 820), (0xa2d054, 500)] {
+            m.write32(p, v).unwrap();
+        }
         m.write32(0x1008,0x2000).unwrap();m.write32(0x100c,0x401c7e).unwrap();m.write32(0x1004,0x76a850+14*12).unwrap();let mut regs=[0;8];regs[4]=0x1000;
         let mut visual=VisualState::default();visual.wide=true;
-        for(scene,stage,area,expected)in[(0,1,7,true),(1,1,7,true),(0,0,7,false),(0,1,6,false),(0,2,7,false),(2,1,7,false)]{
+        for(scene,stage,area,expected)in[(0,0,2,Some((1,false))),(1,0,5,Some((1,true))),(0,1,7,Some((2,false))),(0,2,2,None),(0,2,7,Some((3,true))),(0,2,8,Some((3,false))),(0,6,0,None),(0,1,1,None),(10,1,7,None)]{
             for(p,v)in[(0xd7d0c8,scene),(0xc1d688,stage),(0x4830c0+stage*4,stage),(0xaf036c,area)]{m.write32(p,v).unwrap();}
             let pages:[Vec<u8>;5]=[0x1000,0x483000,0xc1d000,0xaf0000,0xd7d000].map(|p|m.read(p,4096).unwrap().to_vec());
-            visual.event(0x42f03e,&regs,&m).unwrap();visual.event(0x410d80,&regs,&m).unwrap();assert_eq!(visual.metadata(0x2080).landscape_edges,expected);
+            visual.event(0x42f03e,&regs,&m).unwrap();visual.event(0x410d80,&regs,&m).unwrap();
+            let metadata = visual.metadata(0x2080);
+            assert_eq!(metadata.landscape_edges, expected);
+            assert_eq!(metadata.anchor, expected.map(|_| 14));
+            assert_eq!(metadata.world_scale, (stage == 1 && area == 7 && scene == 0).then_some(1.1));
             for(p,bytes)in[0x1000,0x483000,0xc1d000,0xaf0000,0xd7d000].into_iter().zip(pages){assert_eq!(m.read(p,4096).unwrap(),bytes);}
         }
-        visual.wide=false;assert!(!visual.metadata(0x2080).landscape_edges);
-        assert!(!super::phreeoni_room(&Memory::default()));
+        m.write32(0xd7d0c8, 0).unwrap();
+        m.write32(0xc1d688, 2).unwrap();
+        m.write32(0xaf036c, 2).unwrap();
+        m.write32(0x482c28, 13200).unwrap();
+        m.write32(0x482c30, 280).unwrap();
+        m.write32(0xaf0368, 13824).unwrap();
+        visual.event(0x42f03e, &regs, &m).unwrap();
+        visual.event(0x410d80, &regs, &m).unwrap();
+        assert_eq!(visual.metadata(0x2080).landscape_edges, Some((3, true)));
+        m.write32(0xaf0368, 13808).unwrap();
+        visual.event(0x42f03e, &regs, &m).unwrap();
+        visual.event(0x410d80, &regs, &m).unwrap();
+        assert_eq!(visual.metadata(0x2080).landscape_edges, None);
+
+        m.write32(0x482c28, 500).unwrap();
+        m.write32(0x482c30, 0).unwrap();
+        m.write32(0xaf036c, 7).unwrap();
+        m.write32(0xaf0368, 1000).unwrap();
+        visual.event(0x42f03e, &regs, &m).unwrap();
+        visual.event(0x410d80, &regs, &m).unwrap();
+        assert_eq!(visual.metadata(0x2080).landscape_edges, None);
+
+        m.write32(0xc1d688, 1).unwrap();
+        m.write32(0xaf036c, 8).unwrap();
+        visual.event(0x42f03e, &regs, &m).unwrap();
+        visual.event(0x410d80, &regs, &m).unwrap();
+        assert_eq!(visual.metadata(0x2080).world_scale, Some(1.1));
+        assert_eq!(visual.metadata(0x2080).landscape_edges, None);
+        visual.wide=false;assert_eq!(visual.metadata(0x2080).landscape_edges,None);
+        assert_eq!(super::gameplay_room(&Memory::default()),None);
+    }
+    #[test]
+    fn stage_two_area_two_keeps_the_classic_right_edge_for_actors_only() {
+        let mut memory = Memory::default();
+        for p in [0x1000, 0x482000, 0x483000, 0xa2d000, 0xc1d000, 0xaf0000, 0xd7d000] {
+            memory.map(p,4096,Permission::ReadWrite,"presentation room",&[]).unwrap();
+        }
+        for (p,v) in [(0xd7d0c8,0),(0xc1d688,1),(0x4830c4,1),(0xaf036c,1)] {
+            memory.write32(p,v).unwrap();
+        }
+        let mut visual = VisualState {wide:true,..Default::default()};
+        let original = 640f32.to_bits();
+        let mut regs = [0; 8];
+        regs[4] = 0x1000;
+        memory.write32(0x1008, 0x2000).unwrap();
+        for (p, v) in [(0x482c28, 5444), (0x482c30, 280), (0xaf0368, 6144), (0xa2d054, 500)] {
+            memory.write32(p, v).unwrap();
+        }
+        visual.event(0x42f03e, &regs, &memory).unwrap();
+        assert_eq!(visual.comparison(0x446976,original,Some(0)),original);
+        assert_eq!(visual.comparison(0x4475b6,original,Some(0)),original);
+        assert_ne!(visual.comparison(0x401aab,original,Some(0)),original);
+        for (origin, tag) in [(0x446b04, Some(16)), (0x446fbd, Some(16)), (0x4476a2, Some(16)), (0x401c7e, None)] {
+            memory.write32(0x100c, origin).unwrap();
+            visual.event(0x410d80, &regs, &memory).unwrap();
+            assert_eq!(visual.anchor(0x2080), tag);
+        }
+        memory.write32(0x482c28, 4622).unwrap();
+        visual.event(0x42f03e, &regs, &memory).unwrap();
+        assert_ne!(visual.comparison(0x446976,original,Some(0)),original);
+        memory.write32(0x100c, 0x446b04).unwrap();
+        visual.event(0x410d80, &regs, &memory).unwrap();
+        assert_eq!(visual.anchor(0x2080), None);
     }
     #[test]
     fn hor_plus_keeps_source_background_and_entity_projection_without_extra_translation() {
@@ -277,7 +452,7 @@ mod tests {
         regs[4] = 0x1000;
         let mut v = VisualState::default();
         v.wide = true;
-        for (origin, expected) in [(0x46b6c1, 8), (0x45e1ac, 9), (0x461faf, 10), (0x46241b, 11), (0x465fa3, 12), (0xdead, 15)] {
+        for (origin, expected) in [(0x46b6c1, 8), (0x45e1ac, 9), (0x461faf, 10), (0x46241b, 11), (0x465fa3, 12), (0x4525fd, 13), (0x452728, 15), (0x4527dd, 15), (0xdead, 15)] {
             m.write32(0x100c, origin).unwrap();
             v.event(0x410d80, &regs, &m).unwrap();
             assert_eq!(v.anchor(0x2080), Some(expected));

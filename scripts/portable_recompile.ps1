@@ -11,7 +11,10 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 function Read-JsonFile($path){Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json}
 function Sha256($path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
-function Report($percent,$phase){Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"}
+function Report($percent,$phase){
+ $script:buildPhase=$phase
+ Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"
+}
 function Get-PlainFolder($path){
  $item=Get-Item -LiteralPath $path
  if($item -isnot [IO.DirectoryInfo]){throw 'Choose an existing folder.'}
@@ -98,6 +101,7 @@ $work=$null
 $createdWork=$false
 $lease=$null
 $previous=$null
+$buildPhase='Checking original game and destination'
 try {
  $package=Read-JsonFile (Join-Path $root 'portable-package.json')
  if(!$CompilerSource){$CompilerSource=Join-Path $root 'Compiler'}
@@ -207,6 +211,60 @@ try {
  $generated=Join-Path $work 'generated'
  $target=Join-Path $work 'cargo-target'
  $install=Join-Path $work 'portable'
+ Report 3 'Preparing and verifying installation files'
+ function Install-File($source,$relative,$category,$sha){
+  if($relative -notmatch '^[^/\\:]+(?:/[^/\\:]+)*$' -or @($relative.Split('/') | Where-Object {$_ -in '.','..'}).Count){
+   throw 'Invalid package path.'
+  }
+  if(!(Test-Path -LiteralPath $source -PathType Leaf)){
+   throw "Missing build input ($category): $relative. Source: $source"
+  }
+  $sourceItem=Get-Item -LiteralPath $source
+  if($sourceItem -isnot [IO.FileInfo] -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+   throw "Invalid source file: $relative"
+  }
+  $dest=Join-Path $install $relative
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $dest))|Out-Null
+  try{[IO.File]::Copy($sourceItem.FullName,$dest,$false)}catch{
+   throw "Could not stage $relative ($category). $($_.Exception.Message)"
+  }
+  $digest=Sha256 $dest
+  if($sha -and $digest -cne $sha){throw "File does not match the package manifest: $relative"}
+  [pscustomobject]@{path=$relative;bytes=(Get-Item -LiteralPath $dest).Length;sha256=$digest;category=$category}
+ }
+ $files=@(foreach($entry in $package.files){
+  if($openingSource -and $entry.category -eq 'prepared_movie'){continue}
+  # Older setup manifests may include mutable saves from the reference copy.
+  if($entry.category -eq 'game_data' -and
+     $entry.path.StartsWith('GameData/DATA/SaveData/',[StringComparison]::OrdinalIgnoreCase)){continue}
+  if($entry.category -notin @('launcher','launcher_script','launcher_artwork','default_configuration','vc_runtime','game_data','prepared_movie','runtime_metadata','verification_script','notices')){continue}
+  if($entry.category -eq 'game_data'){
+   if(!$entry.path.StartsWith('GameData/',[StringComparison]::Ordinal)){throw 'Incompatible game data path.'}
+   $source=Join-Path $original ($entry.path.Substring(9))
+  }else{$source=Join-Path $root $entry.path}
+  Install-File $source $entry.path $entry.category $entry.sha256
+ })
+ if($bundled -and !$UpdateExisting){
+  $profileDir=Join-Path $install 'UserData'
+  [void][IO.Directory]::CreateDirectory($profileDir)
+  foreach($name in 'settings.json','launcher-cover.jpg'){
+   $from=Join-Path $store $name
+   if(Test-Path -LiteralPath $from -PathType Leaf){[IO.File]::Copy($from,(Join-Path $profileDir $name))}
+  }
+ }
+ if($openingSource){
+  # The installer can ship the converter. The only input movie is the user's copy.
+  Report 4 'Preparing the opening from your copy'
+  $movie=Join-Path $install 'Media/opening.avi'
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $movie))|Out-Null
+  & $ffmpeg -hide_banner -loglevel error -nostdin -n -i $openingSource -map '0:v:0' -map '0:a:0' -c:v rawvideo -pix_fmt bgr24 -r '30000/1001' -fps_mode cfr -c:a pcm_s16le -ar 44100 -f avi $movie
+  if($LASTEXITCODE){throw 'Could not prepare the opening from your original copy.'}
+  $movieEntry=[pscustomobject]@{path='Media/opening.avi';bytes=(Get-Item -LiteralPath $movie).Length;sha256=(Sha256 $movie);category='prepared_movie'}
+  $files+=$movieEntry
+  $package|Add-Member -NotePropertyName opening_bytes -NotePropertyValue $movieEntry.bytes -Force
+  $package|Add-Member -NotePropertyName opening_sha256 -NotePropertyValue $movieEntry.sha256 -Force
+  $package.PSObject.Properties.Remove('opening_from_original')
+ }
  $sourceManifest=Join-Path $compiler 'Cargo.toml'
  Report 5 'Generating code from rbo.exe'
  Push-Location $compiler
@@ -224,34 +282,7 @@ try {
  $env:CARGO_INCREMENTAL='0'
  & $cargoPath @toolchain build @offline --locked --manifest-path $manifest --target-dir $target
  if($LASTEXITCODE){throw 'Native compilation failed.'}
- Report 90 'Preparing and verifying the local Portable'
- function Install-File($source,$relative,$category,$sha){
-  if($relative -notmatch '^[^/\\:]+(?:/[^/\\:]+)*$' -or @($relative.Split('/') | Where-Object {$_ -in '.','..'}).Count){
-   throw 'Invalid package path.'
-  }
-  $sourceItem=Get-Item -LiteralPath $source
-  if($sourceItem -isnot [IO.FileInfo] -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){
-   throw "Invalid source file: $relative"
-  }
-  $dest=Join-Path $install $relative
-  [IO.Directory]::CreateDirectory((Split-Path -Parent $dest))|Out-Null
-  [IO.File]::Copy($sourceItem.FullName,$dest,$false)
-  $digest=Sha256 $dest
-  if($sha -and $digest -cne $sha){throw "File does not match the package manifest: $relative"}
-  [pscustomobject]@{path=$relative;bytes=(Get-Item -LiteralPath $dest).Length;sha256=$digest;category=$category}
- }
- $files=@(foreach($entry in $package.files){
-  if($openingSource -and $entry.category -eq 'prepared_movie'){continue}
-  # Older setup manifests may include mutable saves from the reference copy.
-  if($entry.category -eq 'game_data' -and
-     $entry.path.StartsWith('GameData/DATA/SaveData/',[StringComparison]::OrdinalIgnoreCase)){continue}
-  if($entry.category -notin @('launcher','launcher_script','launcher_artwork','default_configuration','vc_runtime','game_data','prepared_movie','runtime_metadata','verification_script','notices')){continue}
-  if($entry.category -eq 'game_data'){
-   if(!$entry.path.StartsWith('GameData/',[StringComparison]::Ordinal)){throw 'Incompatible game data path.'}
-   $source=Join-Path $original ($entry.path.Substring(9))
-  }else{$source=Join-Path $root $entry.path}
-  Install-File $source $entry.path $entry.category $entry.sha256
- })
+ Report 90 'Verifying the recompiled executable'
  $runtime=Join-Path $install 'Runtime/rbo-bounded-init.exe'
  $newCore=Install-File (Join-Path $target 'debug/rbo-bounded-init.exe') 'Runtime/rbo-bounded-init.exe' 'runtime' $null
  $files+= $newCore
@@ -260,19 +291,6 @@ try {
  })
  $check=& $runtime --check-artifact
  if($LASTEXITCODE -or !($check|ConvertFrom-Json).artifact_verified){throw 'Verification of the recompiled executable failed.'}
- if($openingSource){
-  # The installer can ship the converter. The only input movie is the user's copy.
-  Report 94 'Preparing the opening from your copy'
-  $movie=Join-Path $install 'Media/opening.avi'
-  [IO.Directory]::CreateDirectory((Split-Path -Parent $movie))|Out-Null
-  & $ffmpeg -hide_banner -loglevel error -nostdin -n -i $openingSource -map '0:v:0' -map '0:a:0' -c:v rawvideo -pix_fmt bgr24 -r '30000/1001' -fps_mode cfr -c:a pcm_s16le -ar 44100 -f avi $movie
-  if($LASTEXITCODE){throw 'Could not prepare the opening from your original copy.'}
-  $movieEntry=[pscustomobject]@{path='Media/opening.avi';bytes=(Get-Item -LiteralPath $movie).Length;sha256=(Sha256 $movie);category='prepared_movie'}
-  $files+=$movieEntry
-  $package|Add-Member -NotePropertyName opening_bytes -NotePropertyValue $movieEntry.bytes -Force
-  $package|Add-Member -NotePropertyName opening_sha256 -NotePropertyValue $movieEntry.sha256 -Force
-  $package.PSObject.Properties.Remove('opening_from_original')
- }
  $package.files=$files
  $package.runtime_sha256=$newCore.sha256
  $package.product_version=$kit.product_version
@@ -281,14 +299,6 @@ try {
  $package | Add-Member -NotePropertyName locally_recompiled -NotePropertyValue $true -Force
  $package | Add-Member -NotePropertyName update_channel -NotePropertyValue 'github_releases' -Force
  $package | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $install 'portable-package.json') -Encoding UTF8
- if($bundled -and !$UpdateExisting){
-  $profileDir=Join-Path $install 'UserData'
-  [void][IO.Directory]::CreateDirectory($profileDir)
-  foreach($name in 'settings.json','launcher-cover.jpg'){
-   $from=Join-Path $store $name
-   if(Test-Path -LiteralPath $from -PathType Leaf){[IO.File]::Copy($from,(Join-Path $profileDir $name))}
-  }
- }
  Report 97 'Installing the verified build'
  if($directDestination){
   if((Get-PlainFolder $output) -ne $selectedDestination){throw 'Installation folder changed.'}
@@ -299,7 +309,10 @@ try {
  $code=0
 }catch{
  if($PrepareOnly){throw}
- @{success=$false;message=$_.Exception.Message}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
+ $failure=$_
+ $details=if($failure.ScriptStackTrace){$failure.ScriptStackTrace}else{$failure.FullyQualifiedErrorId}
+ [Console]::Error.WriteLine("$buildPhase`n$($failure.Exception.Message)`n$details")
+ @{success=$false;phase=$buildPhase;message=$failure.Exception.Message}|ConvertTo-Json | Set-Content -LiteralPath (Join-Path $JobDirectory 'result.json') -Encoding UTF8
 }finally{
  if($lease){$lease.Dispose()}
  if($createdWork -and (Test-Path -LiteralPath $work -PathType Container)){

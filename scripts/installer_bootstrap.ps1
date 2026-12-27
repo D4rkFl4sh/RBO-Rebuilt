@@ -1,6 +1,7 @@
 ﻿$ErrorActionPreference='Stop'
-$stage=Join-Path ([IO.Path]::GetTempPath()) ('RBO-Setup-'+[guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($stage)|Out-Null
+$stageRoot=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/Setup/Sessions'
+$stage=Join-Path $stageRoot ('RBO-Setup-'+[guid]::NewGuid().ToString('N'))
+$createdStage=$false
 $zip=Join-Path $stage 'payload.zip'
 $payload=Join-Path $stage 'app'
 $exitCode=0
@@ -8,6 +9,13 @@ try{
  Add-Type -AssemblyName System.Windows.Forms
  Add-Type -AssemblyName System.Drawing
  Add-Type -AssemblyName System.IO.Compression.FileSystem
+ # Keep setup inputs out of the shared Temp directory for the entire build.
+ $rootItem=[IO.Directory]::CreateDirectory($stageRoot)
+ for($cursor=$rootItem;$cursor;$cursor=$cursor.Parent){
+  if($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Setup storage cannot use linked folders.'}
+ }
+ $null=New-Item -ItemType Directory -Path $stage
+ $createdStage=$true
  $self=[IO.File]::OpenRead($env:RBO_INSTALLER_FILE)
  try{
   [void]$self.Seek(-16,[IO.SeekOrigin]::End)
@@ -29,6 +37,10 @@ try{
  }finally{$self.Dispose()}
  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$payload)
  [IO.File]::Delete($zip)
+ $launcher=Join-Path $payload 'RBO-Rebuilt.exe'
+ if(!(Test-Path -LiteralPath $launcher -PathType Leaf)){
+  throw "Setup could not find its extracted RBO-Rebuilt.exe at $launcher."
+ }
  $env:RBO_STANDALONE_SETUP='1'
  $env:RBO_INSTALLER_RELEASE='1'
  if($env:RBO_INSTALLER_VALIDATE -eq '1'){
@@ -73,9 +85,16 @@ try{
  }
  else{[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt')}
 }finally{
- if((Split-Path -Leaf $stage) -cmatch '^RBO-Setup-[0-9a-f]{32}$' -and
-    (Split-Path -Parent $stage).TrimEnd('\') -ieq [IO.Path]::GetTempPath().TrimEnd('\')){
-  Remove-Item -LiteralPath $stage -Force -Recurse -ErrorAction SilentlyContinue
+ if($createdStage){
+  $stageItem=Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+  if($stageItem -is [IO.DirectoryInfo] -and $stageItem.Name -cmatch '^RBO-Setup-[0-9a-f]{32}$' -and
+     $stageItem.Parent.FullName -ieq $rootItem.FullName){
+   $safe=$true
+   for($cursor=$stageItem;$cursor;$cursor=$cursor.Parent){
+    if($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint){$safe=$false;break}
+   }
+   if($safe){Remove-Item -LiteralPath $stageItem.FullName -Force -Recurse -ErrorAction SilentlyContinue}
+  }
  }
 }
 exit $exitCode
