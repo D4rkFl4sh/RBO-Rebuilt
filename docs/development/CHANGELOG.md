@@ -1,5 +1,11 @@
 # Development log
 
+## Generated Cargo lock preparation
+
+- Resolve the standalone dependency graph offline on both cached build
+  paths before invoking Cargo with a locked graph. Development snapshots
+  receive the resolved lockfile. Existing generated files can be reused.
+
 ## Recompilation cache and installer startup
 
 - Keep the developer title-frame workspace stable and reuse generated

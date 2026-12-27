@@ -342,6 +342,8 @@ try {
  }
  $manifest=Join-Path $generated 'Cargo.toml'
  Report 20 'Preparing dependencies'
+ & $cargoPath @toolchain tree --offline --manifest-path $manifest | Out-Null
+ if($LASTEXITCODE){throw 'Could not prepare the Rust dependencies offline.'}
  Report 30 'Compiling the native executable'
  $env:CARGO_PROFILE_DEV_OPT_LEVEL='3'
  $env:CARGO_PROFILE_DEV_DEBUG='0'

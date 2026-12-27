@@ -61,6 +61,9 @@ try {
             & $cargo +1.100.0 fmt --manifest-path (Join-Path $path 'Cargo.toml')
             if($LASTEXITCODE){throw 'Generated Rust formatting failed.'}
         }
+        # Resolve the standalone graph offline before copying the lockfile.
+        & $cargo +1.100.0 tree --offline --manifest-path (Join-Path $generated 'Cargo.toml') | Out-Null
+        if($LASTEXITCODE){throw 'Dependencies are not available in the external Cargo cache.'}
         [void][IO.Directory]::CreateDirectory($destination)
         foreach($entry in 'src','image','Cargo.toml','Cargo.lock','build-manifest.json'){
             Copy-Item -LiteralPath (Join-Path $generated $entry) -Destination $destination -Recurse
