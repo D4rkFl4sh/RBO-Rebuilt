@@ -1,5 +1,292 @@
 # Development log
 
+## Standalone launcher and existing Portable folders
+
+- Prefer a compatible Portable beside the installer over a remembered destination and load its settings. Manual launches offer Play and, for older versions, Update without starting a build. Explicit update targets retain priority.
+
+## English WIP lettering and tavern commands
+
+- Updated vulkan_session.rs for 68 skill labels, three LOBBY rows and the taller control note. title_settings.rs reuses keyboard pixels and clears both command columns. Recorded metrics in reverse-engineering/LOCALIZATION.md.
+- Checked atlas rows, name table and cargo check --offline --locked -p rbo-host-win32. Passed. Visual comparison pending. No game build or launch.
+
+## English name commands and tavern control note
+
+- Added English WIP rendering for the name commands and control note.
+  Documented atlas coordinates and the pending tavern menu draw path.
+  Host type check passed. Visual validation pending. No game build.
+
+## English skill lettering calibrated against Agi
+
+- Restored Bash and adjusted the shared skill bitmap renderer. Recorded
+  the metrics and retained the original HP artwork. Visual check pending.
+
+## Online and submenu lettering
+
+- Reduced Online width and shared its Latin styling across the three submenu labels in title_settings.rs. Documented row placement and extension steps in LOCALIZATION.md. Runtime and test targets type-checked. Player validation pending.
+
+## Online outline calibration
+
+- Matched the sampled Option navy and inset the lettering in title_settings.rs.
+  Updated LOCALIZATION.md. In-game validation pending.
+
+## Online title contrast
+
+- Strengthened the bilingual Online strokes, white fill and navy outline in
+  title_settings.rs. Recorded the parameters in LOCALIZATION.md. Visual
+  comparison with Option pending.
+
+## Online visual reference
+
+- Recorded the selected Option comparison and remaining contrast differences in LOCALIZATION.md.
+
+## Typography reference for translators
+
+- Updated LOCALIZATION.md and linked the current reference from the Swordman pilot. Checked title and skill metrics against the renderer. Online visual validation pending.
+
+## Online title lettering
+
+- Adjusted width, lean and subtitle spacing in title_settings.rs. Average
+  Latin glyph coverage before applying the rounded outline. In-game
+  comparison against View Ranking is pending.
+
+## Online label proportions
+
+- Widen the bilingual title row, space its Latin letters and retain partial
+  glyph coverage in title_settings.rs. In-game comparison pending.
+
+## Builder progress and remaining time
+
+- scripts/rbo_builder.ps1 estimates progress from recent successful jobs
+  and scripts/builder_job.ps1 reports compilation phases. Completion requires
+  a successful result. Checked script parsing and simulated elapsed times.
+  Visual validation pending.
+
+## Bilingual Online title row
+
+- Retired the Option preview hook and restored Online with compact English
+  spacing and the original inactive tint. Player comparison pending.
+
+## Online preview draw fix
+
+- Draw the Ranking preview from the original Exit slot before moving Exit
+  down. Runtime and recompiler checks passed. No game build.
+
+## View Ranking preview on the Online row
+
+- Redraw the original ranking atlas region at the Online position with
+  Online selection tint. Keep the existing Online action and submenu.
+  Runtime and recompiler checks passed. Visual comparison pending.
+
+## Online typography comparison plan
+
+- Recorded the temporary View Ranking comparison for Online and its
+  follow-up labels in the localization inventory.
+
+## Translation guidelines and editor roadmap
+
+- Documented the validated Agi comparison, native asset guidelines for
+  five UI areas, and the planned workflow for community translation packs.
+
+## Agi preview alignment
+
+- Shifted the Bash comparison label one texel right and down in vulkan_session.rs after comparing stroke sampling at 1.875x. Host check and manual in-game comparison tracked separately.
+
+## Bash atlas lettering trial
+
+- vulkan_session.rs uses loaded C_CREATE01 letters for English Bash with
+  adjusted slant and height. Falls back to the font if unavailable. Checked
+  atlas coordinates and host types. In-game validation pending.
+
+## English skill labels for all classes
+
+- Mapped the three Japanese skill atlases in the native renderer with the
+  original 12 px font and HP artwork. Checked glyphs, widths and host code.
+  In-game visual validation pending. No game build.
+
+## Native HP lettering
+
+- In crates/rbo-host-win32/src/vulkan_session.rs, reuse HP from the loaded
+  Japanese skill atlas for English Inc. HP Recovery. Exclude the adjacent
+  kanji below the P bowl. Checked source bounds and locked host compilation.
+  Player comparison pending. No game build or resource changes.
+
+## Swordman HP recovery pilot
+
+- crates/rbo-host-win32/src/vulkan_session.rs now shares the 12 px Bash
+  renderer with Inc. HP Recovery (atlas row 256) in offline English WIP.
+  Verified glyph indexes and spacing against the original ETC.PAC, ending
+  at pen x=147 within 256 texels. Locked host check passed. No build or
+  game launch. HP appearance still needs player comparison.
+
+## English Bash weight and alignment
+
+- Strengthen the original 12 px glyphs, widen the black outline and lower Bash one texel to align with HP. In-game validation pending.
+
+## Bash spacing and outline
+
+- Trim empty glyph columns and add a one-texel dark outline to English
+  Bash at the existing 12-texel cell height. Host check passed. Visual
+  validation pending. No game build.
+
+## Original font for English Bash
+
+- Reuse the loaded DF_SOUW5_12 glyphs for Bash at 12 texels per cell.
+  If the font is unavailable, keep the original skill draw. Host check
+  passed. In-game appearance pending. No game build.
+
+## Bash texture format compatibility
+
+- Accept the original atlas signature after 16-bit or 32-bit upload,
+  accounting for per-channel quantization. Log the first matching UV
+  region and whether the atlas passed. Latest run used English WIP and
+  Vulkan. In-game result awaits validation. No game build.
+
+## In-game Bash localization pilot
+
+- Vulkan and D3D11 draw an independent 12-texel Bash label only for
+  English WIP, with original Japanese texture and UV guards. The launcher
+  forwards the setting without enabling loose resources. Other skills,
+  legacy D3D9 and online confirmation keep original labels.
+- Host cargo check, PowerShell syntax and diff checks passed. In-game
+  appearance and the guarded substitution await manual validation.
+  No game build.
+
+## Remove the Swordman launcher guide
+
+- Removed the guide from Settings at the user's request. Retained the game
+  language selector. In-game translation is pending. No game build.
+
+## English WIP Swordman launcher guide
+
+- Settings offers the nine Swordman names as readable launcher text in
+  English WIP. Original and in-game assets remain intact. Parser check
+  passed. DPI and visual layout await manual validation. No game build.
+
+## Keep original resources for both language preferences
+
+- Both launcher runners now select the original resource layer, including
+  the Japanese Caution. English WIP persists as a preference for future
+  translations. PowerShell syntax checked. No game build.
+
+## Original and English WIP resource settings
+
+- Added language selection in the launcher and forwarded it through the
+  development and portable runners to the existing resource policy.
+- Catalogued 1686 indexed or loose resources. Individual string and
+  sprite-region mapping and font attribution are still pending.
+- PowerShell parser and diff checks passed. No game build or UI launch.
+
+## Gameplay object transforms and attribution outside Vulkan Present
+
+- rbo-numeric-x87/src/lib.rs specializes unchanged basis rows in the
+  verified 3x3 and 4x4 products. Keep ordered x87 fallback for signed
+  zero and round-down and execute the final status-producing store.
+- rbo-recomp/src/aot.rs checks the complete 0040F7B5 through 0040F8AC
+  body. rbo-runtime/src/machine.rs groups up to four vertices per matrix
+  and links groups within the original slice. Staged results preserve
+  depth, rounding, clip branches and fallback for aliases and checkpoints.
+- rbo-runtime/src/profiling.rs and the Win32 callback_probe.rs and
+  gameplay_metrics.rs split RBO_COST by outer drive phase. RBO_ENTRY
+  times six inclusive dispatch entries within guest time at area entry
+  and then every 17 frames with RBO_FRAME_DIAGNOSTICS=1. Use RBO_PROFILE_GPU=1
+  for GPU timing. Slow frames include the longest phase entry. Residual
+  includes driver overhead and services spanning a presentation boundary.
+- Win32 vulkan_session.rs avoids cloning and replaying mapped live
+  texture pixels. Readbacks and probe replies keep their full payloads.
+  rbo-render-vulkan/src/renderer.rs combines final scene encoding and
+  composition in one submission, retaining scene writes on acquisition
+  failure. Deferred submission time now falls inside composition.
+- Locked library rerun with two test threads passed 502 tests with 30
+  ignored. One initial lobby test failed in parallel and passed alone
+  and on rerun. The separate reviewed dispatch test also passed.
+- Tests cover mixed clipped vertices against separate blocks, x87
+  rounding, phase boundaries, texture locks, offscreen GPU readback,
+  timestamps and reviewed generated dispatch syntax. No game build,
+  gameplay run, new tools or persistent configuration changes. The
+  effect on FPS, APS and the 186 ms entry gap requires a fresh trace.
+
+## Native transforms and main thread profiling
+
+- Specialize exact affine translation in the native x87 4x4 kernel.
+  Keep ordered fallback for signed-zero hazards and round-down.
+- Check one span per eight or four XY offsets. Link repeated 0044690B
+  blocks within the original slice and checkpoint limits.
+- Vulkan selects mip zero and point sampling at integral 1:1 alignment.
+  Keep linear filtering for scaling and bezel artwork.
+- RBO_MAIN reports wall and thread CPU ms, cycles and time inside and
+  outside Vulkan renderer present including flush. Windows CPU time is
+  coarse. GPU timestamps overlap wall time. RBO_FRAME adds Stage 1 Area 1,
+  cycles and present ns (-1 unavailable).
+- Locked library tests passed (314 passed, 26 ignored) plus five host
+  metrics tests. No game build or live run. FPS, lows and APS pending.
+
+## Gameplay GPU frame timing and transform misses
+
+- machine.rs and profiling.rs bypass vertex and affine caches after
+  0.62% and 0% reuse in the v0.2.965 trace. Keep exact 4x4 reuse.
+- renderer.rs and modern.rs sum timestamp pairs for gameplay commands
+  and composition every 120 eligible frames. vulkan_session.rs and
+  session_metrics.rs supply Stage and Area. Skip incomplete samples
+  above 255 batches. Queue uploads and CPU presentation are outside the sum.
+- Runtime tests passed (234, 21 ignored), renderer suite passed (52)
+  and an additional two-submission offscreen readback test passed.
+  Host check passed. Live gameplay measurements pending.
+
+## Gameplay transform reuse and presentation
+
+- machine.rs and profiling.rs cache exact vertex and matrix operands,
+  x87 control and status, and report attempts and hits by kernel.
+- Vulkan renderer.rs reuses presentation bindings and consecutive uniform
+  data and services callbacks with one poll per submission.
+- run_current_test.ps1 enables GPU profiling for logged development
+  Vulkan sessions by default. Set RBO_PROFILE_GPU=0 to opt out.
+- 234 runtime and 51 renderer tests passed, 21 ignored. Host check and
+  PowerShell parsing passed. Gameplay timings and cache hit rates pending.
+
+## CPU transformation inputs and Vulkan presentation profiling
+
+- In machine.rs, gather vertex operands directly from checked source and
+  matrix spans and decode padded affine matrices in three-word rows.
+  Preserve ordered x87 arithmetic and fixed-step scheduling.
+- In renderer.rs, share pipeline slots across consecutive batches with
+  the same pipeline key. With RBO_PROFILE_GPU=1, report timestamp support
+  and sample CPU acquisition, composition/submission and present call time
+  every 120 playable presentations. GPU timestamps cover draw batches only.
+- Library tests passed (233 runtime, 51 renderer, 21 ignored). Gameplay
+  timings and real window presentation measurements remain pending.
+
+## Standalone setup input recovery
+
+- Recover a missing setup input such as the launcher from the current
+  installer's payload into the installation staging directory. Verify
+  the recovered file against the package manifest before installation.
+- Checked PowerShell syntax and exercised extraction and missing-entry
+  handling with a synthetic payload. Windows tester validation is pending.
+
+## Vulkan draw batch preparation
+
+- Record each compatible draw batch while packing its vertices. Reuse the
+  recorded range for bindings and render submission, and avoid cloning
+  pipeline and binding handles for draws already in the batch.
+- Preserve draw order, state barriers, and the gameplay tick schedule.
+  Gameplay performance after this change is pending.
+
+## Gameplay CPU submission and GPU sampling
+
+- Archived v0.2.949 Stage 1 Area 1 measured 147.15 FPS average,
+  58.08 FPS 1% low, and 119.92 APS average. The longer v0.2.931
+  Stage 8 Areas 1–5 sample measured 128.02–154.78 FPS average and
+  70.90–97.83 FPS 1% low.
+- Avoid redundant Vulkan pipeline and viewport changes within a
+  render pass and bind the packed vertex buffer once per pass.
+  Original draw ranges, order, and render state remain in use.
+- Set `RBO_PROFILE_GPU=1` to sample Vulkan gameplay GPU execution
+  on supported adapters, at most once per 120 draw submissions.
+  Read the timestamps asynchronously. These samples report GPU
+  batch time separately from the existing CPU encode and submit metric.
+- No game build was generated. In-game GPU timing, FPS gains, and
+  the post-change 1% low are pending.
+
 ## Generated Cargo lock preparation
 
 - Resolve the standalone dependency graph offline on both cached build
@@ -2504,3 +2791,48 @@ Fixed an issue that prevented older tester releases from updating through the ne
 - Reuse matched original landscape textures at their source scale for Stage 1 Area 3 left and Area 6 right, Stage 2 Area 8 left, and Stage 3 Areas 3 and 8 right and Area 9 left. The extension carries the adjoining texture coordinates and interpolated depth.
 - Restore the original right-side actor rejection in Stage 2 Area 2 while preserving the wider scenery. No changes to the original enemy activation, camera zoom, radar, or level bounds.
 - Verified presentation and landscape unit tests, offscreen ranking coverage, shared Vulkan and Direct3D 11 edge rendering, and Windows host compilation. Live visual validation is pending. Stage 7 Area 1 is deferred.
+
+- Temporary English Bash comparison uses the original Agi stat label, with a font fallback.
+
+## Local font simulator
+
+- Added RBO-FontLab.cmd, tools/font_lab.py and tools/font_lab.html. Exempted the launcher in .gitignore and documented presets in LOCALIZATION.md. Generated ignored out/FontLab.html from local assets. No game build or configuration changes.
+- Exercised ten sample renders with a Node canvas buffer stub. Browser display, downloads and in-game matching remain unverified.
+
+## FontLab lowercase alignment
+
+- tools/font_lab.html now preserves the original stat bearings. tools/font_lab.py uses PointLeft for f and t and skips blank cells. Updated LOCALIZATION.md and regenerated the ignored preview. Node buffer checks passed for 26 lowercase letters, eight native masks in both Agi profiles and ten samples. No game changes or visual test.
+
+## English tavern and skills typography
+
+- Updated crates/rbo-host-win32/src/vulkan_session.rs, tools/font_lab.html and docs/reverse-engineering/LOCALIZATION.md. MS_G24 menu at 16 px, wider Player in control prefix, PointLeft f/t and area sampling for all skill profiles. Retained the validated name commands.
+- Locked offline host check and ten FontLab buffer samples passed. Regenerated local FontLab. No game build. Verify the new prefix UV bounds, cursor clearance and lettering in game.
+
+## PointLeft comparison and dialogue profiles
+
+- Added SLOT O/T to vulkan_session.rs and tools/font_lab.py, MS_G10 and DF_SOUW5_22W1200 decoding, two provisional profiles and glyph attribution in tools/font_lab.html. Added opt-in RBO_PROFILE_FONTS in title_settings.rs. Documented in LOCALIZATION.md.
+- Checked the original letter masks, 12 FontLab samples and lowercase regression with Node, and offline host type checking. No game build. Dialogue attribution and runtime tracing need gameplay verification.
+
+## HUD after leaving the English tavern
+
+- Fixed stale translated LOBBY.IMG reuse in crates/rbo-host-win32/src/vulkan_session.rs. Invalidate on release, clear and pixel writes and check both atlas signatures even on a cache hit. Added a recycled-ID regression case with matching dimensions and different content.
+- cargo check --tests --offline --locked -p rbo-host-win32 passed. No executable built or launched. Regression test type-checked only. Confirm the HUD after entering Stage 1 Area 1 from the tavern and after returning and re-entering.
+
+## FontLab title reference selector
+
+- tools/font_lab.py reads four local base TITLE.IMG rectangles. tools/font_lab.html lets the user select the comparison independently of the editable sample. Documented in reverse-engineering/LOCALIZATION.md. Regenerated ignored out/FontLab.html.
+- Node canvas stub checked four nonempty 208 × 32 references, Online defaults, profile reset and 12 samples. Browser visuals pending. No game build or changes to original files.
+
+## Dialogue location audit
+
+- Documented player and Stage 1 FOB literals in reverse-engineering/LOCALIZATION.md. Local ignored out/dialogos.csv indexes Japanese candidates from packed originals, excluding loose patches. Both supplied phrases matched. Runtime source selection and exhaustive coverage unverified. No build.
+
+## Runtime player bubble translations
+
+- Added player_dialogue.rs and wired machine.rs and aot.rs for 54 English WIP lines before bubble layout. Documented in LOCALIZATION.md. No changes to source assets, launcher, or Original mode.
+- Checked all 378 indexed player occurrences against 54 keys, no overlaps in indexed stage text, and glyph availability and slot bounds. Offline cargo check with test targets passed. Unit tests type-checked only. No game build or in-game validation. rustfmt unavailable.
+
+## FontLab player dialogue and legacy Portable review
+
+- tools/font_lab.py reads the runtime catalogue and original Japanese glyphs. tools/font_lab.html adds the MS_G10 player profile with paired previews. Documented in LOCALIZATION.md. Regenerated ignored local preview and verified 54 pairs, 13 profiles and four title references using Node buffer checks.
+- Checked v0.2.95 public asset digest against the local installer, inspected its upgrade guards and checked version ordering for 0.2.31. No tester installation, game build or publication. Exact tester error unknown.

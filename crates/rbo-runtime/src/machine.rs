@@ -6,6 +6,8 @@ use serde::Serialize;
 mod rotation;
 #[path = "title_settings.rs"]
 mod title_settings;
+#[path = "player_dialogue.rs"]
+mod player_dialogue;
 #[path = "fixed_step.rs"]
 mod fixed_step;
 #[cfg(feature = "online-experiment")]
@@ -203,6 +205,44 @@ pub struct ServiceTrace {
 /// Fixed-size live diagnostics: metadata only, never copied resource/audio buffers.
 #[derive(Debug, Clone)]
 pub struct RecentService {pub pc:u32,pub kind:std::mem::Discriminant<crate::Request>,pub result:u32}
+// Pure numeric results only. Guest memory, alias checks, step accounting
+// and stores still run on every call. Integer keys preserve signed zero.
+struct TransformResult<K, const N: usize> {
+    operands: K,
+    control: u16,
+    incoming: u16,
+    outgoing: u16,
+    values: [u32; N],
+}
+
+type MatrixResult<const N: usize, const T: usize> =
+    TransformResult<([u32; 32], [[[u8; 2]; T]; N]), N>;
+
+impl<K: PartialEq, const N: usize> TransformResult<K, N> {
+    #[inline]
+    fn evaluate(
+        slot: &mut Option<Self>,
+        fpu: &mut crate::x87::X87State,
+        operands: K,
+        profiler: &mut crate::profiling::Profiler,
+        compute: impl FnOnce(&mut crate::x87::X87State) -> Option<[u32; N]>,
+    ) -> Option<[u32; N]> {
+        debug_assert!(fpu.is_empty());
+        profiler.render_attempt(7);
+        let incoming = fpu.status;
+        if let Some(entry) = slot {
+            if entry.control == fpu.control && entry.incoming == incoming && entry.operands == operands {
+                profiler.render_hit(7, N as u32);
+                fpu.status = entry.outgoing;
+                return Some(entry.values);
+            }
+        }
+        let values = compute(fpu)?;
+        *slot = Some(Self { operands, control: fpu.control, incoming, outgoing: fpu.status, values });
+        Some(values)
+    }
+}
+
 pub struct Machine {
     pub fpu: crate::x87::X87State,
     pub regs: [u32; 8],
@@ -223,6 +263,7 @@ pub struct Machine {
     pub memory: Memory,
     imports: ImportLookup,
     profiler:crate::profiling::Profiler,
+    matrix_result: Option<MatrixResult<16, 4>>,
     // Host scratch only, shared by the three checked 16-bit row converters.
     texture_row: Option<Box<[u8;8192]>>,
     rotations: rotation::RotationCache,
@@ -319,6 +360,7 @@ impl Machine {
             memory,
             imports: ImportLookup::new(imports),
             profiler:Default::default(),
+            matrix_result: None,
             texture_row: None,
             rotations: Default::default(),
             services: vec![],
@@ -1460,13 +1502,19 @@ impl Machine {
         Some(if next == 0 { EXIT } else { HEAD })
     }
 
-    /// 0044690B..00446926. One vertex per dispatch so checkpoints remain
+    /// 0044690B..00446926. Batch only inside the slice so checkpoints remain
     /// interruptible. The two finite x87 adds share one environment and one
     /// checked XY span. Multiplication by one is exact for eligible inputs.
     #[inline]
     pub fn try_vertex_offset(&mut self) -> Option<u32> {
         self.profiler.render_attempt(3);
-        if let Some(next) = self.try_four_vertex_offsets() {
+        if self.regs[1] >= 8 {
+            if let Some(next) = self.try_vertex_offsets::<16>() {
+                self.profiler.render_hit(3, 8);
+                return Some(next);
+            }
+        }
+        if let Some(next) = self.try_vertex_offsets::<8>() {
             self.profiler.render_hit(3, 4);
             return Some(next);
         }
@@ -1496,29 +1544,30 @@ impl Machine {
         Some(if self.regs[1] == 0 {0x446928} else {0x44690b})
     }
 
-    /// Process four consecutive XY pairs with one checked region and x87 setup.
+    /// Process consecutive XY pairs with one checked region and x87 setup.
     /// The original loop head remains observable at slice/checkpoint boundaries.
-    fn try_four_vertex_offsets(&mut self) -> Option<u32> {
+    fn try_vertex_offsets<const ROWS: usize>(&mut self) -> Option<u32> {
         const HEAD: u32 = 0x44690b;
         const EXIT: u32 = 0x446928;
         const OFFSETS: u32 = 0x47a284;
         const ONE: u32 = 0x3f800000;
-        const SPAN: usize = 3 * 32 + 8;
-        if self.regs[1] < 4 || self.regs[1] > i32::MAX as u32 || self.slice_left < 3
+        let count = (ROWS / 2) as u32;
+        let span = (ROWS / 2 - 1) * 32 + 8;
+        if self.regs[1] < count || self.regs[1] > i32::MAX as u32 || self.slice_left < u64::from(count - 1)
             || [self.slice_stop, self.slice_checkpoint].into_iter().any(|pc| (HEAD..EXIT).contains(&pc))
             || !self.fpu.is_empty() {
             return None;
         }
-        let steps = self.steps.checked_add(36)?;
+        let steps = self.steps.checked_add(u64::from(count) * 9)?;
         if steps > self.budget { return None; }
         let base = self.regs[0];
-        let next = base.checked_add(128)?;
-        if base < OFFSETS + 8 && base + SPAN as u32 > OFFSETS { return None; }
+        let next = base.checked_add(count * 32)?;
+        if base < OFFSETS + 8 && base + span as u32 > OFFSETS { return None; }
         let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
         let origin = self.memory.read(OFFSETS, 8).ok()?;
         let offsets = [word(&origin[4..]), word(&origin[..4])];
-        let data = self.memory.writable_bytes(base, SPAN).ok()?;
-        let rows: [[[u32; 2]; 2]; 8] = std::array::from_fn(|row| {
+        let data = self.memory.writable_bytes(base, span).ok()?;
+        let rows: [[[u32; 2]; 2]; ROWS] = std::array::from_fn(|row| {
             let at = row / 2 * 32 + row % 2 * 4;
             [[word(&data[at..at + 4]), ONE], [offsets[row % 2], ONE]]
         });
@@ -1529,11 +1578,81 @@ impl Machine {
         }
         self.regs[0] = next;
         self.flags &= !1; // The final ADD cannot carry when next was checked.
-        self.regs[1] = self.dec(self.regs[1] - 3, 32);
+        self.regs[1] = self.dec(self.regs[1] - (count - 1), 32);
         self.pc = 0x446926;
         self.steps = steps;
-        self.slice_left -= 3;
+        self.slice_left -= u64::from(count - 1);
         Some(if self.regs[1] == 0 { EXIT } else { HEAD })
+    }
+
+    /// 0040F7B5..0040F8AC. One object span, one matrix and one set of
+    /// projection constants. Commit only whole vertices. Each consumes three
+    /// linked blocks, including the conditional depth load and final JNE.
+    pub fn try_vertex_group(&mut self) -> Option<u32> {
+        self.profiler.render_attempt(8);
+        let n = self.regs[6].min(4) as usize;
+        if n == 0 || !self.fpu.is_empty() || self.slice_left < (3*n-1) as u64
+            || self.steps.checked_add(78*n as u64)? > self.budget
+            || [self.slice_stop,self.slice_checkpoint].into_iter().any(|v| (0x40f7b5..0x40f8ad).contains(&v)) {
+            return None;
+        }
+        let (src,dst) = (self.regs[2],self.regs[1]);
+        let span = 32*(n-1)+12;
+        src.checked_add(32*n as u32)?;
+        let end = dst.checked_add(32*n as u32)?;
+        let matrix = self.memory.read32(10695488).ok()?;
+        for (p,len) in [(src,span),(matrix,60),(10695488,4),(4694656,4),(4694708,4),(8429224,8),(10670164,4)] {
+            if u64::from(dst) < u64::from(p)+len as u64 && u64::from(p) < u64::from(dst)+span as u64 { return None; }
+        }
+        let word = |b:&[u8],i:usize| u32::from_le_bytes(b[4*i..4*i+4].try_into().unwrap());
+        let mat = self.memory.read(matrix,60).ok()?;
+        let m: [u32;15] = std::array::from_fn(|i| word(mat,i));
+        let origins = self.memory.read(8429224,8).ok()?;
+        let origin = [word(origins,1) as i32,word(origins,0) as i32];
+        let scale = self.memory.read32(10670164).ok()? as i32;
+        let threshold = self.memory.read32(4694656).ok()?;
+        let clamp = self.memory.read32(4694708).ok()?;
+        let input = self.memory.read(src,span).ok()?;
+        let mut result = [[0u32;3];4];
+        let mut fpu = crate::x87::X87State::default();
+        fpu.control = self.fpu.control;
+        fpu.status = self.fpu.status;
+        let mut steps = 0;
+        for (i,out) in result[..n].iter_mut().enumerate() {
+            let b = &input[32*i..];
+            let (x,y,z) = (word(b,0),word(b,1),word(b,2));
+            // Exact operand order from the digest-checked body, including
+            // the two single-precision stores before perspective division.
+            let rows = [
+                [[m[4],y],[m[8],z],[x,m[0]]],
+                [[m[5],y],[m[1],x],[m[9],z]],
+                [[m[6],y],[m[2],x],[m[10],z]],
+            ];
+            let [u,v,d] = fpu.try_vertex_transform32(&rows,m[14],threshold)?;
+            let clipped = fpu.status & 0x4000 != 0;
+            let depth = if clipped { clamp } else { d };
+            if depth & 0x7f800000 == 0x7f800000 { return None; }
+            fpu.fld32(depth).ok()?;
+            let [px,py] = fpu.try_project_translated32(origin,[u,v],scale,[m[12],m[13]],m[14])?;
+            *out = [px,py,d];
+            steps += 77 + u64::from(clipped);
+        }
+        let output = self.memory.writable_bytes(dst,span).ok()?;
+        for (v,words) in output.chunks_mut(32).zip(result) {
+            for (slot,value) in v.chunks_exact_mut(4).zip(words) { slot.copy_from_slice(&value.to_le_bytes()); }
+        }
+        self.fpu.status = fpu.status;
+        self.regs[0] = matrix;
+        self.regs[1] = end;
+        self.regs[2] += n as u32 * 32;
+        self.logic(0,8); // TEST clears overflow and carry. DEC defines the other flags.
+        self.regs[6] = self.dec(self.regs[6] - (n as u32 - 1),32);
+        self.pc = 0x40f8a7;
+        self.steps += steps;
+        self.slice_left -= (3*n-1) as u64;
+        self.profiler.render_hit(8,n as u32);
+        self.profiler.dot_hits(2*n as u64);
+        Some(if self.regs[6] == 0 { 0x40f8ad } else { 0x40f7b5 })
     }
 
     /// 0040F825..0040F8A5: both phases use the same matrix pointer,
@@ -1718,6 +1837,12 @@ impl Machine {
                 scene, hashes, bytes, reused, elapsed.as_secs_f64() * 1000.0));
         }
     }
+    pub fn profile_graphics_entries(&mut self, enabled:bool) {
+        self.profiler.detailed = enabled;
+    }
+    pub fn take_graphics_times(&mut self) -> [u64;6] {
+        std::mem::take(&mut self.profiler.graphics_ns)
+    }
     pub fn dot_statistics(&self)->[u64;2]{self.profiler.dot_counts()}
     /// Group: reviewed CRT numeric conversion. Preserve the existing checked
     /// FISTP64 arithmetic, both control words, all16stack bytes and final flags.
@@ -1787,27 +1912,30 @@ impl Machine {
         let Ok(matrix)=self.memory.read32(matrix_pointer)else{return Ok(false);};
         let disjoint=|a:u32,an:u32,b:u32,bn:u32|u64::from(a)+u64::from(an)<=u64::from(b)||u64::from(b)+u64::from(bn)<=u64::from(a);
         if !disjoint(destination,12,source,12)||!disjoint(destination,12,matrix,60)||!disjoint(destination,12,matrix_pointer,4)||!disjoint(destination,12,threshold,4){return Ok(false);}
-        let mut inputs=[0u32;32];
-        for(base,index,length)in[(source,0,12),(matrix,16,60)]{
-            let Ok(bytes)=self.memory.read(base,length)else{return Ok(false);};
-            for(i,bytes)in bytes.chunks_exact(4).enumerate(){inputs[index+i]=u32::from_le_bytes(bytes.try_into().unwrap());}
-        }
+        // 0040F7B5: decode only the operands selected by the vertex plan.
+        // The generated constant indices fold into fixed byte offsets.
+        let Ok(source_bytes) = self.memory.read(source, 12) else { return Ok(false) };
+        let Ok(matrix_bytes) = self.memory.read(matrix, 60) else { return Ok(false) };
+        let source_words = source_bytes.as_chunks::<4>().0;
+        let matrix_words = matrix_bytes.as_chunks::<4>().0;
+        let translation = u32::from_le_bytes(matrix_words[14]);
         let Ok(threshold)=self.memory.read32(threshold)else{return Ok(false);};
-        let Ok(destination_bytes) = self.memory.writable_bytes(destination, 12) else {
-            return Ok(false);
-        };
         let mut rows = [[[0u32; 2]; 3]; 3];
         for (row, expression) in rows.iter_mut().zip(plan.indices()) {
             for (values, pair) in row.iter_mut().zip(expression) {
                 for (value, &index) in values.iter_mut().zip(pair) {
-                    if !(index < 3 || (16..31).contains(&index)) {
-                        return Ok(false);
-                    }
-                    *value = inputs[usize::from(index)];
+                    *value = u32::from_le_bytes(match index {
+                        0..=2 => source_words[index as usize],
+                        16..=30 => matrix_words[(index - 16) as usize],
+                        _ => return Ok(false),
+                    });
                 }
             }
         }
-        let Some(values) = self.fpu.try_vertex_transform32(&rows, inputs[30], threshold) else {
+        let Ok(destination_bytes) = self.memory.writable_bytes(destination, 12) else {
+            return Ok(false);
+        };
+        let Some(values) = self.fpu.try_vertex_transform32(&rows, translation, threshold) else {
             return Ok(false);
         };
         for (word, value) in destination_bytes.chunks_exact_mut(4).zip(values) {
@@ -1834,11 +1962,11 @@ impl Machine {
                 break;
             }
             let data = self.memory.read(base, 44).ok()?;
+            let words = data.as_chunks::<4>().0;
             for row in [0, 4, 8] {
-                for col in 0..3 {
-                    let i = row + col;
-                    input[offset + i] = u32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().unwrap());
-                }
+                let values: [[u8; 4]; 3] = words[row..row + 3].try_into().unwrap();
+                input[offset + row..offset + row + 3]
+                    .copy_from_slice(&values.map(u32::from_le_bytes));
             }
         }
         Some(input)
@@ -1883,7 +2011,7 @@ impl Machine {
         };
         // A failed calculation leaves the FPU intact. On success the checked
         // mutable span makes the remaining stores infallible.
-        let Some(values) = self.fpu.try_matrix_product_rows32::<9,3>(&inputs,plan) else {
+        let Some(values) = self.fpu.try_matrix_product_rows32::<9, 3>(&inputs, plan) else {
             return Ok(None);
         };
         for (i, value) in values.into_iter().enumerate() {
@@ -1913,7 +2041,7 @@ impl Machine {
         let Ok(output) = self.memory.writable_bytes(SCRATCH, 44) else {
             return Ok(false);
         };
-        let Some(values) = self.fpu.try_matrix_product_rows32::<9,3>(&input, plan) else {
+        let Some(values) = self.fpu.try_matrix_product_rows32::<9, 3>(&input, plan) else {
             return Ok(false);
         };
         for (i, value) in values.into_iter().enumerate() {
@@ -1999,7 +2127,13 @@ impl Machine {
         // 004101D0: the row kernel commits status only on success. Keep the
         // checked write span through the calculation, with no second lookup.
         let Ok(output) = self.memory.writable_bytes(destination, 64) else { return Ok(None); };
-        let Some(values) = self.fpu.try_matrix_product_rows32::<16,4>(&inputs,plan) else { return Ok(None); };
+        let Some(values) = TransformResult::evaluate(
+            &mut self.matrix_result,
+            &mut self.fpu,
+            (inputs, *plan.indices()),
+            &mut self.profiler,
+            |fpu| fpu.try_matrix_product_rows32::<16, 4>(&inputs, plan),
+        ) else { return Ok(None); };
         for (dst, value) in output.chunks_exact_mut(4).zip(values) {
             dst.copy_from_slice(&value.to_le_bytes());
         }
@@ -2533,7 +2667,11 @@ impl Machine {
                 }));
             }
             let pc=self.pc;let sample=self.profiler.start();
+            let graphics = self.profiler.graphics_start(pc);
             let result=dispatch(self);
+            if let Some((slot,start)) = graphics {
+                self.profiler.graphics_ns[slot] += start.elapsed().as_nanos() as u64;
+            }
             if let Some(start)=sample{self.profiler.end(pc,start);}
             let flow = result.map_err(|e| format!("AOT fault at {:08x}: {e}", self.pc))?;
             match flow {
@@ -2688,6 +2826,27 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_matrix_replays_status_only_for_identical_inputs() {
+        let mut cache = None;
+        let mut fpu = crate::x87::X87State::default();
+        let mut profiler = crate::profiling::Profiler::default();
+        let mut key = ([0u32; 32], [[[0u8; 2]; 4]; 16]);
+        let result = MatrixResult::<16, 4>::evaluate(&mut cache, &mut fpu, key, &mut profiler, |state| {
+            state.status = 0x4020;
+            Some([1; 16])
+        });
+        assert_eq!(result, Some([1; 16]));
+        assert_eq!(MatrixResult::<16, 4>::evaluate(&mut cache, &mut fpu, key, &mut profiler, |_| None), None);
+        fpu.status = 0;
+        assert_eq!(MatrixResult::<16, 4>::evaluate(&mut cache, &mut fpu, key, &mut profiler, |_| panic!()), result);
+        assert_eq!(fpu.status, 0x4020);
+        fpu.status = 0;
+        key.0[0] = 0x8000_0000;
+        assert_eq!(MatrixResult::<16, 4>::evaluate(&mut cache, &mut fpu, key, &mut profiler, |_| None), None);
+    }
+
     #[test]
     fn linked_blocks_respect_slices_checkpoints_and_instruction_faults() {
         fn dispatch(m: &mut Machine) -> Result<Flow> {
@@ -3188,6 +3347,52 @@ mod tests {
 
 #[cfg(test)]mod vertex_depth_machine_tests{
  use super::*;
+ #[test]
+ fn object_span_matches_ordered_vertex_blocks() {
+    fn fixture(control:u16) -> Machine {
+        let mut mem=Memory::default();
+        for (addr,len) in [(0x1000,512),(4694656,56),(8429224,8),(10670164,4),(10695488,4)] {
+            mem.map(addr,len,Permission::ReadWrite,"geometry",&[]).unwrap();
+        }
+        let mut m=Machine::from_image(mem,vec![],b"",false).unwrap();
+        m.regs[1]=0x1100;
+        m.regs[2]=0x1080;
+        m.regs[6]=4;
+        m.slice_left=11;
+        m.budget=312;
+        m.fpu.control=control;
+        m.flags=0xad7;
+        for (a,v) in [(10695488,0x1000),(4694656,3f32.to_bits()),(4694708,1f32.to_bits()),
+            (8429224,240),(8429228,320),(10670164,256)] { m.memory.write32(a,v).unwrap(); }
+        for i in 0..15 { m.memory.write32(0x1000+4*i,1f32.to_bits()).unwrap(); }
+        for i in 0..4 {
+            m.memory.write32(0x1080+i*32,(i as f32*1.21).to_bits()).unwrap();
+            m.memory.write32(0x1084+i*32,0.125f32.to_bits()).unwrap();
+        }
+        m
+    }
+    let plan=[[[20,1],[24,2],[0,16]],[[21,1],[17,0],[25,2]],[[22,1],[18,0],[26,2]]];
+    for control in [0x007f,0x027f,0x037f,0x077f,0x0b7f,0x0f7f] {
+        let mut a=fixture(control);
+        let mut b=fixture(control);
+        b.slice_checkpoint=0x40f825;
+        assert_eq!(b.try_vertex_group(),None);
+        b.slice_checkpoint=0;
+        assert_eq!(b.try_vertex_group(),Some(0x40f8ad));
+        for _ in 0..4 {
+            assert!(a.try_vertex_depth32(&[0;35],&plan,10695488,4694656).unwrap());
+            let clipped=a.flags&64==0;
+            let depth=a.memory.read32(if clipped {4694708} else {a.regs[1]+8}).unwrap();
+            a.fpu.fld32(depth).unwrap();
+            a.steps+=1+u64::from(clipped);
+            assert!(a.try_project_translated32(8429224,10670164,10695488));
+            a.tick(0x40f8a7).unwrap();
+        }
+        assert_eq!((a.regs,a.flags,a.steps,a.pc,a.fpu.status),(b.regs,b.flags,b.steps,b.pc,b.fpu.status));
+        assert_eq!(a.memory.read(0x1100,128).unwrap(),b.memory.read(0x1100,128).unwrap());
+        assert_eq!(b.slice_left,0);
+    }
+ }
  #[test]fn vertex_batch_guards_aliases_quarantine_budget_and_metadata_without_effects(){
   let mut memory=Memory::default();memory.map(0x1000,512,Permission::ReadWrite,"parameters",&[]).unwrap();let mut m=Machine::from_image(memory,vec![],b"",false).unwrap();let pcs=[0x40f818;35];
   let plan=[[[16,0],[17,1],[18,2]],[[20,0],[21,1],[22,2]],[[24,0],[25,1],[26,2]]];
@@ -3600,7 +3805,7 @@ mod vertex_offset_tests {
     use super::*;
     fn fixture() -> Machine {
         let mut memory = Memory::default();
-        memory.map(0x1800, 128, Permission::ReadWrite, "vertex", &[]).unwrap();
+        memory.map(0x1800, 256, Permission::ReadWrite, "vertex", &[]).unwrap();
         memory.map(0x47a284,8,Permission::ReadWrite,"offsets",&[]).unwrap();
         let mut m=Machine::from_image(memory,vec![],b"",false).unwrap();
         m.memory.write32(0x47a284,448f32.to_bits()).unwrap();
@@ -3650,26 +3855,28 @@ mod vertex_offset_tests {
     }
 
     #[test]
-    fn four_offsets_match_individual_offsets() {
-        for control in [0x007f, 0x027f, 0x037f, 0x077f, 0x0b7f, 0x0f7f] {
-            let (mut reference, mut batch) = (fixture(), fixture());
-            for m in [&mut reference, &mut batch] {
-                m.fpu.control = control;
-                m.fpu.status = 0x4700;
-                m.flags = 0xad7;
-                m.budget = 36;
-                m.regs[0] = 0x1800;
-                m.regs[1] = 4;
-                for i in 0..32 {
-                    m.memory.write32(0x1800 + 4*i, (i as f32 * 0.317 - 18.25).to_bits()).unwrap();
+    fn batched_offsets_match_individual_offsets() {
+        for count in [4u32, 8] {
+            for control in [0x007f, 0x027f, 0x037f, 0x077f, 0x0b7f, 0x0f7f] {
+                let (mut reference, mut batch) = (fixture(), fixture());
+                for m in [&mut reference, &mut batch] {
+                    m.fpu.control = control;
+                    m.fpu.status = 0x4700;
+                    m.flags = 0xad7;
+                    m.budget = 9 * u64::from(count);
+                    m.regs[0] = 0x1800;
+                    m.regs[1] = count;
+                    for i in 0..count*8 {
+                        m.memory.write32(0x1800 + 4*i, (i as f32 * 0.317 - 18.25).to_bits()).unwrap();
+                    }
                 }
+                for _ in 0..count { reference.try_vertex_offset().unwrap(); }
+                batch.slice_left = u64::from(count - 1);
+                assert_eq!(batch.try_vertex_offset(), Some(0x446928));
+                assert_eq!(batch.memory.read(0x1800,count as usize * 32).unwrap(), reference.memory.read(0x1800,count as usize * 32).unwrap());
+                assert_eq!((batch.regs,batch.flags,batch.steps,batch.pc,batch.fpu.status,batch.slice_left),
+                    (reference.regs,reference.flags,reference.steps,reference.pc,reference.fpu.status,0));
             }
-            for _ in 0..4 { reference.try_vertex_offset().unwrap(); }
-            batch.slice_left = 3;
-            assert_eq!(batch.try_vertex_offset(), Some(0x446928));
-            assert_eq!(batch.memory.read(0x1800,128).unwrap(), reference.memory.read(0x1800,128).unwrap());
-            assert_eq!((batch.regs,batch.flags,batch.steps,batch.pc,batch.fpu.status,batch.slice_left),
-                (reference.regs,reference.flags,reference.steps,reference.pc,reference.fpu.status,0));
         }
         let mut m = fixture();
         m.regs[0] = 0x1800;
@@ -3677,10 +3884,10 @@ mod vertex_offset_tests {
         m.budget = 36;
         m.slice_left = 3;
         m.slice_checkpoint = 0x44690b;
-        assert!(m.try_four_vertex_offsets().is_none());
+        assert!(m.try_vertex_offsets::<8>().is_none());
         m.slice_checkpoint = 0;
         m.memory.write32(0x1864, f32::NAN.to_bits()).unwrap();
-        assert!(m.try_four_vertex_offsets().is_none());
+        assert!(m.try_vertex_offsets::<8>().is_none());
         assert_eq!((m.regs[0],m.regs[1],m.steps,m.slice_left),(0x1800,4,0,3));
     }
 

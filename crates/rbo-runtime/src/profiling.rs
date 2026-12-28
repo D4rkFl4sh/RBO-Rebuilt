@@ -2,32 +2,49 @@
 //! not GPU time, complete frame time, or time spent in host services.
 use std::{collections::BTreeMap, time::Instant};
 pub(crate) struct Profiler {
+    pub detailed: bool,
+    pub graphics_ns: [u64;6],
     random: u32,
     remaining: u32,
     since: Instant,
     blocks: u64,
     samples: BTreeMap<u32, (u64, u128)>,
     dots: [u64; 2],
-    render_paths: [[u64; 3]; 7],
+    render_paths: [[u64; 3]; 9],
     startup_reported: bool,
     loading: Option<BTreeMap<u32, (u64, u128)>>,
 }
 impl Default for Profiler {
     fn default() -> Self {
         Self {
+            detailed: false,
+            graphics_ns: [0;6],
             random: 0xa39b71d5,
             remaining: 4096,
             since: Instant::now(),
             blocks: 0,
             samples: BTreeMap::new(),
             dots: [0; 2],
-            render_paths: [[0; 3]; 7],
+            render_paths: [[0; 3]; 9],
             startup_reported: false,
             loading: None,
         }
     }
 }
 impl Profiler {
+    // Only active on diagnostic frames. Measure complete linked dispatch
+    // entries, independently of the existing randomized block sampler.
+    #[inline]
+    pub fn graphics_start(&self, pc:u32) -> Option<(usize,Instant)> {
+        if !self.detailed { return None; }
+        let slot = match pc {
+            0x410590 => 0, 0x4101d0 => 1, 0x40f7b5 => 2,
+            0x410890 => 3, 0x410430 => 4, 0x44690b => 5,
+            _ => return None,
+        };
+        Some((slot,Instant::now()))
+    }
+
     pub fn load_boundary(&mut self, begin: bool, scene: u32) {
         if begin {
             if !self.startup_reported {
@@ -115,12 +132,12 @@ impl Profiler {
             "RBO_PROFILE ordered dot expressions: attempts={} hits={}",
             self.dots[0], self.dots[1]
         ));
-        for (name, counters) in ["collect", "sort", "reciprocal", "vertex_offset_batch", "fob_opcode", "entity_walk", "truncate_call"].into_iter().zip(self.render_paths) {
+        for (name, counters) in ["collect", "sort", "reciprocal", "vertex_offset_batch", "fob_opcode", "entity_walk", "truncate_call", "matrix_cache", "vertex_group"].into_iter().zip(self.render_paths) {
             if counters[0] != 0 {
                 rbo_diagnostics::line(format_args!("RBO_PROFILE render_kernel name={name} attempts={} hits={} source_units={}", counters[0], counters[1], counters[2]));
             }
         }
-        self.render_paths = [[0; 3]; 7];
+        self.render_paths = [[0; 3]; 9];
         self.dots = [0; 2];
         self.samples.clear();
         self.blocks = 0;

@@ -16,6 +16,16 @@ function Expand-RboCompilerPayload([string]$Zip,[string]$Root){
   [IO.File]::WriteAllText($receipt,'ready')
  }finally{$archive.Dispose()}
 }
+function Restore-RboSetupFile([string]$Zip,[string]$Relative,[string]$Destination){
+ Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $archive=[IO.Compression.ZipFile]::OpenRead($Zip)
+ try{
+  $entry=$archive.GetEntry($Relative)
+  if(!$entry -or !$entry.Name){throw "Missing build input in setup package: $Relative"}
+  [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$Destination,$false)
+ }finally{$archive.Dispose()}
+}
+
 function Get-RboBuildKey([string[]]$Values,[string[]]$Paths){
  $records=@($Values)
  foreach($path in $Paths){

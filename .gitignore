@@ -33,6 +33,7 @@ compile_commands.json
 /games/
 /RBO/
 /RBO-*
+!/RBO-FontLab.cmd
 /assets-user/
 /user-data/
 /cache/

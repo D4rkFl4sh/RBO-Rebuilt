@@ -107,6 +107,7 @@ $createdWork=$false
 $lease=$null
 $cacheLease=$null
 $previous=$null
+$setupZip=$null
 $buildPhase='Checking original game and destination'
 try {
  $package=Read-JsonFile (Join-Path $root 'portable-package.json')
@@ -114,7 +115,8 @@ try {
     $env:RBO_SETUP_PAYLOAD_ZIP -and
     (Join-Path (Split-Path -Parent $root) 'payload.zip') -ieq $env:RBO_SETUP_PAYLOAD_ZIP){
   Report 1 'Preparing bundled compiler tools'
-  Expand-RboCompilerPayload $env:RBO_SETUP_PAYLOAD_ZIP $root
+  $setupZip=$env:RBO_SETUP_PAYLOAD_ZIP
+  Expand-RboCompilerPayload $setupZip $root
  }
  if(!$CompilerSource){$CompilerSource=Join-Path $root 'Compiler'}
  $compiler=Get-PlainFolder $CompilerSource
@@ -266,17 +268,21 @@ try {
     }
    }
   }
-  if(!(Test-Path -LiteralPath $source -PathType Leaf)){
-   throw "Missing build input ($category): $relative. Source: $source"
-  }
-  $sourceItem=Get-Item -LiteralPath $source
-  if($sourceItem -isnot [IO.FileInfo] -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){
-   throw "Invalid source file: $relative"
-  }
   $dest=Join-Path $install $relative
   [IO.Directory]::CreateDirectory((Split-Path -Parent $dest))|Out-Null
-  try{[IO.File]::Copy($sourceItem.FullName,$dest,$false)}catch{
-   throw "Could not stage $relative ($category). $($_.Exception.Message)"
+  if(Test-Path -LiteralPath $source -PathType Leaf){
+   $sourceItem=Get-Item -LiteralPath $source -Force
+   if($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint){
+    throw "Invalid source file: $relative"
+   }
+   try{[IO.File]::Copy($sourceItem.FullName,$dest,$false)}catch{
+    throw "Could not stage $relative ($category). $($_.Exception.Message)"
+   }
+  }elseif($setupZip -and $category -ne 'game_data' -and $sha -match '^[0-9a-f]{64}$' -and
+          $source -ceq (Join-Path $root $relative) -and !(Test-Path -LiteralPath $source)){
+   Restore-RboSetupFile $setupZip $relative $dest
+  }else{
+   throw "Missing build input ($category): $relative. Source: $source"
   }
   $digest=Sha256 $dest
   if($sha -and $digest -cne $sha){throw "File does not match the package manifest: $relative"}

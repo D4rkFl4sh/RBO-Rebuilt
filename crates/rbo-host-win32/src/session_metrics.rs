@@ -380,10 +380,14 @@ impl Metrics {
         if !self.enabled||self.paused==paused{return;}
         self.report_fps("pause_boundary");self.gameplay.reset("pause_boundary");self.last=None;self.logic_last=None;self.tick_last=None;self.paused=paused;self.update_load_pause(now);
     }
-    pub(super) fn observe_gameplay(&mut self,memory:&rbo_runtime::Memory,total:u64,now:Instant){
-        if !self.enabled||self.movie||self.minimized||self.paused||self.transition.is_some()||self.load.is_some()||self.scene!=Some(Scene(0)){self.gameplay.reset("excluded");return;}
+    pub(super) fn profiling_gameplay(&self) -> bool {
+        self.enabled && !self.movie && !self.minimized && !self.paused
+            && self.transition.is_none() && self.load.is_none() && self.scene == Some(Scene(0))
+    }
+    pub(super) fn observe_gameplay(&mut self,memory:&rbo_runtime::Memory,total:u64,now:Instant,present:Option<std::time::Duration>){
+        if !self.profiling_gameplay(){self.gameplay.reset("excluded");return;}
         let key=crate::gameplay_metrics::location(memory);
-        self.gameplay.observe(key,now,total);
+        self.gameplay.observe_timed(key,now,total,present);
         if self.camera_report.is_none_or(|last|now.saturating_duration_since(last)>=Duration::from_secs(1)){
             self.camera_report=Some(now);
             if let Some((stage,area))=key {

@@ -110,7 +110,70 @@ if($HistoryOnly){
  try{& $showBuildHistory}finally{$form.Dispose()}
  return
 }
-$progress=New-Object Windows.Forms.ProgressBar;$progress.SetBounds(18,300,654,16);$form.Controls.Add($progress)
+function Get-BuilderDuration($directory,$operation) {
+ $samples=@()
+ foreach($folder in (Get-ChildItem -LiteralPath $directory -Directory -Filter '20*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 150)){
+  if($folder.Name -notmatch '^([0-9]{8}-[0-9]{6})-'){continue}
+  try {
+   $start=[datetime]::ParseExact($Matches[1],'yyyyMMdd-HHmmss',[cultureinfo]::InvariantCulture)
+   $file=Join-Path $folder.FullName 'result.json'
+   if(![IO.File]::Exists($file)){continue}
+   $record=[IO.File]::ReadAllText($file) | ConvertFrom-Json
+   if(!$record.success -or $record.mode -ne $operation -or $record.already_current){continue}
+   $seconds=([IO.File]::GetLastWriteTime($file)-$start).TotalSeconds
+   if($seconds -gt 0){$samples+=$seconds}
+   if($samples.Count -ge 7){break}
+  } catch {continue}
+ }
+ if(!$samples.Count){return 0}
+ $sorted=@($samples | Sort-Object)
+ return $sorted[[int][math]::Floor($sorted.Count/2)]
+}
+
+function Update-BuilderProgress {
+ $elapsed=$script:jobClock.Elapsed.TotalSeconds
+ $file=Join-Path $script:job 'progress.log'
+ if([IO.File]::Exists($file)){
+  $entry=Get-Content -LiteralPath $file -Tail 1 -Encoding UTF8 -ErrorAction SilentlyContinue
+  if($entry -match '^(\d+)\|(.+)$'){
+   $nextPhase=[int]$Matches[1]
+   if($nextPhase -gt $script:phasePercent -and $script:expectedSeconds -le $elapsed){
+    $script:expectedSeconds=$elapsed*100/$nextPhase
+   }
+   $script:phasePercent=$nextPhase
+   $status.Text=$Matches[2]
+  }
+ }
+ $total=$script:expectedSeconds
+ if($total -le 0 -and $script:phasePercent -gt 0){
+  $script:expectedSeconds=$elapsed*100/$script:phasePercent
+  $total=$script:expectedSeconds
+ }
+ $percent=$script:phasePercent
+ $eta='Calculando...'
+ if($total -gt 0){
+  $limit=99
+  if($script:jobMode -in @('update-dev','build')){
+   $limit=if($percent -lt 5){4}elseif($percent -lt 20){19}elseif($percent -lt 30){29}elseif($percent -lt 90){89}elseif($percent -lt 97){96}else{99}
+  }
+  $percent=[math]::Max($percent,[int][math]::Min([double]$limit,[math]::Floor(100*$elapsed/$total)))
+  $remaining=[math]::Ceiling([math]::Min($total-$elapsed,$total*(100-$percent)/100))
+  if($remaining -gt 0){
+   $eta='{0:00}:{1:00}' -f [math]::Floor($remaining/60),($remaining%60)
+  }else{$eta='Recalculando...'}
+ }
+ $progress.Value=[math]::Max($progress.Value,[math]::Min(99,$percent))
+ $progressInfo.Text='{0} %   ETA {1}' -f $progress.Value,$eta
+}
+
+$progress=New-Object Windows.Forms.ProgressBar
+$progress.SetBounds(18,300,464,18)
+$form.Controls.Add($progress)
+$progressInfo=New-Object Windows.Forms.Label
+$progressInfo.SetBounds(488,298,184,22)
+$progressInfo.TextAlign='MiddleRight'
+$progressInfo.Text='0 %   ETA --:--'
+$form.Controls.Add($progressInfo)
 $status=New-Object Windows.Forms.Label;$status.SetBounds(18,325,654,40);$status.Text='Listo. Recompilar puede tardar varios minutos.';$form.Controls.Add($status)
 $log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.SetBounds(18,370,654,220);$form.Controls.Add($log)
 $script:worker=$null;$script:job=$null
@@ -197,21 +260,30 @@ $run.Add_Click({try{
  if($operation -eq 'update-github' -and $creditCodex.Checked){$args+='-CreditCodex'}
  if($includeGit){$args+='-IncludeGit'}
  if ($skipCharacters) { $args += '-SkipCharacterExport' }
+ $script:jobMode=$operation
+ $script:expectedSeconds=Get-BuilderDuration (Split-Path -Parent $script:job) $operation
+ if(!$script:expectedSeconds -and $operation -in @('build','update-dev')){
+  $alternate=if($operation -eq 'build'){'update-dev'}else{'build'}
+  $script:expectedSeconds=Get-BuilderDuration (Split-Path -Parent $script:job) $alternate
+ }
+ $script:phasePercent=0
+ $script:jobClock=[Diagnostics.Stopwatch]::StartNew()
  $script:worker=Start-Process -FilePath (Resolve-BuilderShell) -ArgumentList $args -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput (Join-Path $script:job 'output.log') -RedirectStandardError (Join-Path $script:job 'errors.log') -PassThru
  foreach($c in @($run,$mode,$game,$browse,$versionInput,$creditCodex)){$c.Enabled=$false}
- $progress.Style='Marquee';$status.Text='Trabajando. El resultado y los registros quedaran en out/builder-jobs.';$log.Clear()
+ $progress.Value=0;Update-BuilderProgress;$status.Text='Trabajando. El resultado y los registros quedaran en out/builder-jobs.';$log.Clear()
 }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'RBO-Rebuilt Builder')|Out-Null}})
 $timer=New-Object Windows.Forms.Timer;$timer.Interval=750
 $timer.Add_Tick({if($script:worker){
  try{
+  Update-BuilderProgress
   $lines=@();foreach($name in @('output.log','errors.log')){$p=Join-Path $script:job $name;if(Test-Path -LiteralPath $p){$lines+=Get-Content -LiteralPath $p -Tail 25 -ErrorAction SilentlyContinue}}
   $text=$lines -join "`r`n";if($log.Text -ne $text){$log.Text=$text;$log.SelectionStart=$log.TextLength;$log.ScrollToCaret()}
   if($script:worker.HasExited){
-   $script:worker.Dispose();$script:worker=$null;$progress.Style='Blocks';$progress.Value=0
+   $script:worker.Dispose();$script:worker=$null;$script:jobClock.Stop();$progressInfo.Text=('{0} %   ETA --:--' -f $progress.Value)
    foreach($c in @($run,$mode,$game,$browse,$versionInput,$creditCodex)){$c.Enabled=$true}; & $describe
    Refresh-BuilderVersions
    $result=Join-Path $script:job 'result.json'
-   if((Test-Path -LiteralPath $result) -and (Get-Content -LiteralPath $result -Raw|ConvertFrom-Json).success){$status.Text=if($mode.SelectedIndex -eq 5){'Release local creado. Usa Abrir Release para ver el instalador.'}elseif($mode.SelectedIndex -eq 4){'Parche privado creado en out/updater-patches. Usa Abrir parches.'}elseif($mode.SelectedIndex -eq 3){'Portable actualizado localmente.'}elseif($mode.SelectedIndex -eq 6){'Public GitHub repository updated.'}elseif($mode.SelectedIndex -eq 7){'Release published to GitHub.'}else{'Terminado correctamente. El juego no se ha iniciado.'}}
+   if((Test-Path -LiteralPath $result) -and (Get-Content -LiteralPath $result -Raw|ConvertFrom-Json).success){$progress.Value=100;$progressInfo.Text='100 %   ETA 00:00';$status.Text=if($mode.SelectedIndex -eq 5){'Release local creado. Usa Abrir Release para ver el instalador.'}elseif($mode.SelectedIndex -eq 4){'Parche privado creado en out/updater-patches. Usa Abrir parches.'}elseif($mode.SelectedIndex -eq 3){'Portable actualizado localmente.'}elseif($mode.SelectedIndex -eq 6){'Public GitHub repository updated.'}elseif($mode.SelectedIndex -eq 7){'Release published to GitHub.'}else{'Terminado correctamente. El juego no se ha iniciado.'}}
    else{$status.Text='No se completo. Revisa el registro mostrado y out/builder-jobs.'}
   }
  }catch{$status.Text='No se pudo leer el registro: '+$_.Exception.Message}

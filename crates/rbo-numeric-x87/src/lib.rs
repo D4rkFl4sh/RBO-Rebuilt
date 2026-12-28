@@ -753,6 +753,50 @@ const fn affine_column<const N: usize, const T: usize, P: MatrixPlan<N, T>>() ->
     true
 }
 
+// Check that each row of B multiplies the corresponding columns of A.
+// An unchanged basis vector in B then selects one complete row of A.
+const fn row_product<const N: usize, const T: usize, P: MatrixPlan<N,T>>() -> bool {
+    let Some(plan) = P::FIXED else { return false; };
+    if !(T == 3 || T == 4) || N != T*T { return false; }
+    let mut r = 0;
+    while r < N {
+        let mut seen = 0;
+        let mut t = 0;
+        while t < T {
+            let [a,b] = plan[r][t];
+            let (x,y) = if a < b { (a as usize,b as usize) } else { (b as usize,a as usize) };
+            if x/4 >= T || x%4 != r%T || y != 16 + r/T*4 + x/4 { return false; }
+            seen |= 1 << (x/4);
+            t += 1;
+        }
+        if seen != (1 << T)-1 { return false; }
+        r += 1;
+    }
+    true
+}
+
+// For B*A with B translation zero and B[15]=1 the translation is A's.
+// Verify the operand ordering independently of the affine-column test.
+const fn direct_translation<const N: usize, const T: usize, P: MatrixPlan<N,T>>() -> bool {
+    let Some(plan) = P::FIXED else { return false; };
+    if N != 16 || T != 4 { return false; }
+    let mut col = 0;
+    while col < 3 {
+        let mut seen = 0;
+        let mut t = 0;
+        while t < 4 {
+            let [a,b] = plan[12 + col][t];
+            let (x,y) = if a < b { (a,b) } else { (b,a) };
+            if !(y >= 28 && y <= 31) || x as usize != 4 * (y as usize - 28) + col { return false; }
+            seen |= 1 << (y - 28);
+            t += 1;
+        }
+        if seen != 15 { return false; }
+        col += 1;
+    }
+    true
+}
+
 // When an exact positive-zero identity is one operand, every result has
 // exactly one surviving term. Validate the source plan at compile time.
 const fn identity_mapping<const N: usize, const T: usize, P: MatrixPlan<N, T>>(
@@ -914,15 +958,40 @@ fn run_products<const ROWS: usize, const TERMS: usize, P: MatrixPlan<ROWS, TERMS
                         direct!($r, "fld dword ptr [{src}+{g}]\nfmul dword ptr [{src}+{h}]\nfaddp st(1),st(0)", g = 0, h = 1)
                     };
                 }
+                // Axis rotations leave one basis row intact. All omitted
+                // products are exact, and +0 survives except under round-down.
+                // Always execute the final store to retain its x87 C1 flag.
+                macro_rules! basis {
+                    ($r:literal, $body:block) => {{
+                        let at = 4*$r;
+                        let mut unit = [0u32;4];
+                        unit[$r] = 0x3f800000;
+                        if const { row_product::<ROWS,TERMS,P>() } && control & 0xc00 != 0x400
+                            && input[16+at..16+at+TERMS] == unit[..TERMS]
+                            && !input[at..at+TERMS].contains(&0x80000000) {
+                            output[$r*TERMS..($r+1)*TERMS].copy_from_slice(&input[at..at+TERMS]);
+                        } else { $body }
+                    }};
+                }
                 if ROWS == 9 && TERMS == 3 {
-                    direct!(0, ""); direct!(1, ""); direct!(2, "");
-                    direct!(3, ""); direct!(4, ""); direct!(5, "");
+                    basis!(0, { direct!(0, ""); direct!(1, ""); direct!(2, ""); });
+                    basis!(1, { direct!(3, ""); direct!(4, ""); direct!(5, ""); });
                     direct!(6, ""); direct!(7, ""); direct!(8, "");
                 } else if ROWS == 16 && TERMS == 4 {
-                    four!(0); four!(1); four!(2); if !skip_column { four!(3); }
-                    four!(4); four!(5); four!(6); if !skip_column { four!(7); }
-                    four!(8); four!(9); four!(10); if !skip_column { four!(11); }
-                    four!(12); four!(13); four!(14); four!(15);
+                    basis!(0, { four!(0); four!(1); four!(2); if !skip_column { four!(3); } });
+                    basis!(1, { four!(4); four!(5); four!(6); if !skip_column { four!(7); } });
+                    basis!(2, { four!(8); four!(9); four!(10); if !skip_column { four!(11); } });
+                    // Exact products by zero and one. Preserve signed zero and
+                    // round-down via the original path. Store 15 still sets C1.
+                    if const { direct_translation::<ROWS, TERMS, P>() }
+                        && skip_column && (input[28] | input[29] | input[30]) == 0
+                        && input[31] == 0x3f800000
+                        && !input[12..15].contains(&0x80000000) {
+                        output[12..15].copy_from_slice(&input[12..15]);
+                    } else {
+                        four!(12); four!(13); four!(14);
+                    }
+                    four!(15);
                 }
             }
             Operands::Gathered(values) => {
@@ -1087,6 +1156,15 @@ mod tests {
                     let expected=matrix_product_rows32(control,sticky,&input,&PLAN).unwrap();
                     assert_eq!(matrix_product_rows32(control,sticky,&input,&Fixed),Some(expected));
                     if rc!=0x400 {assert_eq!(identity_product::<$n,$t,Fixed>(control,sticky,&input),Some(expected));}
+                    assert!(row_product::<$n,$t,Fixed>());
+                    for row in 0..$t-1 {
+                        let mut partial = [(-0.375f32).to_bits();32];
+                        partial[16+row*4..16+row*4+$t].fill(0);
+                        partial[16+row*5] = 1f32.to_bits();
+                        partial[row*4] = if right {0} else {0x80000000};
+                        assert_eq!(matrix_product_rows32(control,sticky,&partial,&Fixed),
+                            matrix_product_rows32(control,sticky,&partial,&PLAN));
+                    }
                 }}}}
             }};
         }
@@ -1155,11 +1233,17 @@ mod tests {
             fn indices(&self) -> &Order { &PLAN }
         }
         assert!(affine_column::<16,4,Fixed>());
+        assert!(direct_translation::<16,4,Fixed>());
         for rc in [0,0x400,0x800,0xc00] {
             for last in [0,0x80000000,0x3f800000] {
                 let mut input = [(-1.25f32).to_bits();32];
                 for i in [3,7,11,19,23,27] { input[i] = 0; }
                 input[15] = 0x3f800000;
+                input[28..31].fill(0);
+                input[31] = 0x3f800000;
+                input[12] = last;
+                let reference = matrix_product_rows32(0x37f|rc,false,&input,&PLAN).unwrap();
+                assert_eq!(matrix_product_rows32(0x37f|rc,false,&input,&Fixed),Some(reference));
                 input[27] = last;
                 let expected = matrix_product_rows32(0x37f|rc,false,&input,&PLAN).unwrap();
                 assert_eq!(matrix_product_rows32(0x37f|rc,false,&input,&Fixed),Some(expected));

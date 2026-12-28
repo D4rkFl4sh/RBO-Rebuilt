@@ -68,11 +68,15 @@ try {
  if($BuildParent){
   if($Mode -ne 'build'){throw 'El destino personalizado solo se usa al recompilar.'}
   $params.BuildParent=Get-RboBuildParent $root $BuildParent $GameExecutable
-  $params.ReportProgress={
-   param($percent,$phase)
-   Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"
-  }
  }
+ $progressFile=Join-Path $job 'progress.log'
+ $params.ReportProgress={
+  param($percent,$phase)
+  try {
+   [IO.File]::AppendAllText($progressFile,"$percent|$phase`r`n")
+  } catch { Write-Verbose $_.Exception.Message }
+  if($BuildParent){Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"}
+ }.GetNewClosure()
  $alreadyCurrent=$Mode -eq 'update-dev' -and $version -ceq $selectedVersion -and (Test-DevBuildCurrent $root $GameExecutable)
  if($Mode -in @('build','both','update-dev')){$params.Recompile=$true}
  if($Mode -in @('build','update-dev')){$params.SkipPortable=$true}

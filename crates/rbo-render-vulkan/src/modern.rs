@@ -93,7 +93,10 @@ impl Renderer {
     }
     pub fn finish_frame(&mut self) {
         match &mut self.backend {
-            Backend::Vulkan(r) => r.finish_frame(),
+            Backend::Vulkan(r) => {
+                r.profile_location(None);
+                r.finish_frame();
+            }
             #[cfg(windows)]
             Backend::D3d11(r) => r.finish_frame(),
         }
@@ -132,6 +135,14 @@ impl Renderer {
             Backend::Vulkan(r) => r.present_online_frame(width, height),
             #[cfg(windows)]
             Backend::D3d11(r) => r.present_online_frame(width, height),
+        }
+    }
+
+    pub fn profile_location(&mut self, location: Option<(u32, u32)>) {
+        match &mut self.backend {
+            Backend::Vulkan(r) => r.profile_location(location),
+            #[cfg(windows)]
+            Backend::D3d11(_) => {}
         }
     }
 
@@ -249,6 +260,9 @@ impl Renderer {
             #[cfg(windows)]
             Backend::D3d11(r) => r.release_texture(id),
         }
+    }
+    pub fn bound_texture(&self) -> Option<u32> {
+        self.bound
     }
     pub fn bind_texture(&mut self, id: Option<u32>) -> Result<()> {
         match &mut self.backend {

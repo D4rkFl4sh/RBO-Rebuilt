@@ -8,6 +8,8 @@ use rbo_runtime::{
 use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct State {
+    skill_labels_uploaded: [bool; 3],
+    lobby_note_uploaded: Option<u32>,
     memory_report:Option<std::time::Instant>,
     pub(super) online_captured: u64,
     online_presented: u64,
@@ -19,7 +21,356 @@ pub(super) struct State {
     device: u32,
     transforms: BTreeMap<u32, [u32; 16]>,
 }
+// Host-owned texture. Guest surface identifiers never use this token.
+// Columns follow the original atlas order, including entries outside the menu.
+const SKILL_COLUMNS: [[&str; 16]; 6] = [
+    ["First Aid", "Play Dead", "", "Moving HP Recovery", "Fatal Blow",
+     "Auto Berserk", "Sword Mastery", "Two-Handed Sword Mastery",
+     "Inc. HP Recovery", "Bash", "Magnum Break", "Provoke", "Endure", "", "", ""],
+    ["Arrow Crafting", "Charge Arrow", "Owl's Eye", "Vulture's Eye",
+     "Double Strafe", "Arrow Shower", "Improve Concentration", "", "", "", "", "", "", "", "", ""],
+    ["Energy Coat", "SP Regeneration", "Napalm Beat", "Soul Strike", "Safety Wall",
+     "Stone Curse", "Sight", "Fire Bolt", "Fire Ball", "Fire Wall", "Cold Bolt",
+     "Frost Diver", "Lightning Bolt", "Thunder Storm", "", ""],
+    ["Cart Revolution", "Change Cart", "Crazy Uproar", "Enlarge Weight Limit",
+     "Discount", "Overcharge", "Pushcart", "Item Appraisal", "Vending", "Mammonite",
+     "", "", "", "", "", ""],
+    ["Throw Sand", "Back Slide", "Pick Stone", "Stone Fling", "Double Attack",
+     "Improve Dodge", "Steal", "Hiding", "Envenom", "Detoxify", "", "", "", "", "", ""],
+    ["Holy Light", "Divine Protection", "Demon Bane", "Heal", "Cure", "Increase Agi",
+     "Decrease Agi", "Signum Crucis", "Angelus", "Blessing", "Pneuma", "Aqua Benedicta",
+     "Ruwach", "Teleport", "Warp Portal", ""],
+];
+const SKILL_LABELS: u32 = u32::MAX;
+
+fn skill_region(vertices: &[u8]) -> Option<(usize, usize)> {
+    if vertices.len() != 128 { return None; }
+    let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for vertex in vertices.chunks_exact(32) {
+        let u = f32::from_bits(word(vertex, 24));
+        let v = f32::from_bits(word(vertex, 28));
+        if !u.is_finite() || !v.is_finite() { return None; }
+        bounds = [bounds[0].min(u), bounds[1].min(v), bounds[2].max(u), bounds[3].max(v)];
+    }
+    for scale in [1., 512.] {
+        let column = (bounds[0] * scale / 256.).round() as usize;
+        let row = (bounds[1] * scale / 32.).round() as usize;
+        if column >= 2 || row >= 16 { continue; }
+        let x = (column * 256) as f32;
+        let y = (row * 32) as f32;
+        if bounds.into_iter().zip([x, y, x + 256., y + 32.])
+            .all(|(actual, expected)| (actual * scale - expected).abs() <= 0.51)
+        {
+            return Some((column, row));
+        }
+    }
+    None
+}
+
+fn japanese_skill_atlas(texture: &Texture) -> Option<usize> {
+    if word(&texture.descriptor, 12) != 512 || word(&texture.descriptor, 8) != 512 {
+        return None;
+    }
+    const SIGNATURES: [(usize, [u64; 16]); 3] = [
+        (272, [0, 68, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 68, 255, 153, 68]),
+        (16, [0, 0, 0, 0, 0, 117, 186, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (16, [0, 222, 222, 206, 255, 0, 255, 85, 255, 68, 255, 74, 186, 186, 186, 186]),
+    ];
+    SIGNATURES.iter().position(|&(y, expected)| matches_gray_row(texture, 9, y, expected))
+}
+
+fn matches_gray_row(texture: &Texture, x: usize, y: usize, expected: [u64; 16]) -> bool {
+    let bytes_per_pixel = match word(&texture.descriptor, 84) {
+        16 => 2,
+        32 => 4,
+        _ => return false,
+    };
+    let masks = [word(&texture.descriptor, 88), word(&texture.descriptor, 92), word(&texture.descriptor, 96)];
+    let start = y * texture.pitch as usize + x * bytes_per_pixel;
+    let Some(sample) = texture.pixels.get(start..start + 16 * bytes_per_pixel) else {
+        return false;
+    };
+    sample.chunks_exact(bytes_per_pixel).zip(expected).all(|(pixel, value)| {
+        let mut raw = [0; 4];
+        raw[..bytes_per_pixel].copy_from_slice(pixel);
+        let packed = u32::from_le_bytes(raw);
+        masks.into_iter().all(|mask| {
+            if mask == 0 { return false; }
+            let shift = mask.trailing_zeros();
+            let max = mask >> shift;
+            let channel = (packed & mask) >> shift;
+            // Allow rounding or truncation to one source-channel step.
+            (u64::from(channel) * 255).abs_diff(u64::from(max) * value) <= 255
+        })
+    })
+}
+
+// Use the original font payload already loaded by the game. The font slot
+// table is populated by 00434FE0. Check the DF_SOUW5_12 header before decoding.
+fn ui_font(memory: &rbo_runtime::Memory, size: u8) -> Option<&[u8]> {
+    let expected = [0x2c, 0x1e, size, 0, size, 0, 2, 4];
+    const GLYPH_DATA: usize = 65_032;
+    let stride = usize::from(size).pow(2) / 2;
+    let slots = memory.read32(0xd7bb64).ok()?;
+    (0..5).filter_map(|index| {
+        let address = memory.read32(slots.checked_add(index * 8)?).ok()?;
+        let header = memory.read(address, expected.len()).ok()?;
+        if header != expected { return None; }
+        let payload = memory.read(address, GLYPH_DATA + 7724 * stride).ok()?;
+        // DF and MS_G12 share a header. Distinguish their capital A.
+        if size == 12 && payload[GLYPH_DATA + 157 * stride + 7] != 0x13 { return None; }
+        Some(payload)
+    }).next()
+}
+
+fn lobby_note_atlas(texture: &Texture) -> bool {
+    word(&texture.descriptor, 12) == 1024 && word(&texture.descriptor, 8) == 1024
+        && matches_gray_row(texture, 116, 553, [0,0,0,0,0,0,255,255,255,255,191,255,255,255,255,255])
+        && matches_gray_row(texture, 116, 683, [0,0,0,0,0,0,85,0,0,0,0,0,0,0,101,117])
+}
+
+// C_CREATE01, stat rows beginning at Str. Extract only the ink, not the background.
+fn stat_sheet(state: &State) -> Option<Vec<u8>> {
+    let atlas = state.textures.values().find(|t| {
+        word(&t.descriptor, 12) == 1024 && word(&t.descriptor, 8) == 1024
+            && matches_gray_row(t, 11, 215, [0,0,117,255,117,0,117,255,117,32,222,255,255,170,255,117])
+    })?;
+    rgba(atlas).ok()
+}
+
+fn stat_letter(ch: u8) -> Option<(usize, usize, usize)> {
+    Some(match ch {
+        // SLOT shares its S and L with Str and Luk, including antialiasing.
+        b'O' => (392,177,7), b'T' => (399,177,7),
+        b'S' => (13,195,7), b't' => (70,285,6), b'f' => (63,285,5), b'r' => (27,195,7),
+        b'A' => (13,210,7), b'g' => (20,210,7), b'i' => (29,210,3),
+        b'V' => (13,225,7), b'I' => (15,240,3), b'n' => (20,240,7),
+        b'D' => (13,255,7), b'e' => (20,255,7), b'x' => (27,255,7),
+        b'L' => (13,270,7), b'u' => (20,270,7), b'k' => (27,270,7),
+        b'P' => (13,285,7), b'o' => (20,285,7),
+        _ => return None,
+    })
+}
+
+// MS_G24 at 16px. Average coverage over each destination pixel, then
+// apply 110% intensity. No stroke, extra tracking or horizontal squeeze.
+fn menu_line(pixels: &mut [u8], font: &[u8], top: usize, label: &str) -> Option<()> {
+    for y in top..top+16 {
+        let start = (y*1024+120)*4;
+        pixels[start..start+144*4].fill(0);
+    }
+    let mut pen = 126;
+    for ch in label.bytes() {
+        if ch == b' ' { pen += 6; continue; }
+        let code = if ch.is_ascii_uppercase() { 0x160 + usize::from(ch-b'A') }
+                   else { 0x181 + usize::from(ch-b'a') };
+        let index = u16::from_le_bytes(font.get(8+2*code..10+2*code)?.try_into().ok()?) as usize;
+        let start = 65032 + index*288;
+        let glyph = font.get(start..start+288)?;
+        let alpha = |x: usize,y: usize| {
+            let byte = glyph[12*y+x/2];
+            usize::from(if x%2 == 0 { byte>>4 } else { byte&15 }) * 17
+        };
+        let mut cols = (0..24).filter(|&x| (0..24).any(|y| alpha(x,y)>0));
+        let left = cols.next()?;
+        let width = cols.next_back().unwrap_or(left)+1-left;
+        let dest = (width*2).div_ceil(3);
+        if pen+dest > 264 { return None; }
+        for y in 0usize..16 {
+            for x in 0..dest {
+                let mut sum = 0;
+                for sy in y*3/2..(y*3+3).div_ceil(2) {
+                    let wy = (y*3+3).min(2*sy+2)-(y*3).max(2*sy);
+                    for sx in x*width/dest..((x+1)*width).div_ceil(dest) {
+                        let wx = ((x+1)*width).min((sx+1)*dest)-(x*width).max(sx*dest);
+                        sum += wx*wy*alpha(left+sx,sy);
+                    }
+                }
+                let dst = ((top+y)*1024+pen+x)*4;
+                pixels[dst+3] = ((sum*11+15*width)/(30*width)).min(255) as u8;
+            }
+        }
+        pen += dest;
+    }
+    Some(())
+}
+
+const CONTROL: &str = "Player in control:";
+
+fn translated_lobby_note(memory: &rbo_runtime::Memory, texture: &Texture) -> Option<Vec<u8>> {
+    let mut pixels = rgba(texture).ok()?;
+    let menu = ui_font(memory, 24)?;
+    for (top, label) in [(328, "Start Adventure"), (360, "Check Status"), (392, "Exit Game")] {
+        menu_line(&mut pixels, menu, top, label)?;
+    }
+    let mut label = vec![0; 512 * 32 * 4];
+    draw_skill_label(&mut label, None, ui_font(memory,12)?, 0, 0, CONTROL)?;
+    let end = (0usize..180).rfind(|&x| (9..25).any(|y| label[(y*512+x)*4+3] != 0))? + 1;
+    let width = end.checked_sub(8)?;
+    if width > 150 { return None; }
+    // The original prefix only spans 88 texels. Use empty atlas space below
+    // the dialog for the wider English prefix, leaving 1P/2P/3P untouched.
+    for y in 0..16 {
+        let src = (9+y)*512*4;
+        let dst = ((711+y+184)*1024+201)*4;
+        pixels[dst-width*4..dst].copy_from_slice(&label[src+8*4..src+end*4]);
+        let suffix = ((711+y)*1024+223)*4;
+        pixels[suffix..suffix+63*4].fill(0);
+    }
+    Some(pixels)
+}
+
+fn control_quad(vertices: &[u8]) -> Option<[u8;128]> {
+    let mut quad: [u8;128] = vertices.try_into().ok()?;
+    let read = |v: &[u8], offset| f32::from_bits(word(v,offset));
+    let scale = if read(vertices,24).abs() <= 1. { 1024. } else { 1. };
+    let mut left = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    let mut x_left = 0.;
+    let mut x_right = 0.;
+    for v in vertices.chunks_exact(32) {
+        let u = read(v,24)*scale;
+        if !(700.0..=736.0).contains(&(read(v,28)*scale)) { return None; }
+        if u < left { left=u; x_left=read(v,0); }
+        if u > right { right=u; x_right=read(v,0); }
+    }
+    if !(108.0..=118.0).contains(&left) || !(199.0..=208.0).contains(&right) { return None; }
+    for v in quad.chunks_exact_mut(32) {
+        if read(v,24)*scale == left {
+            let x = x_left - 64.*(x_right-x_left)/(right-left);
+            v[..4].copy_from_slice(&x.to_le_bytes());
+            v[24..28].copy_from_slice(&((left-64.)/scale).to_le_bytes());
+        }
+        let t = read(v,28)+184./scale;
+        v[28..32].copy_from_slice(&t.to_le_bytes());
+    }
+    Some(quad)
+}
+
+fn skill_bitmap(memory: &rbo_runtime::Memory, index: usize, stats: Option<&[u8]>) -> Option<Vec<u8>> {
+    let font = ui_font(memory, 12)?;
+    let mut pixels = vec![0; 512 * 512 * 4];
+
+    for column in 0..2 {
+        for (row, label) in SKILL_COLUMNS[index * 2 + column].iter().enumerate() {
+            if label.is_empty() { continue; }
+            let left = column * 256;
+            let top = row * 32;
+            draw_skill_label(&mut pixels, stats, font, left, top, label)?;
+        }
+    }
+    Some(pixels)
+}
+
+fn draw_skill_label(pixels: &mut [u8], stats: Option<&[u8]>, font: &[u8], left_edge: usize, top: usize, label: &str) -> Option<()> {
+    const GLYPH_DATA: usize = 65_032;
+    const GLYPH_BYTES: usize = 72;
+    // Full-width codes select the original glyphs. Trim unused columns
+    // to give the skill name proportional spacing at its native height.
+    let mut pen_x = 10;
+    let mut ink = [[0u8; 256]; 16];
+    for ch in label.bytes() {
+        if let (Some(sheet), Some((sx, sy, width))) = (stats, stat_letter(ch)) {
+            if pen_x + width > 256 { return None; }
+            for y in 2..15 {
+                for x in 0..width {
+                    ink[y][pen_x+x] = sheet[((sy+y)*1024 + sx+x)*4];
+                }
+            }
+            pen_x += width + 1;
+            continue;
+        }
+        let code = match ch {
+            b'A'..=b'Z' => 0x8260 + usize::from(ch - b'A'),
+            b'a'..=b'z' => 0x8281 + usize::from(ch - b'a'),
+            b'.' => 0x8144,
+            b':' => 0x8146,
+            b'\'' => 0x8166,
+            b'-' => 0x817c,
+            b' ' => {
+                pen_x += if label == CONTROL { 5 } else { 4 };
+                continue;
+            }
+            _ => return None,
+        };
+        let lookup = 8 + 2 * (code - 0x8100);
+        let glyph = u16::from_le_bytes(font.get(lookup..lookup + 2)?.try_into().ok()?) as usize;
+        if glyph >= 7724 { return None; }
+        let start = GLYPH_DATA + glyph * GLYPH_BYTES;
+        let glyph = font.get(start..start + GLYPH_BYTES)?;
+        let alpha = |x: usize, y: usize| {
+            let packed = glyph[y * 6 + x / 2];
+            (if x % 2 == 0 { packed >> 4 } else { packed & 15 }) * 17
+        };
+        let mut columns = (0..12).filter(|&x| (0..12).any(|y| alpha(x, y) != 0));
+        let left = columns.next()?;
+        let right = columns.next_back().unwrap_or(left);
+        let width = right - left + 1;
+        let control = label == CONTROL;
+        let condensed = if control { width } else { width.min(7) };
+        let mut rows = (0..12).filter(|&y| (left..=right).any(|x| alpha(x,y) != 0));
+        let first = if control { 0 } else { rows.next()? };
+        let height = if control { 12 } else { rows.next_back().unwrap_or(first) + 1 - first };
+        let lower = ch.is_ascii_lowercase() && !b"bdfhijklt".contains(&ch);
+        let descender = b"gjpqy".contains(&ch);
+        let start_y: usize = if control { 2 } else if ch == b'.' { 10 } else if lower { 5 } else { 2 };
+        let end_y = if control { 14 } else if descender { 15 } else { 12 };
+        if pen_x + condensed + 2 > ink[0].len() { return None; }
+        let out_h = end_y-start_y;
+        for y in start_y..end_y {
+            let y0 = (y-start_y)*height;
+            let y1 = y0+height;
+            for x in 0..condensed {
+                let x0 = x*width;
+                let x1 = x0+width;
+                let mut sum = 0;
+                for sy in y0/out_h..y1.div_ceil(out_h) {
+                    let wy = y1.min((sy+1)*out_h)-y0.max(sy*out_h);
+                    for sx in x0/condensed..x1.div_ceil(condensed) {
+                        let wx = x1.min((sx+1)*condensed)-x0.max(sx*condensed);
+                        sum += usize::from(alpha(left+sx,first+sy))*wx*wy;
+                    }
+                }
+                let area = width*height;
+                ink[y][pen_x+x] = ((sum*5+area*2)/(area*4)).min(255) as u8;
+            }
+        }
+        pen_x += condensed + 1;
+    }
+    paint_skill_ink(pixels, left_edge, top, &ink)
+}
+
+fn paint_skill_ink(pixels: &mut [u8], left_edge: usize, top: usize, ink: &[[u8; 256]; 16]) -> Option<()> {
+    // Use the Agi reference placement and a two-texel black outline.
+    for y in 0..ink.len() {
+        for x in 0..ink[y].len() {
+            let fill = ink[y][x];
+            let stroke = ink[y.saturating_sub(2)..=(y + 2).min(ink.len() - 1)]
+                .iter()
+                .flat_map(|row| row[x.saturating_sub(2)..=(x + 2).min(row.len() - 1)].iter())
+                .copied()
+                .max()?;
+            if stroke == 0 { continue; }
+            let shade = ((u16::from(fill) * 255) / u16::from(stroke)) as u8;
+            let offset = ((top + 9 + y) * 512 + left_edge + x) * 4;
+            pixels[offset..offset + 4].copy_from_slice(&[shade, shade, shade, stroke]);
+        }
+    }
+    Some(())
+}
 impl State {
+    // Guest COM identifiers are recycled between scenes. The translated
+    // lobby copy belongs to one particular set of pixels, not to the ID.
+    fn invalidate_lobby(&mut self, id: u32) {
+        if self.lobby_note_uploaded == Some(id) {
+            self.lobby_note_uploaded = None;
+        }
+    }
+
+    fn lobby_source(&self, id: u32) -> Option<&Texture> {
+        self.textures.get(&id).filter(|texture| lobby_note_atlas(texture))
+    }
+
     pub(super) fn has_lock(&self) -> bool { self.lock.is_some() }
     pub(super) fn append_online_media(&self, objects: &mut BTreeMap<u32, rbo_runtime::online::media::MediaObject>) -> Result<()> {
         use rbo_runtime::online::media::MediaObject;
@@ -373,6 +724,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let mut o=s.objects.borrow_mut();
             let state=&mut o.graphics.vulkan;
             if state.lock.as_ref().is_some_and(|lock|lock.0==*object) || state.textures.remove(object).is_none(){return Err("Invalid confirmed texture release".into());}
+            state.invalidate_lobby(*object);
             if state.pending_upload==Some(*object){state.pending_upload=None;}
             drop(o);
             renderer.borrow_mut().release_texture(*object);
@@ -383,6 +735,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let mut o = s.objects.borrow_mut();
             let state = &mut o.graphics.vulkan;
             if state.lock.is_some() { return Err("Confirmed upload while a native texture is locked".into()); }
+            state.invalidate_lobby(*object);
             let texture = state.textures.get_mut(object).ok_or("Unknown confirmed texture identity")?;
             if texture.pixels.len() != pixels.0.len() { return Err("Confirmed texture upload size mismatch".into()); }
             texture.pixels.copy_from_slice(&pixels.0);
@@ -508,6 +861,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 .contains_key(object) =>
         {
             let mut o = s.objects.borrow_mut();
+            o.graphics.vulkan.invalidate_lobby(*object);
             let t = o.graphics.vulkan.textures.get_mut(object).unwrap();
             t.pixels.fill(0);
             if t.uploaded {
@@ -554,6 +908,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 if state.pending_upload == Some(*object) {
                     state.pending_upload = None;
                 }
+                state.invalidate_lobby(*object);
                 state.textures.remove(object);
             }
             // The texture and its binding are gone; retire the guest identity
@@ -569,6 +924,30 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
         } => {
             if *flags != 0x4800 || s.objects.borrow().graphics.vulkan.lock.is_some() {
                 return Err("Vulkan Lock flags/nesting outside contract".into());
+            }
+            // Live texture locks already populate the complete guest shadow.
+            // Return only the descriptor instead of cloning and replaying the
+            // same image a second time. Probes and readbacks keep full replies.
+            if s.manual_menu {
+                let mut objects = s.objects.borrow_mut();
+                let state = &mut objects.graphics.vulkan;
+                if let Some(t) = state.textures.get(object) {
+                    let shadow = rbo_runtime::memory::TEXTURE_LOCK_SHADOW;
+                    let len = t.pixels.len();
+                    let mut desc = t.descriptor.clone();
+                    let mut machine = s.machine.borrow_mut();
+                    machine.memory.validate_write(*destination,124)?;
+                    if len <= 1024*1024 && (word(&desc,12),word(&desc,8)) != (2048,1024) {
+                        machine.memory.map_local_texture_lock(*object,&t.pixels)?;
+                    } else {
+                        machine.memory.map_texture_lock(&t.pixels)?;
+                    }
+                    desc[4..8].copy_from_slice(&0x10180fu32.to_le_bytes());
+                    desc[16..20].copy_from_slice(&t.pitch.to_le_bytes());
+                    desc[36..40].copy_from_slice(&shadow.to_le_bytes());
+                    state.lock = Some((*object,len as u32,None));
+                    return Ok(Some(Reply::with_bytes(0,*destination,desc)));
+                }
             }
             let (mut desc, bytes, readback) = {
                 let o = s.objects.borrow();
@@ -606,16 +985,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 .borrow()
                 .memory
                 .validate_write(*destination, 124)?;
-            // Preserve SHA-256 for readbacks, landscape fingerprints, large
-            // surfaces and all differential probes. The live bridge compares
-            // ordinary writes byte-for-byte across the suspension instead.
-            if s.manual_menu && !readback && bytes.len() <= 1024 * 1024
-                && (word(&desc, 12), word(&desc, 8)) != (2048, 1024)
-            {
-                s.machine.borrow_mut().memory.map_local_texture_lock(*object, &bytes)?;
-            } else {
-                s.machine.borrow_mut().memory.map_texture_lock(&bytes)?;
-            }
+            s.machine.borrow_mut().memory.map_texture_lock(&bytes)?;
             s.objects.borrow_mut().graphics.vulkan.lock = Some((*object, bytes.len() as u32, hash));
             let mut reply = Reply::with_bytes(0, *destination, desc);
             reply.writes.push(Write {
@@ -664,6 +1034,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             if readback.is_none() {
                 let mut o = s.objects.borrow_mut();
                 let state = &mut o.graphics.vulkan;
+                state.invalidate_lobby(*object);
                 let t = state.textures.get_mut(object).ok_or("Texture released during Lock")?;
                 if pixels.len() != t.pixels.len() {
                     return Err("Texture shadow size changed".into());
@@ -761,7 +1132,63 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
         Request::Direct3DIndexedQuad { vertices, .. }
         | Request::Direct3DIndexedTriangle { vertices, .. } => {
             let metadata=if let Some(context)=context{context.metadata}else{let m=s.machine.borrow();if m.visual.wide{let ptr=m.memory.read32(m.regs[4].checked_add(16).ok_or("Visual draw stack overflow")?)?;m.visual.metadata(ptr)}else{Default::default()}};
-            renderer.borrow_mut().draw_landscape_edges(vertices,metadata.anchor,metadata.background_projection,metadata.world_scale,metadata.landscape_edges)?;
+            let mut renderer = renderer.borrow_mut();
+            let original = renderer.bound_texture();
+            let mut replacement = None;
+            if context.is_none() {
+                if let Some((column, row)) = skill_region(vertices) {
+                    if std::env::var_os("RBO_GAME_LANGUAGE").as_deref() == Some(std::ffi::OsStr::new("english-wip")) {
+                        let mut objects = s.objects.borrow_mut();
+                        let graphics = &mut objects.graphics.vulkan;
+                        if let Some(atlas) = original.and_then(|id| graphics.textures.get(&id)) {
+                            if let Some(index) = japanese_skill_atlas(atlas) {
+                                let id = SKILL_LABELS - index as u32;
+                                if !SKILL_COLUMNS[index * 2 + column][row].is_empty() {
+                                    if !graphics.skill_labels_uploaded[index] {
+                                        if let Some(bitmap) = skill_bitmap(&s.machine.borrow().memory, index, stat_sheet(graphics).as_deref()) {
+                                            renderer.upload(id, 512, 512, &bitmap)?;
+                                            graphics.skill_labels_uploaded[index] = true;
+                                            rbo_diagnostics::line(format_args!("RBO_LOCALIZATION skill_atlas={} skill_style=Agi fallback=DF_SOUW5_12", index + 1));
+                                        }
+                                    }
+                                    if graphics.skill_labels_uploaded[index] { replacement = Some(id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if replacement.is_none() && context.is_none() &&
+                std::env::var_os("RBO_GAME_LANGUAGE").as_deref() == Some(std::ffi::OsStr::new("english-wip"))
+            {
+                let mut objects = s.objects.borrow_mut();
+                let graphics = &mut objects.graphics.vulkan;
+                if let Some(id) = original {
+                    let translated = SKILL_LABELS - 3;
+                    // Check the current atlas even on a cache hit. A recycled
+                    // texture may now contain the gameplay HUD or another menu.
+                    if let Some(texture) = graphics.lobby_source(id) {
+                        if graphics.lobby_note_uploaded == Some(id) {
+                            replacement = Some(translated);
+                        } else if let Some(pixels) = translated_lobby_note(&s.machine.borrow().memory, texture) {
+                            renderer.upload(translated, 1024, 1024, &pixels)?;
+                            graphics.lobby_note_uploaded = Some(id);
+                            replacement = Some(translated);
+                        }
+                    }
+                }
+            }
+            if let Some(id) = replacement {
+                renderer.bind_texture(Some(id))?;
+                let extended = if id == SKILL_LABELS - 3 { control_quad(vertices) } else { None };
+                let adjusted = extended.as_ref().map_or(&vertices[..], |quad| &quad[..]);
+                let draw = renderer.draw_landscape_edges(adjusted,metadata.anchor,metadata.background_projection,metadata.world_scale,metadata.landscape_edges);
+                let restore = renderer.bind_texture(original);
+                draw?;
+                restore?;
+            } else {
+                renderer.draw_landscape_edges(vertices,metadata.anchor,metadata.background_projection,metadata.world_scale,metadata.landscape_edges)?;
+            }
             Reply::value(0)
         }
         Request::Direct3DBindRenderTarget { surface, .. } => {
@@ -871,6 +1298,13 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 s.objects.borrow_mut().graphics.vulkan.online_captured += 1;
                 return Ok(Some(Reply::value(0)));
             }
+            let location = if s.objects.borrow().metrics.profiling_gameplay() {
+                crate::gameplay_metrics::location(&s.machine.borrow().memory)
+            } else {
+                None
+            };
+            renderer.borrow_mut().profile_location(location);
+            let present_start = std::time::Instant::now();
             let presented = renderer
                 .borrow_mut()
                 .present(*source, client.right as u32, client.bottom as u32)?;
@@ -894,7 +1328,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 if context.is_none() {
                     o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
                     let machine=s.machine.borrow();
-                    o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now);
+                    o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now,Some(now.saturating_duration_since(present_start)));
                 }
             }
             Reply::value(0)
@@ -906,6 +1340,25 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recycled_hud_texture_cannot_use_lobby_translation() {
+        let mut state = State::default();
+        let id = 42;
+        state.lobby_note_uploaded = Some(id);
+        state.invalidate_lobby(id + 1);
+        assert_eq!(state.lobby_note_uploaded, Some(id));
+        // Simulate a stale cache entry even if a release notification is missed.
+        let mut hud = texture(32, [0xff0000, 0xff00, 0xff, 0xff000000], 0);
+        hud.descriptor[8..12].copy_from_slice(&1024u32.to_le_bytes());
+        hud.descriptor[12..16].copy_from_slice(&1024u32.to_le_bytes());
+        hud.pitch = 4096;
+        hud.pixels = vec![0; 4096 * 1024];
+        state.textures.insert(id, hud);
+        assert!(state.lobby_source(id).is_none());
+        state.invalidate_lobby(id);
+        assert_eq!(state.lobby_note_uploaded, None);
+    }
+
     #[test]fn landscape_fingerprints_exclude_sky_effects_other_assets_and_wrong_dimensions(){
         let ground="714cd9d403e4caa67dd85a3e8d887a0d2102edb04c85b1146cc8d6ed2e48f754";
         assert!(stage02_landscape(2048,1024,ground));assert!(!stage02_landscape(1024,1024,ground));
@@ -1084,7 +1537,9 @@ mod tests {
             object, texture(32, [0xff0000, 0xff00, 0xff, 0xff000000], 0));
         let destination = rbo_runtime::machine::STACK_BASE;
         let lock = Request::DrawSurfaceLock { object, destination, flags: 0x4800 };
-        invoke(&s, &lock).unwrap().unwrap();
+        let reply = invoke(&s, &lock).unwrap().unwrap();
+        assert_eq!(reply.writes.len(),1);
+        assert_eq!(reply.writes[0].address,destination);
         let shadow = rbo_runtime::memory::TEXTURE_LOCK_SHADOW;
         let (unlock, cleanup) = {
             let mut m = s.machine.borrow_mut();

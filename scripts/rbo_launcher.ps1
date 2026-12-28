@@ -350,12 +350,27 @@ function Set-RebuiltWindowIcon([string]$originalExecutable){
 }
 $settingsFile=Join-Path $store 'settings.json'
 $launcherPackagePath=Join-Path $root 'portable-package.json'
+$adjacentPortable=$null
 $preferencesSource=$settingsFile
 if($env:RBO_STANDALONE_SETUP -eq '1' -and (Test-Path -LiteralPath $launcherPackagePath -PathType Leaf)){
  try{
   $setupPackage=Get-Content -LiteralPath $launcherPackagePath -Raw -Encoding UTF8 | ConvertFrom-Json
   $savedSetupPath=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/Setup/build-folders.json'
-  if($setupPackage.recompile_only -and (Test-Path -LiteralPath $savedSetupPath -PathType Leaf)){
+  # Setup runs in a temporary session. Only preselect a verified sibling
+  # installation, never trigger the automatic update handoff for a manual launch.
+  if($setupPackage.recompile_only -and !$setupUpdateTarget -and $env:RBO_INSTALLER_FILE){
+   try{
+    $nearby=[IO.Path]::GetDirectoryName($env:RBO_INSTALLER_FILE)
+    $nearbyPackage=& $findSetupInstallation $nearby $setupPackage.source_sha256
+    if($nearbyPackage){
+     [void](Get-RboVersionOrderKey $nearbyPackage.product_version)
+     $adjacentPortable=$nearby
+    }
+   }catch{Write-Verbose $_.Exception.Message}
+  }
+  if($adjacentPortable){
+   $preferencesSource=Join-Path $adjacentPortable 'UserData/settings.json'
+  }elseif($setupPackage.recompile_only -and (Test-Path -LiteralPath $savedSetupPath -PathType Leaf)){
    $savedSetup=Get-Content -LiteralPath $savedSetupPath -Raw -Encoding UTF8 | ConvertFrom-Json
    if(& $findSetupInstallation $savedSetup.destination $setupPackage.source_sha256){
     $preferencesSource=Join-Path $savedSetup.destination 'UserData/settings.json'
@@ -596,6 +611,18 @@ $gpuNames=@($detectedGpus | ForEach-Object {
 $gpuAdapter.DropDownWidth=280
 $gpuAdapter.SelectedIndex=[Math]::Max(0,[Array]::IndexOf($gpuNames,[string]$prefs.gpu_preference))
 $form.Controls.Add($gpuAdapter)
+$languageLabel=New-Object Windows.Forms.Label
+$languageLabel.Text='Game language'
+$gameLanguage=New-Object Windows.Forms.ComboBox
+$gameLanguage.DropDownStyle='DropDownList'
+[void]$gameLanguage.Items.AddRange(@('Original','English (WIP)'))
+$gameLanguage.SelectedIndex=if($prefs.game_language -ceq 'english-wip'){1}else{0}
+$languageLabel.SetBounds(20,676,150,22)
+$gameLanguage.SetBounds(180,674,230,25)
+$form.Controls.Add($languageLabel)
+$form.Controls.Add($gameLanguage)
+
+
 $logs=New-Object Windows.Forms.CheckBox;$logs.Text='Save diagnostic logs';$logs.Location=New-Object Drawing.Point(20,620);$logs.AutoSize=$true;$logs.Checked=Get-LogEnabled $(if($prefs){$prefs.enable_logs}else{$null});$form.Controls.Add($logs)
 $refreshApi={
  $modernApi=$graphicsApi.SelectedIndex -ne 1
@@ -607,6 +634,7 @@ function SavePreferences {
  param([switch]$SetupOnly)
  $settingsFile=if($installedGame.root -and !$SetupOnly){Join-Path (Get-PlayStore) 'settings.json'}else{$settingsFile}
  $value=@{resolution=[string]$resolution.SelectedItem;controls=$playerBindings[0];controls_p2=$playerBindings[1];controls_p3=$playerBindings[2];volume_percent=[int]$audioSliders.Master.Value;sfx_volume=[int]$audioSliders.SFX.Value;music_volume=[int]$audioSliders.Music.Value;keep_aspect_ratio=[bool]$keepAspect.Checked;native_widescreen=[bool]$nativeWide.Checked;window_mode=$modeNames[$windowMode.SelectedIndex];pause_on_focus_loss=[bool]$pauseFocus.Checked;graphics_api=$apiNames[$graphicsApi.SelectedIndex];enable_logs=[bool]$logs.Checked}
+ $value.game_language=if($gameLanguage.SelectedIndex -eq 1){'english-wip'}else{'original'}
  $value.gpu_preference=$gpuNames[$gpuAdapter.SelectedIndex]
  # Preserve independent fields that this version of the launcher does not edit.
  if($prefs){
@@ -1090,7 +1118,7 @@ if($portable -or $localBuilder){
  $hint=$settingLabels['16:9 extends the view using the original assets.']
  if($hint){$settingsForm.Controls.Remove($hint);$hint.Dispose()}
 
- $optionsCard=New-SettingsCard 'Audio and preferences' 24 356 346 176
+ $optionsCard=New-SettingsCard 'Audio and preferences' 24 356 346 185
  for($i=0;$i -lt $audioNames.Count;$i++){
   $channel=$audioNames[$i]
   $label=New-Object Windows.Forms.Label
@@ -1100,7 +1128,9 @@ if($portable -or $localBuilder){
   Move-Setting $optionsCard $audioValues[$channel] 287 (46+25*$i) 40 24
  }
  Move-Setting $optionsCard $pauseFocus 18 126 290 21
- Move-Setting $optionsCard $logs 18 150 290 21
+ Move-Setting $optionsCard $logs 18 148 155 21
+
+
 
  $controlsCard=New-SettingsCard 'Controls' 384 89 352 302
  $ice=[Drawing.Color]::FromArgb(241,247,252)
@@ -1122,6 +1152,8 @@ if($portable -or $localBuilder){
  $blue=[Drawing.Color]::FromArgb(30,91,153)
  foreach($keyButton in $boxes.Values){Set-LauncherButtonStyle $keyButton $ice $settingsForm.ForeColor}
  Set-LauncherButtonStyle $resetControls $ice $settingsForm.ForeColor
+ Move-Setting $settingsForm $languageLabel 402 409 150 22
+ Move-Setting $settingsForm $gameLanguage 402 433 260 27
  $settingsStatus.Text='Changes apply the next time you launch the game.'
  $settingsStatus.SetBounds(25,554,430,31)
  $done.SetBounds(493,546,111,37)
@@ -1569,7 +1601,7 @@ if($portable -or $localBuilder){
  $recompile.SetBounds(365,5,75,25)
  Set-LauncherButtonStyle $recompile ([Drawing.Color]::FromArgb(30,91,153)) ([Drawing.Color]::White)
  $folders.Controls.Add($recompile)
- $destinationFolderField=Add-FolderPicker 'Install location' 82 $(if($setupUpdateTarget){$setupUpdateTarget}elseif($savedFolders.destination){$savedFolders.destination}else{$folderDefault})
+ $destinationFolderField=Add-FolderPicker 'Install location' 82 $(if($setupUpdateTarget){$setupUpdateTarget}elseif($adjacentPortable){$adjacentPortable}elseif($savedFolders.destination){$savedFolders.destination}else{$folderDefault})
  if($setupUpdateTarget){
   $recompile.Text='Update'
   foreach($control in $folders.Controls){if($control.Tag -and $control.Tag.field -eq $destinationFolderField){$control.Enabled=$false}}
@@ -1579,7 +1611,8 @@ if($portable -or $localBuilder){
   try{& $setSetupPlayTarget $destinationFolderField.Text}catch{Write-Verbose $_.Exception.Message}
  }
  $buildPanel=New-HomePanel 20 657 918 45
- $buildPhase=Add-HomeLabel $buildPanel 'Ready to recompile' 10 11 296 24
+ $initialPhase=if($installedGame.root){'Ready to play'}else{'Ready to recompile'}
+ $buildPhase=Add-HomeLabel $buildPanel $initialPhase 10 11 296 24
  $buildBar=New-Object Windows.Forms.Panel
  $buildBar.SetBounds(315,11,340,21)
  $buildBar.AccessibleName='Progreso de recompilacion'
@@ -1631,7 +1664,7 @@ if($portable -or $localBuilder){
               elseif($portable){'Select Play to launch the game.'}
               else{'Ready to play.'}
  $form.Controls.Add($status)
- $form.AcceptButton=if($portableManifest.recompile_only){$recompile}else{$start}
+ $form.AcceptButton=if($portableManifest.recompile_only -and !$installedGame.root){$recompile}else{$start}
 
  function Draw-HomeFrame($graphics,[int]$left,[int]$top,[int]$w,[int]$h){
   $state=$graphics.Save()

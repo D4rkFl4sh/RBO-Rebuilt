@@ -54,14 +54,22 @@ fn compatible_draws(a:&Command,b:&Command)->bool {
         _=>false
     }
 }
+struct DrawBatch {
+    pipeline_index: usize,
+    vertices: std::ops::Range<u64>,
+    uniform_offset: u32,
+    command_end: usize,
+}
 #[derive(Default)]
 struct FrameScratch {
     vertices:Vec<u8>,uniforms:Vec<u8>,
-    ranges:Vec<Option<(std::ops::Range<u64>,u32)>>,
-    pipelines:Vec<Option<Arc<wgpu::RenderPipeline>>>,
+    batches: Vec<Option<DrawBatch>>,
+    pipelines: Vec<Arc<wgpu::RenderPipeline>>,
     bindings:Vec<Option<Arc<wgpu::BindGroup>>>,
 }
 pub struct Renderer {
+    gpu_timing: Option<GpuTiming>,
+    present_sample: Option<u32>,
     presentation:crate::presentation::Presentation,
     scene:Option<u32>,
     camera:[f32;2],
@@ -99,12 +107,116 @@ pub struct Renderer {
     shader: wgpu::ShaderModule,
     pipelines: BTreeMap<([u32; 6], [u32; 5]), Arc<wgpu::RenderPipeline>>,
     samplers: [wgpu::Sampler; 4],
+    presentation_binding: Option<(wgpu::Id<wgpu::TextureView>, bool, wgpu::BindGroup)>,
     presenter: Option<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
     metrics: EncodeMetrics,
     pub name: String,
 }
+
+struct GpuTiming {
+    query: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    pending: Option<std::sync::mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>>,
+    countdown: u8,
+    pairs: u32,
+    location: Option<(u32,u32)>,
+    sample: Option<(u32,u32,u32)>,
+}
+
+impl GpuTiming {
+    fn new(device: &wgpu::Device) -> Self {
+        let buffer = |usage| device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Gameplay GPU timing"),
+            size: 16 * 256,
+            usage,
+            mapped_at_creation: false,
+        });
+        Self {
+            query: device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("Gameplay GPU timestamps"), ty: wgpu::QueryType::Timestamp, count: 2,
+            }),
+            resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
+            readback: buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
+            pending: None,
+            countdown: 0, pairs: 0, location: None, sample: None,
+        }
+    }
+
+    fn collect(&mut self, period_ns: f32) {
+        let Some(receiver) = &self.pending else { return };
+        match receiver.try_recv() {
+            Ok(Ok(())) => {
+                let (stage, area, pairs) = self.sample.take().unwrap();
+                let bytes = self.readback.slice(..).get_mapped_range();
+                let totals = Self::durations(&bytes[..pairs as usize * 16], period_ns);
+                drop(bytes);
+                self.readback.unmap();
+                if let Some((draw, compose)) = totals {
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_PROFILE Vulkan gameplay GPU stage={stage} area={area} batches={} draw_ms={draw:.4} compose_ms={compose:.4} frame_ms={:.4}",
+                        pairs - 1, draw + compose
+                    ));
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            _ => {}
+        }
+        self.pending = None;
+    }
+
+    // Sum encoder durations, excluding gaps between queue submissions.
+    fn durations(bytes: &[u8], period_ns: f32) -> Option<(f64, f64)> {
+        let mut pairs = bytes.chunks_exact(16);
+        let ticks = |pair: &[u8]| {
+            let start = u64::from_le_bytes(pair[..8].try_into().unwrap());
+            let end = u64::from_le_bytes(pair[8..].try_into().unwrap());
+            end.checked_sub(start)
+        };
+        let compose = ticks(pairs.next_back()?)?;
+        let draws = pairs.try_fold(0u64, |sum, pair| sum.checked_add(ticks(pair)?))?;
+        let scale = f64::from(period_ns) / 1e6;
+        Some((draws as f64 * scale, compose as f64 * scale))
+    }
+
+    fn begin(&mut self, encoder: &mut wgpu::CommandEncoder) -> bool {
+        if self.countdown != 0 { return false; }
+        if self.pending.is_some() || self.pairs == 256 {
+            self.countdown = 1;
+            return false;
+        }
+        encoder.write_timestamp(&self.query, 0);
+        true
+    }
+
+    fn end(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.write_timestamp(&self.query, 1);
+        encoder.resolve_query_set(&self.query, 0..2, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, u64::from(self.pairs) * 16, 16);
+        self.pairs += 1;
+    }
+
+    fn finish(&mut self, presented: bool) {
+        let pairs = std::mem::take(&mut self.pairs);
+        let Some((stage, area)) = self.location.take() else { return };
+        if !presented { return; }
+        if self.countdown > 0 {
+            self.countdown -= 1;
+            return;
+        }
+        if pairs < 2 { return; }
+        self.countdown = 119;
+        self.sample = Some((stage, area, pairs));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.pending = Some(receiver);
+    }
+}
 #[derive(Default)]
 struct EncodeMetrics {
+    deferred: u64,
     since: Option<std::time::Instant>,
     flushes: u64,
     draws: u64,
@@ -112,7 +224,8 @@ struct EncodeMetrics {
     nanos: u128,
 }
 impl EncodeMetrics {
-    fn record(&mut self, start: std::time::Instant, draws: u64, passes: u64)->bool {
+    fn record(&mut self, start: std::time::Instant, draws: u64, passes: u64, deferred:bool)->bool {
+        self.deferred += u64::from(deferred);
         let elapsed = start.elapsed();
         let since = *self.since.get_or_insert(start);
         self.flushes += 1;
@@ -120,7 +233,7 @@ impl EncodeMetrics {
         self.passes += passes;
         self.nanos += elapsed.as_nanos();
         if since.elapsed().as_secs() >= 10 {
-            rbo_diagnostics::line(format_args!("RBO_PROFILE Vulkan CPU encode+submit: flushes={} draws={} passes={} total_ms={:.3} wall_ms={:.3}",self.flushes,self.draws,self.passes,self.nanos as f64/1e6,since.elapsed().as_secs_f64()*1000.));
+            rbo_diagnostics::line(format_args!("RBO_PROFILE Vulkan CPU encode+submit: flushes={} draws={} passes={} total_ms={:.3} wall_ms={:.3} submits_in_compose={}",self.flushes,self.draws,self.passes,self.nanos as f64/1e6,since.elapsed().as_secs_f64()*1000.,self.deferred));
             *self = Self::default();
             return true;
         }
@@ -154,8 +267,13 @@ impl Renderer {
 
     fn retire_submission(&mut self,index:wgpu::SubmissionIndex){
         self.submissions.push_back(index);self.upload_bytes=0;
-        self.device.poll(wgpu::Maintain::Poll);
-        if self.submissions.len()>3{let oldest=self.submissions.pop_front().unwrap();self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(oldest));}
+        // Waiting for the oldest submission also services map callbacks.
+        let maintain = if self.submissions.len() > 3 {
+            wgpu::Maintain::WaitForSubmissionIndex(self.submissions.pop_front().unwrap())
+        } else {
+            wgpu::Maintain::Poll
+        };
+        self.device.poll(maintain);
     }
     fn submit_uploads(&mut self,bytes:usize){
         self.upload_bytes+=bytes;
@@ -182,11 +300,35 @@ impl Renderer {
             .allowed_usages
             .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
     }
+    pub(crate) fn profile_location(&mut self, location: Option<(u32, u32)>) {
+        if let Some(timing) = &mut self.gpu_timing {
+            timing.location = location;
+            if location.is_none() {
+                timing.pairs = 0;
+            }
+        }
+    }
+
     pub fn present(&mut self, id: u32, width: u32, height: u32) -> Result<bool> {
-        self.flush()?;
         let target=self.targets.get(&id).ok_or("Vulkan presentation target missing")?.clone();
+        // Keep the final scene encoder live through acquisition. Earlier
+        // explicit flushes still retire in order before texture mutations.
+        let mut pending = None;
+        if crate::presentation::Presentation::playable(self.scene) {
+            self.encode_scene(Some(&mut pending))?;
+        } else {
+            self.flush()?;
+        }
         let output=self.presentation.output(target.source,[width,height],self.scene);
-        let result=self.present_view(&target.view,width,height,output,!crate::presentation::Presentation::playable(self.scene));
+        let result=self.present_view(&mut pending,&target.view,target.image.size(),width,height,output,!crate::presentation::Presentation::playable(self.scene));
+        // Timeout, minimized window or surface loss: still preserve scene writes.
+        if let Some(encoder) = pending {
+            let index = self.queue.submit([encoder.finish()]);
+            self.retire_submission(index);
+        }
+        if let Some(timing) = &mut self.gpu_timing {
+            timing.finish(matches!(result, Ok(true)));
+        }
         self.finish_frame();
         result
     }
@@ -194,6 +336,7 @@ impl Renderer {
     /// never flush partial source work or advance the guest.
     pub fn capture_online_frame(&mut self, id: u32) -> Result<()> {
         self.flush()?;
+        self.profile_location(None);
         let target = self.targets.get(&id).ok_or("Online presentation target missing")?.clone();
         let extent = target.image.size();
         if self.online_frame.as_ref().is_none_or(|(texture, _, _)| texture._image.size() != extent) {
@@ -215,7 +358,7 @@ impl Renderer {
     pub fn present_online_frame(&mut self, width: u32, height: u32) -> Result<bool> {
         let Some((texture, source, scene)) = self.online_frame.clone() else { return Ok(false); };
         let output = self.presentation.output(source, [width, height], scene);
-        self.present_view(&texture.view, width, height, output, !crate::presentation::Presentation::playable(scene))
+        self.present_view(&mut None,&texture.view,texture._image.size(), width, height, output, !crate::presentation::Presentation::playable(scene))
     }
 
     pub fn bezel(&mut self,w:u32,h:u32,rgba:&[u8])->Result<()>{
@@ -232,12 +375,13 @@ impl Renderer {
         if self.movie.is_none(){self.movie=Some(self.owned_image(640,480,rgba)?);}else{let t=&self.movie.as_ref().unwrap()._image;self.queue.write_texture(t.as_image_copy(),rgba,wgpu::ImageDataLayout{offset:0,bytes_per_row:Some(640*4),rows_per_image:Some(480)},wgpu::Extent3d{width:640,height:480,depth_or_array_layers:1});}Ok(())
     }
     pub fn movie_present(&mut self,width:u32,height:u32)->Result<bool>{
+        self.profile_location(None);
         self.flush()?;let t=self.movie.as_ref().ok_or("Movie frame missing")?.clone();
         let output=crate::presentation::Presentation::default().output([640,480],[width,height],None);
-        self.present_view(&t.view,width,height,output,true)
+        self.present_view(&mut None,&t.view,t._image.size(),width,height,output,true)
     }
     pub fn movie_close(&mut self){self.movie=None;}
-    fn present_view(&mut self,texture_view:&wgpu::TextureView,width:u32,height:u32,output:([f32;4],[u32;4]),frame_bezel:bool)->Result<bool>{
+    fn present_view(&mut self,pending:&mut Option<wgpu::CommandEncoder>,texture_view:&wgpu::TextureView,extent:wgpu::Extent3d,width:u32,height:u32,output:([f32;4],[u32;4]),frame_bezel:bool)->Result<bool>{
         let surface = self.surface.as_ref().ok_or("Vulkan window not attached")?;
         let config = self
             .config
@@ -251,6 +395,11 @@ impl Renderer {
             config.height = height;
             surface.configure(&self.device, config);
         }
+        let sample = !frame_bezel && self.present_sample.as_mut().is_some_and(|count| {
+            *count = (*count + 1) % 120;
+            *count == 1
+        });
+        let start = sample.then(std::time::Instant::now);
         let frame = match surface.get_current_texture() {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -260,14 +409,28 @@ impl Renderer {
             Err(wgpu::SurfaceError::Timeout) => return Ok(false),
             Err(e) => return Err(e.to_string()),
         };
+        let acquired = sample.then(std::time::Instant::now);
         let format=config.format;
         let view=frame.texture.create_view(&Default::default());
-        self.compose(texture_view,&view,format,width,height,output,frame_bezel)?;
+        // At integer pixel centers the bilinear footprint reduces to one texel.
+        let [x,y,w,h] = output.0;
+        let exact = x.fract() == 0. && y.fract() == 0.
+            && w == extent.width as f32 && h == extent.height as f32;
+        self.compose(pending.take(),texture_view,&view,format,width,height,output,frame_bezel,exact)?;
+        let composed = sample.then(std::time::Instant::now);
         frame.present();
+        if let (Some(start), Some(acquired), Some(composed)) = (start, acquired, composed) {
+            let present_ms = composed.elapsed().as_secs_f64() * 1000.;
+            rbo_diagnostics::line(format_args!(
+                "RBO_PROFILE Vulkan CPU acquire_ms={:.4} compose_submit_ms={:.4} present_ms={present_ms:.4}",
+                (acquired - start).as_secs_f64() * 1000.,
+                (composed - acquired).as_secs_f64() * 1000.,
+            ));
+        }
         Ok(true)
     }
     /// Shared game/movie composition. Also exercised offscreen without any HWND.
-    fn compose(&mut self,texture_view:&wgpu::TextureView,output_view:&wgpu::TextureView,format:wgpu::TextureFormat,width:u32,height:u32,output:([f32;4],[u32;4]),frame_bezel:bool)->Result<()>{
+    fn compose(&mut self,pending:Option<wgpu::CommandEncoder>,texture_view:&wgpu::TextureView,output_view:&wgpu::TextureView,format:wgpu::TextureFormat,width:u32,height:u32,output:([f32;4],[u32;4]),frame_bezel:bool,exact:bool)->Result<()>{
         if self.presenter.is_none() {
             let layout = self
                 .device
@@ -297,7 +460,7 @@ impl Renderer {
 @group(0) @binding(1) var filtering:sampler;
 struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
 @vertex fn vs(@builtin(vertex_index) id:u32)->Out{var out:Out;let x=f32((id<<1u)&2u);let y=f32(id&2u);out.position=vec4<f32>(x*2.0-1.0,1.0-y*2.0,0.0,1.0);out.uv=vec2<f32>(x,y);return out;}
-@fragment fn fs(v:Out)->@location(0) vec4<f32>{return vec4<f32>(textureSample(image,filtering,v.uv).rgb,1.0);}
+@fragment fn fs(v:Out)->@location(0) vec4<f32>{return vec4<f32>(textureSampleLevel(image,filtering,v.uv,0.0).rgb,1.0);}
 "#.into())});
             let pl = self
                 .device
@@ -336,20 +499,25 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             self.presenter = Some((layout, pipeline));
         }
         let (layout, pipeline) = self.presenter.as_ref().unwrap();
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.samplers[3]),
-                },
-            ],
-        });
+        let view_id = texture_view.global_id();
+        if self.presentation_binding.as_ref().is_none_or(|(id, mode, _)| *id != view_id || *mode != exact) {
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(texture_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.samplers[if exact { 0 } else { 3 }]),
+                    },
+                ],
+            });
+            self.presentation_binding = Some((view_id, exact, bind));
+        }
+        let (_, _, bind) = self.presentation_binding.as_ref().unwrap();
         let bezel_bind=if frame_bezel{self.bezel.as_ref().map(|(t,size)|{
             let group=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Local bezel"),layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&t.view)},wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&self.samplers[3])}]});(group,*size)
         })}else{None};
@@ -361,7 +529,10 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 store: wgpu::StoreOp::Store,
             },
         })];
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = pending.unwrap_or_else(|| self.device.create_command_encoder(&Default::default()));
+        let timed = self.gpu_timing.as_mut().is_some_and(|timing| {
+            timing.location.is_some() && timing.pairs > 0 && timing.begin(&mut encoder)
+        });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Vulkan present"),
@@ -380,8 +551,11 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             let (v,c)=output;
             pass.set_viewport(v[0],v[1],v[2],v[3],0.,1.);
             pass.set_scissor_rect(c[0],c[1],c[2],c[3]);
-            pass.set_bind_group(0, &bind, &[]);
+            pass.set_bind_group(0, bind, &[]);
             pass.draw(0..3, 0..1);
+        }
+        if timed {
+            self.gpu_timing.as_mut().unwrap().end(&mut encoder);
         }
         let submission=self.queue.submit([encoder.finish()]);
         self.retire_submission(submission);
@@ -419,10 +593,16 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         if info.backend != wgpu::Backend::Vulkan {
             return Err("Non-Vulkan adapter rejected".into());
         }
+        let timing_feature = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        let profile = std::env::var("RBO_PROFILE_GPU").as_deref() == Ok("1");
+        let timing_enabled = profile && adapter.features().contains(timing_feature);
+        if profile {
+            rbo_diagnostics::line(format_args!("RBO_PROFILE Vulkan gpu_timestamps={timing_enabled} present_sampling=true"));
+        }
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
                 label: Some("RBO-Rebuilt Vulkan"),
-                required_features: wgpu::Features::empty(),
+                required_features: if timing_enabled { timing_feature } else { wgpu::Features::empty() },
                 required_limits: wgpu::Limits::default(),
             },
             None,
@@ -522,6 +702,8 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         state[23] = 4;
         state[25] = 8;
         Ok(Self {
+            present_sample: profile.then_some(0),
+            gpu_timing: timing_enabled.then(|| GpuTiming::new(&device)),
             presentation:Default::default(),scene:None,camera:[0.,0.],resampled_copies:0,movie:None,online_frame:None,bezel:None,
             instance,
             adapter,
@@ -546,6 +728,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             shader,
             pipelines: BTreeMap::new(),
             samplers,
+            presentation_binding: None,
             presenter: None,
             metrics: EncodeMetrics::default(),
             name: info.name,
@@ -777,10 +960,8 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
     pub fn cached_pipeline_count(&self) -> usize {
         self.pipelines.len()
     }
-    fn pipeline(&mut self, s: [u32; 64]) -> Result<Arc<wgpu::RenderPipeline>> {
-        // Alpha tests and the stencil reference are dynamic draw state.
-        let stencil = crate::frontend::stencil_key(&s);
-        let key = ([s[7], s[14], s[19], s[20], s[23], s[27]], stencil);
+    fn pipeline(&mut self, s: &[u32; 64], key: ([u32; 6], [u32; 5])) -> Result<Arc<wgpu::RenderPipeline>> {
+        let stencil = key.1;
         if let Some(p) = self.pipelines.get(&key) {
             return Ok(p.clone());
         }
@@ -884,6 +1065,9 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         Ok(p)
     }
     pub fn flush(&mut self) -> Result<()> {
+        self.encode_scene(None)
+    }
+    fn encode_scene(&mut self, pending: Option<&mut Option<wgpu::CommandEncoder>>) -> Result<()> {
         let started = std::time::Instant::now();
         let mut commands = std::mem::take(&mut self.commands);
         if commands.is_empty() {
@@ -897,11 +1081,14 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             .limits()
             .min_uniform_buffer_offset_alignment
             .max(32) as usize;
-        let FrameScratch{mut vertices,mut uniforms,mut ranges,mut pipelines,mut bindings}=std::mem::take(&mut self.scratch);
-        vertices.clear();uniforms.clear();ranges.clear();pipelines.clear();bindings.clear();
+        let FrameScratch{mut vertices,mut uniforms,mut batches,mut pipelines,mut bindings}=std::mem::take(&mut self.scratch);
+        vertices.clear();uniforms.clear();batches.clear();pipelines.clear();bindings.clear();
         // Keep frame preparation on the submission thread. Pack vertices
         // during the same pass that assigns uniforms and checks adjacent draws.
         let mut vertex_end = 0;
+        let mut batch_start = 0;
+        let mut last_pipeline = None;
+        let mut last_uniform = None;
         for (index,c) in commands.iter().enumerate() {
             if let Command::Draw {
                 vertices: v,
@@ -914,14 +1101,15 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 let begin = vertex_end;
                 vertex_end += v.len() as u64;
                 vertices.extend_from_slice(v);
-                if index>0&&compatible_draws(&commands[index-1],c){
-                    let offset=ranges[index-1].as_ref().unwrap().1;
-                    ranges.push(Some((begin..vertex_end,offset)));
-                    pipelines.push(pipelines[index-1].clone());
+                if index > 0 && compatible_draws(&commands[index - 1], c) {
+                    let batch: &mut DrawBatch = batches[batch_start].as_mut().unwrap();
+                    batch.vertices.end = vertex_end;
+                    batch.command_end = index + 1;
+                    batches.push(None);
                     continue;
                 }
-                let offset = uniforms.len() as u32;
-                for word in [
+                batch_start = index;
+                let words = [
                     (vp[0] as f32).to_bits(),
                     (vp[1] as f32).to_bits(),
                     (vp[2] as f32).to_bits(),
@@ -930,15 +1118,40 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                     state[25],
                     state[24],
                     *textured as u32,
-                ] {
-                    uniforms.extend_from_slice(&word.to_le_bytes());
-                }
-                uniforms.resize(uniforms.len() + stride - 32, 0);
-                ranges.push(Some((begin..vertex_end, offset)));
-                pipelines.push(Some(self.pipeline(*state)?));
+                ];
+                let offset = match last_uniform {
+                    Some((previous, offset)) if previous == words => offset,
+                    _ => {
+                        let offset = uniforms.len() as u32;
+                        for word in words {
+                            uniforms.extend_from_slice(&word.to_le_bytes());
+                        }
+                        uniforms.resize(uniforms.len() + stride - 32, 0);
+                        last_uniform = Some((words, offset));
+                        offset
+                    }
+                };
+                // Texture and dynamic state changes may split draws while
+                // retaining the same immutable pipeline.
+                let key = ([state[7], state[14], state[19], state[20], state[23], state[27]],
+                           crate::frontend::stencil_key(state));
+                let pipeline_index = match last_pipeline {
+                    Some((previous, slot)) if previous == key => slot,
+                    _ => {
+                        let slot = pipelines.len();
+                        pipelines.push(self.pipeline(state, key)?);
+                        last_pipeline = Some((key, slot));
+                        slot
+                    }
+                };
+                batches.push(Some(DrawBatch {
+                    pipeline_index,
+                    vertices: begin..vertex_end,
+                    uniform_offset: offset,
+                    command_end: index + 1,
+                }));
             } else {
-                ranges.push(None);
-                pipelines.push(None);
+                batches.push(None);
             }
         }
         // Queue writes execute after earlier submissions and before this draw.
@@ -965,7 +1178,10 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 texture, linear, ..
             } = c
             {
-                if index>0&&compatible_draws(&commands[index-1],c){bindings.push(bindings[index-1].clone());continue;}
+                if batches[index].is_none() {
+                    bindings.push(None);
+                    continue;
+                }
                 let sampler = linear[0] as usize + 2 * linear[1] as usize;
                 let key = (Arc::as_ptr(texture) as usize, sampler);
                 let bind = self.texture_bindings
@@ -1003,6 +1219,11 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             }
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        if let Some(timing) = &mut self.gpu_timing {
+            timing.collect(self.queue.get_timestamp_period());
+        }
+        let time_gpu = self.scene == Some(0)
+            && self.gpu_timing.as_mut().is_some_and(|timing| timing.begin(&mut encoder));
         let mut index = 0;
         let mut passes = 0u64;
         let mut draws = 0u64;
@@ -1113,7 +1334,10 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                     });
                     passes += 1;
                     let mut current_clip=None;
+                    let mut current_viewport = None;
+                    let mut current_pipeline: Option<&wgpu::RenderPipeline> = None;
                     let mut stencil_reference = 0;
+                    pass.set_vertex_buffer(0, vb.as_ref().unwrap().slice(..vertex_end));
                     while let Some(Command::Draw {
                         target: next,
                         viewport: v,
@@ -1125,8 +1349,12 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                         if !Arc::ptr_eq(target, next) {
                             break;
                         }
-                        let (range, offset) = ranges[index].as_ref().unwrap();
-                        pass.set_pipeline(pipelines[index].as_ref().unwrap());
+                        let batch = batches[index].as_ref().unwrap();
+                        let pipeline = pipelines[batch.pipeline_index].as_ref();
+                        if !current_pipeline.is_some_and(|current| std::ptr::eq(current, pipeline)) {
+                            pass.set_pipeline(pipeline);
+                            current_pipeline = Some(pipeline);
+                        }
                         if state[52] != 0 && stencil_reference != state[57] & 0xff {
                             stencil_reference = state[57] & 0xff;
                             pass.set_stencil_reference(stencil_reference);
@@ -1134,22 +1362,18 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                         pass.set_bind_group(
                             0,
                             bindings[index].as_ref().unwrap().as_ref(),
-                            &[*offset],
+                            &[batch.uniform_offset],
                         );
-                        let mut end=index+1;
-                        while end<commands.len()&&compatible_draws(&commands[index],&commands[end]){end+=1;}
-                        let merged=range.start..ranges[end-1].as_ref().unwrap().0.end;
-                        pass.set_vertex_buffer(0, vb.as_ref().unwrap().slice(merged.clone()));
-                        pass.set_viewport(
-                            v[0] as f32,
-                            v[1] as f32,
-                            v[2] as f32,
-                            v[3] as f32,
-                            f32::from_bits(v[4]),
-                            f32::from_bits(v[5]),
-                        );
+                        let end = batch.command_end;
+                        if current_viewport != Some(*v) {
+                            pass.set_viewport(
+                                v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32,
+                                f32::from_bits(v[4]), f32::from_bits(v[5]),
+                            );
+                            current_viewport = Some(*v);
+                        }
                         if current_clip!=Some(*clip){pass.set_scissor_rect(clip[0],clip[1],clip[2],clip[3]);current_clip=Some(*clip);}
-                        pass.draw(0..((merged.end - merged.start) / 32) as u32, 0..1);
+                        pass.draw((batch.vertices.start / 32) as u32..(batch.vertices.end / 32) as u32, 0..1);
                         self.batch_counts[0]+=(end-index)as u64;
                         self.batch_counts[1]+=1;
                         draws += 1;
@@ -1158,20 +1382,28 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 }
             }
         }
-        let submission=self.queue.submit([encoder.finish()]);
-        self.retire_submission(submission);
-        if self.metrics.record(started, draws, passes){self.log_storage();rbo_diagnostics::line(format_args!("RBO_RENDER reusable_frame_bytes={} cached_texture_bindings={} submitted_batches={} upload_pending_bytes={}",self.retained_frame_storage(),self.texture_bindings.len(),self.submissions.len(),self.upload_bytes));rbo_diagnostics::line(format_args!("RBO_RENDER batching source_draws={} gpu_draws={} merged={}",self.batch_counts[0],self.batch_counts[1],self.batch_counts[0]-self.batch_counts[1]));self.batch_counts=[0;2];}
+        if time_gpu {
+            self.gpu_timing.as_mut().unwrap().end(&mut encoder);
+        }
+        let deferred = pending.is_some();
+        if let Some(slot) = pending {
+            *slot = Some(encoder);
+        } else {
+            let submission = self.queue.submit([encoder.finish()]);
+            self.retire_submission(submission);
+        }
+        if self.metrics.record(started, draws, passes, deferred){self.log_storage();rbo_diagnostics::line(format_args!("RBO_RENDER reusable_frame_bytes={} cached_texture_bindings={} submitted_batches={} upload_pending_bytes={}",self.retained_frame_storage(),self.texture_bindings.len(),self.submissions.len(),self.upload_bytes));rbo_diagnostics::line(format_args!("RBO_RENDER batching source_draws={} gpu_draws={} merged={}",self.batch_counts[0],self.batch_counts[1],self.batch_counts[0]-self.batch_counts[1]));self.batch_counts=[0;2];}
         // Reuse CPU staging too; release resource references after submission.
-        vertices.clear();uniforms.clear();ranges.clear();pipelines.clear();bindings.clear();commands.clear();
+        vertices.clear();uniforms.clear();batches.clear();pipelines.clear();bindings.clear();commands.clear();
         // Retain a bounded working set rather than a rare enormous frame forever.
         if vertices.capacity()>4*1024*1024{vertices=Vec::new();}
         if uniforms.capacity()>16*1024*1024{uniforms=Vec::new();}
         if commands.capacity()>16384{commands=Vec::new();}
-        if ranges.capacity()>16384{ranges=Vec::new();}
+        if batches.capacity()>16384{batches=Vec::new();}
         if pipelines.capacity()>16384{pipelines=Vec::new();}
         if bindings.capacity()>16384{bindings=Vec::new();}
         self.commands=commands;
-        self.scratch=FrameScratch{vertices,uniforms,ranges,pipelines,bindings};
+        self.scratch=FrameScratch{vertices,uniforms,batches,pipelines,bindings};
         Ok(())
     }
     pub fn readback(&mut self, id: u32) -> Result<Vec<u8>> {
@@ -1245,7 +1477,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
  #[test]fn bezel_stays_outside_four_by_three_and_movie_texture_is_reused(){
   let mut r=Renderer::new().unwrap();r.bezel(1672,941,&[255,0,0,255].repeat(1672*941)).unwrap();r.movie_frame(&[0,0,255,255].repeat(640*480)).unwrap();let movie=r.movie.as_ref().unwrap().clone();r.movie_frame(&[0,0,255,255].repeat(640*480)).unwrap();assert!(Arc::ptr_eq(&movie,r.movie.as_ref().unwrap()));
   r.target(123,1600,900).unwrap();r.flush().unwrap();let target=r.targets.get(&123).unwrap().clone();let output=crate::presentation::Presentation::default().output([640,480],[1600,900],None);
-  r.compose(&movie.view,&target.view,wgpu::TextureFormat::Rgba8Unorm,1600,900,output,true).unwrap();let pixels=r.readback(123).unwrap();
+  r.compose(None,&movie.view,&target.view,wgpu::TextureFormat::Rgba8Unorm,1600,900,output,true,false).unwrap();let pixels=r.readback(123).unwrap();
   for(x,expected)in[(2,[255,0,0,255]),(199,[255,0,0,255]),(200,[0,0,255,255]),(800,[0,0,255,255]),(1399,[0,0,255,255]),(1400,[255,0,0,255]),(1597,[255,0,0,255])]{let n=(450*1600+x)*4;assert_eq!(pixels[n..n+4],expected,"x{x}");}
   r.movie_close();assert!(r.movie.is_none());
  }
@@ -1459,4 +1691,62 @@ mod online_presentation_tests {
         assert!(Arc::ptr_eq(&cached, &renderer.online_frame.as_ref().unwrap().0));
         assert!(copy_cached(&mut renderer).chunks_exact(4).all(|pixel| pixel == [0xab,0xcd,0xef,255]));
     }
+}
+
+#[test]
+fn gpu_frame_sums_batches_and_composition_without_idle_gaps() {
+    let bytes = [10u64, 30, 100, 130, 200, 210].map(u64::to_le_bytes);
+    let (draw, compose) = GpuTiming::durations(bytes.as_flattened(), 1000.).unwrap();
+    assert!((draw - 0.05).abs() < 1e-9);
+    assert!((compose - 0.01).abs() < 1e-9);
+}
+
+#[test]
+fn gpu_frame_reads_two_submissions_and_composition() {
+    let mut r = Renderer::new().unwrap();
+    if r.gpu_timing.is_none() { return; }
+    r.scene(Some(0));
+    r.target(1, 32, 32).unwrap();
+    r.ensure_target(2, 32, 32).unwrap();
+    for color in [0xff112233, 0xff445566] {
+        r.clear(3, color).unwrap();
+        r.flush().unwrap();
+    }
+    let source = r.targets[&1].clone();
+    let output = r.targets[&2].clone();
+    r.profile_location(Some((1, 1)));
+    r.compose(None,&source.view, &output.view, wgpu::TextureFormat::Rgba8Unorm,
+        32, 32, ([0., 0., 32., 32.], [0, 0, 32, 32]), false,true).unwrap();
+    let timing = r.gpu_timing.as_mut().unwrap();
+    timing.finish(true);
+    assert_eq!(timing.sample, Some((1, 1, 3)));
+    r.device.poll(wgpu::Maintain::Wait);
+    timing.collect(r.queue.get_timestamp_period());
+    assert!(timing.sample.is_none());
+}
+
+
+#[test]
+fn combined_scene_and_composition_preserve_color() {
+    let mut r = Renderer::new().unwrap();
+    r.scene(Some(0));
+    r.target(1,32,32).unwrap();
+    r.ensure_target(2,32,32).unwrap();
+    r.profile_location(Some((1,1)));
+    r.clear(3,0xff123456).unwrap();
+    let mut pending = None;
+    r.encode_scene(Some(&mut pending)).unwrap();
+    assert!(pending.is_some());
+    let source = r.targets[&1].clone();
+    let output = r.targets[&2].clone();
+    r.compose(pending,&source.view,&output.view,wgpu::TextureFormat::Rgba8Unorm,
+        32,32,([0.,0.,32.,32.],[0,0,32,32]),false,true).unwrap();
+    if let Some(timing) = &mut r.gpu_timing {
+        timing.finish(true);
+        assert_eq!(timing.sample, Some((1,1,2)));
+        r.device.poll(wgpu::Maintain::Wait);
+        timing.collect(r.queue.get_timestamp_period());
+        assert!(timing.sample.is_none());
+    }
+    assert_eq!(r.readback(1).unwrap(),r.readback(2).unwrap());
 }

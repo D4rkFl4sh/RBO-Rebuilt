@@ -879,6 +879,9 @@ fn is_audio_service(request: &Request) -> bool {
 fn drive(session: &Session, stop: u32) -> Result<()> {
     let observed={let mut o=session.objects.borrow_mut();let observed=session.manual_menu&&o.drive_depth==0&&o.metrics.enabled();o.drive_depth+=1;observed};
     let _depth=DriveDepth(session);
+    use crate::gameplay_metrics::Phase;
+    let profile = observed && std::env::var_os("RBO_FRAME_DIAGNOSTICS").as_deref()
+        == Some(std::ffi::OsStr::new("1"));
     let mut checkpoint=if observed {session.objects.borrow().metrics.next_boundary()} else {stop};
     // Measure only the outer driver before the first scene. Service time
     // includes nested callbacks and is separate from guest slices and yields.
@@ -906,9 +909,17 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
             // callback panic must not poison the VM lock before end_callback
             // restores its saved CPU/FPU context.
             let slice_start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
+            let detailed = profile && Phase::detailed();
+            if detailed { machine.profile_graphics_entries(true); }
+            let phase = profile.then(|| Phase::start(0,machine.pc));
             let advanced =
                 catch_unwind(AssertUnwindSafe(|| if observed {machine.advance_slice_to_checkpoint(session.dispatch,stop,checkpoint,256)} else {advance_drive_slice(&mut machine,session.dispatch,stop)}))
                     .unwrap_or_else(|_| Err("Panic in AOT drive; shared VM lock retained".into()));
+            if let Some(p) = phase { p.finish(); }
+            if detailed {
+                machine.profile_graphics_entries(false);
+                Phase::entries(machine.take_graphics_times());
+            }
             if let Some(start) = slice_start { execution += start.elapsed(); }
             if observed {
                 if let Some(at) = machine.take_logic_timestamp() {
@@ -934,7 +945,9 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
         match suspended {
             Suspension::Yielded => {
                 let start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
+                let phase = profile.then(|| Phase::start(1,0));
                 std::thread::yield_now();
+                if let Some(p) = phase { p.finish(); }
                 if let Some(start) = start {
                     yielding += start.elapsed();
                     yields += 1;
@@ -977,6 +990,18 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 continue;
             },
             Suspension::Service(pending) => {
+                let phase = profile.then(|| {
+                    let index = match &pending.request {
+                        Request::Direct3DIndexedQuad { .. } | Request::Direct3DIndexedTriangle { .. } => 2,
+                        Request::CreateDrawSurface { .. } | Request::DrawSurfaceLock { .. }
+                        | Request::DrawSurfaceUnlock { .. } | Request::DrawSurfaceUnlockLocal { .. }
+                        | Request::DrawSurfaceCopy { .. } => 3,
+                        Request::OpenRead { .. } | Request::ReadFile { .. } | Request::SeekFile { .. } => 4,
+                        request if is_audio_service(request) => 5,
+                        _ => 6,
+                    };
+                    Phase::start(index,session.machine.borrow().pc)
+                });
                 let boot_call = boot.map(|_| (std::time::Instant::now(), session.machine.borrow().pc));
                 let audio_call = (observed && is_audio_service(&pending.request)).then(|| {
                     let phase = if boot.is_some() { "startup" }
@@ -1681,6 +1706,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     .try_borrow_mut()
                     .map_err(|_| "Guest borrowed during service completion")?
                     .complete_service(pending, reply)?;
+                if let Some(p) = phase { p.finish(); }
                 if let Some((phase, pc, started)) = audio_call {
                     let elapsed = started.elapsed();
                     let (calls, total, peak) = audio_services.timings.entry((phase, pc)).or_default();

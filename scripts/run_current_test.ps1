@@ -21,6 +21,7 @@ if ($selection.test_goal -eq 'start_scene') {
 }
 $build=Join-Path $root $selection.build
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+$env:RBO_GAME_LANGUAGE=if($settings.game_language -ceq 'english-wip'){'english-wip'}else{'original'}
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Logs debe ser verdadero o falso.'};$enableLogs=$settings.enable_logs}
 $api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11')){throw 'API no compatible.'};$env:RBO_RENDER_API=$api
 $env:RBO_GPU_PREFERENCE=if($settings.gpu_preference -cin @('integrated','dedicated') -or
@@ -77,6 +78,7 @@ try {
     $run=Join-Path $testRoot (New-RboSessionName 'menu' $coreVersion)
     $config=Join-Path $run 'configuration';New-Item -ItemType Directory -Path $config | Out-Null
     if($SecondarySession){[IO.File]::WriteAllText((Join-Path $run 'secondary-session.flag'),[string]$profileSlot)}
+    [IO.File]::WriteAllText((Join-Path $config 'resource-language.txt'),'original')
     [IO.File]::WriteAllText((Join-Path $config 'opening-asset.path'),$prepared,[Text.UTF8Encoding]::new($false))
     # Bezel disabled for manual tests. No artwork preparation or asset reference.
     $bezelInfo=$null
@@ -149,6 +151,10 @@ $runSettings=Join-Path $config 'launcher-settings.json'
     $galleryProfile=Join-Path $root 'out/launcher/gallery'
     $replayProfile=Join-Path $root 'out/launcher/replays'
     $arguments=@('--live-menu','--backend','native','--data-root',('"'+$data+'"'),'--config-root',('"'+$config+'"'),'--dirty')
+    # Enable timing on logged development Vulkan runs unless explicitly disabled.
+    if ($enableLogs -and $api -eq 'vulkan' -and !$env:RBO_PROFILE_GPU) {
+        $env:RBO_PROFILE_GPU = '1'
+    }
     $env:RBO_FRAME_DIAGNOSTICS = if ($enableLogs) { '1' } else { '0' }
     $env:RBO_INPUT_DIAGNOSTICS = if ($enableLogs) { '1' } else { '0' }
     $env:RBO_PRIVATE_DIAGNOSTICS = '0'

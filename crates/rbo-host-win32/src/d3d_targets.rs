@@ -183,7 +183,7 @@ pub(super) fn present(
         o.metrics.presented(now);
         let machine = session.machine.borrow();
         o.metrics.observe_logic(machine.logic_updates, now);
-        o.metrics.observe_gameplay(&machine.memory, machine.logic_updates, now);
+        o.metrics.observe_gameplay(&machine.memory, machine.logic_updates, now, None);
     } else {
         // Preserve the first presentation failure before source cleanup can
         // encounter a second unsupported operation (e.g. TerminateThread).

@@ -5016,6 +5016,7 @@ fn reviewed_dispatch_paths() -> Result<()> {
         if matches!(pc, 0x405aa0 | 0x405c10) { assert!(body.contains("m.resolve_character_slot_conflict();")); }
         if pc == 0x40f7a0 {
             assert!(body.contains("try_vertex_depth32("));
+            assert!(body.contains("try_vertex_group()"));
             assert!(body.contains("impl rbo_runtime::x87::MatrixPlan<3,3> for FixedOrder"));
         }
         for &address in &blocks {
@@ -5316,7 +5317,7 @@ fn generate_function(
                 || sha256(executable_bytes(bytes,0x44690b,29)?) != "14dd7601f3337448882a27338763b69f5de24848b86b778a46dc9870eecf6cfd" {
                 return Err("Reviewed vertex offset loop changed".into());
             }
-            source.push_str("if let Some(next) = m.try_vertex_offset() { return Ok(Flow::Jump(next)); }\n");
+            source.push_str("while let Some(next) = m.try_vertex_offset() { if next != 0x44690b || !m.link_block(next) { return Ok(Flow::Jump(next)); } }\n");
         }
         if function.start==0x40f7a0&&*address==0x40f7b5{
             if block.len()!=35||block[34].next_ip32()!=0x40f81a||sha256(executable_bytes(bytes,0x40f7b5,0x65)?)!="b84dc5cff5c90e1b01cae666ca33fc63f451c0bca73dd75e26d24726daa88caf"{return Err("Reviewed vertex depth block changed".into());}
@@ -5332,6 +5333,10 @@ fn generate_function(
             }
             let pcs=block.iter().map(|i|i.ip32().to_string()).collect::<Vec<_>>().join(",");
             source.push_str(&fixed_matrix_plan(3, 3, &expressions));
+            // Includes both depth branches, projection and the final backedge.
+            if sha256(executable_bytes(bytes,0x40f7b5,0xf8)?) == "75ed09c514e88244d93149f6b68e0c02fa657522d656a7dea3a5c4b1aacf6bc7" {
+                source.push_str("while let Some(next) = m.try_vertex_group() { if next != 0x40f7b5 || !m.link_block(next) { return Ok(Flow::Jump(next)); } }\n");
+            }
             source.push_str(&format!("// Checked ordered vertex depth batch; complete source fallback retained.\nif m.try_vertex_depth32(&[{pcs}],&FixedOrder,10695488,4694656)? {{return Ok(Flow::Jump(if m.flags&64!=0 {{0x40f822}}else{{0x40f81a}}));}}\n"));
         }
         // Generate a local type so the numeric kernel can use constant offsets.
@@ -5633,6 +5638,14 @@ fn generate_function(
                     "if let Some(target) = m.title_settings_hook({})? {{ return Ok(Flow::Jump(target)); }}\n",
                     i.ip32()
                 ));
+            }
+            if i.ip32() == 0x43bd8d {
+                if i.mnemonic() != Mnemonic::Call || i.near_branch32() != 0x43bc70
+                    || executable_bytes(bytes, 0x43bd83, 10)? != [0x6a,4,0x6a,6,0x6a,4,0x50,0x57,0x6a,0]
+                {
+                    return Err("Reviewed player bubble arguments changed".into());
+                }
+                source.push_str("m.localize_player_bubble()?;\n");
             }
             if i.ip32() == 0x439e39 {
                 if i.mnemonic() != Mnemonic::Call || i.near_branch32() != 0x4370d0

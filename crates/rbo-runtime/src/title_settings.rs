@@ -19,6 +19,7 @@ pub(super) struct State {
     enabled: bool,
     page: bool,
     extra_quad: usize,
+    label_widths: [usize; LABELS.len()],
     online_cursor: usize,
     rasterizing_labels: bool,
 }
@@ -240,6 +241,26 @@ impl Machine {
                 self.regs[3] *= 8;
             }
         }
+        if pc == 0x40ec1b && !self.title_settings.rasterizing_labels {
+            // Opt-in font identification. Never record names or dialogue content.
+            static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *TRACE.get_or_init(|| std::env::var("RBO_PROFILE_FONTS").as_deref() == Ok("1")) {
+                let sp = self.regs[4];
+                let read = |offset| self.memory.read32(sp + offset).ok();
+                if let (Some(font), Some(caller), Some(table)) =
+                    (read(0x96c), read(0x93c), self.memory.read32(0xd7bb64).ok())
+                {
+                    let names = ["MS_G24", "MS_G12", "DF_SOUW5_12", "DF_SOUW5_22W1200", "MS_G10"];
+                    if let Some(slot) = (0..5).find(|i| self.memory.read32(table + i * 8).ok() == Some(font)) {
+                        rbo_diagnostics::line(format_args!(
+                            "RBO_FONT caller={caller:08x} slot={slot} font={} surface={:08x} x={} y={}",
+                            names[slot as usize], read(0x940).unwrap_or_default(),
+                            read(0x94c).unwrap_or_default(), read(0x950).unwrap_or_default()));
+                    }
+                }
+            }
+            self.localize_name_command()?;
+        }
         if !self.title_settings.enabled {
             return Ok(None);
         }
@@ -289,7 +310,7 @@ impl Machine {
             }
             0x46becb if self.title_settings.page => return Ok(Some(0x46c021)),
             0x46bf47 if self.regs[6] == 2 => {
-                // The original third row is Exit. Make room for Online.
+                // Leave the third row for the bilingual Online label.
                 self.regs[0] += self.memory.read32(0x49273c)? + 8;
             }
             0x46c046 => {
@@ -330,6 +351,71 @@ impl Machine {
     }
 
     // The game's font routine leaves DDSURFACEDESC2 at SP+0xa4 until Unlock.
+    fn localize_name_command(&mut self) -> Result<()> {
+        let stack = self.regs[4];
+        let text = self.memory.read32(stack + 0x954)?;
+        let (original, label): (&[u8], &[u8]) = match text {
+            0x4802a4 => (&[0x90, 0x69, 0x82, 0xde], b"Next"),
+            0x4802b2 => (&[0x96, 0xdf, 0x82, 0xe9], b"Back"),
+            0x4802c0 => (&[0x8d, 0xed, 0x8f, 0x9c], b"Del"),
+            0x4802ea => (&[0x8f, 0x89, 0x8a, 0xfa, 0x89, 0xbb], b"Reset"),
+            0x4802f8 => (&[0x8f, 0x49, 0x97, 0xb9], b"End"),
+            _ => return Ok(()),
+        };
+        if std::env::var_os("RBO_GAME_LANGUAGE").as_deref() != Some(std::ffi::OsStr::new("english-wip"))
+            || self.memory.read(text, original.len())? != original
+        {
+            return Ok(());
+        }
+        let desc = stack + 0xa4;
+        let x = self.memory.read32(stack + 0x94c)? as usize;
+        let y = self.memory.read32(stack + 0x950)? as usize;
+        let width = self.memory.read32(desc + 12)? as usize;
+        let height = self.memory.read32(desc + 8)? as usize;
+        let pitch = self.memory.read32(desc + 16)? as usize;
+        let pixels = self.memory.read32(desc + 36)?;
+        let bits = self.memory.read32(desc + 84)?;
+        // 004043A0 has already rasterized A-Z and a-z on this same surface.
+        // Copy native pixels as-is so the keyboard draw applies BS's outline once.
+        let bytes = bits as usize / 8;
+        const SLOT: usize = 52; // every command owns two 26px columns
+        if !matches!(bits, 16 | 32) || y != 26 * 12 || width < 364 || x + SLOT > width
+            || y + 12 > height || pitch < width * bytes || pitch > 8192 {
+            return Ok(());
+        }
+        let alpha = self.memory.read32(desc + 100)?;
+        if alpha == 0 { return Ok(()) }
+        let mut rows = [[0u8; SLOT * 4]; 12];
+        let mut pen = 0;
+        for &letter in label {
+            let index = usize::from(letter.to_ascii_uppercase() - b'A');
+            let sx = index % 14 * 26;
+            let sy = (index / 14 + if letter.is_ascii_lowercase() { 2 } else { 0 }) * 12;
+            let glyph = self.memory.read(pixels + (sy * pitch) as u32, 12 * pitch)?;
+            let mut columns = (0..12).filter(|col| {
+                let start = (sx + col) * bytes;
+                (0..12).any(|dy| {
+                    let offset = dy * pitch + start;
+                    let mut raw = [0; 4];
+                    raw[..bytes].copy_from_slice(&glyph[offset..offset + bytes]);
+                    u32::from_le_bytes(raw) & alpha != 0
+                })
+            });
+            let Some(left) = columns.next() else { return Ok(()) };
+            let count = columns.next_back().unwrap_or(left) + 1 - left;
+            if pen + count > SLOT { return Ok(()) }
+            for (dy, row) in rows.iter_mut().enumerate() {
+                let start = dy * pitch + (sx + left) * bytes;
+                row[pen * bytes..(pen + count) * bytes].copy_from_slice(&glyph[start..start + count * bytes]);
+            }
+            pen += count + 1;
+        }
+        for (dy, row) in rows.iter().enumerate() {
+            self.memory.write(pixels + ((y + dy) * pitch + x * bytes) as u32, &row[..SLOT * bytes])?;
+        }
+        Ok(())
+    }
+
     // Bake the outline into the writable texture so each menu label is one sprite.
     fn bake_label_sprites(&mut self) -> Result<()> {
         let stack = self.regs[4];
@@ -356,13 +442,15 @@ impl Machine {
         let bytes_per_pixel = format as usize / 8;
         for (index, label) in LABELS.iter().enumerate() {
             let row = index + 1;
-            let cells = label.len() + if index == 0 { SETTINGS_PREFIX.len() / 2 } else { 0 };
+            let prefix = if index == 0 { SETTINGS_PREFIX.len() / 2 } else { 0 };
+            if prefix + label.len() > 13 {
+                return Err("Title label exceeds the 13-cell source row".into());
+            }
             let address = address + (row * height * pitch) as u32;
             let mut pixels = self.memory.read(address, height * pitch)?.to_vec();
-            let label_width = width * cells / 13;
-            let english_start = if row == 1 { width * (SETTINGS_PREFIX.len() / 2) / 13 } else { 0 };
-            align_english_baseline(&mut pixels, english_start, label_width, height, pitch, bytes_per_pixel);
-            bake_label_outline(&mut pixels, label_width, height, pitch, bytes_per_pixel, masks);
+            self.title_settings.label_widths[index] = bake_online_label(
+                &mut pixels, width / 13, height, pitch, bytes_per_pixel, masks, prefix, label,
+            );
             self.memory.write(address, &pixels)?;
         }
         Ok(())
@@ -377,9 +465,15 @@ impl Machine {
         } else {
             (1.0, 328.0, LABELS[0].len() + SETTINGS_PREFIX.len() / 2)
         };
-        let width_fraction = cells as f32 / 13.0;
-        let width = self.memory.read32(FONT_WIDTH)? as f32 * width_fraction * 0.76;
-        let height = self.memory.read32(FONT_HEIGHT)? as f32 * 1.30;
+        let index = if page { self.title_settings.extra_quad } else { 0 };
+        let used = self.title_settings.label_widths[index];
+        let width_fraction = if used > 0 {
+            used as f32 / self.memory.read32(FONT_WIDTH)? as f32
+        } else {
+            cells as f32 / 13.0
+        };
+        let width = self.memory.read32(FONT_WIDTH)? as f32 * width_fraction * 1.04;
+        let height = self.memory.read32(FONT_HEIGHT)? as f32 * 1.36;
         let rows = 1.0;
         let u0 = f32::from_bits(self.memory.read32(vertices + 0x18)?);
         let u1 = f32::from_bits(self.memory.read32(vertices + 0x38)?);
@@ -388,13 +482,14 @@ impl Machine {
         let selected = if page { self.title_settings.online_cursor + 1 == self.title_settings.extra_quad } else { self.memory.read32(CURSOR)? == SETTINGS };
         let alpha = self.memory.read32(ALPHA)?;
         let diffuse = if selected { (alpha << 24) | 0xffffff }
-            else { ((alpha * 4 / 5) << 24) | 0x989898 };
+            else { ((alpha * 4 / 5) << 24) | 0x808080 };
         for vertex in 0..4 {
             let right = vertex & 1 != 0;
             let bottom = vertex & 2 != 0;
             let edge = if right { width / 2.0 } else { -width / 2.0 };
             // The menu lettering leans right by roughly a quarter of its height.
-            let slant = if bottom { -height * 0.13 } else { height * 0.13 };
+            let lean = height * 0.113;
+            let slant = if bottom { -lean } else { lean };
             let x = 320.0 + edge + slant;
             let y = y + if bottom { height } else { 0.0 };
             let u = if right { u0 + (u1 - u0) * width_fraction } else { u0 };
@@ -410,67 +505,119 @@ impl Machine {
     }
 }
 
-// Title artwork pairs full-height Japanese glyphs with shorter English text
-// along the same baseline. Keep the Japanese pixels in the source row intact.
-fn align_english_baseline(pixels: &mut [u8], start: usize, end: usize, height: usize,
-                          pitch: usize, bytes_per_pixel: usize) {
-    let source = pixels.to_vec();
-    let ink_height = (height * 3 / 4).max(1);
-    let inset = height - ink_height;
-    let columns = start * bytes_per_pixel..end * bytes_per_pixel;
-    for y in 0..height {
-        let row = &mut pixels[y * pitch..(y + 1) * pitch];
-        if y < inset {
-            row[columns.clone()].fill(0);
-        } else {
-            let source_y = ((2 * (y - inset) + 1) * height) / (2 * ink_height);
-            let source_y = source_y.min(height - 1);
-            let source_row = &source[source_y * pitch..(source_y + 1) * pitch];
-            row[columns.clone()].copy_from_slice(&source_row[columns.clone()]);
+// Compose the bilingual title once, retaining fractional coverage until
+// the final conversion to the game's 16- or 32-bit texture format.
+fn bake_online_label(pixels: &mut [u8], cell: usize, height: usize, pitch: usize,
+                     bytes: usize, masks: [u32; 4], prefix: usize, label: &[u8]) -> usize {
+    let stride = (prefix + label.len()) * cell;
+    let start = prefix.saturating_sub(1) * cell;
+    let alpha_shift = masks[3].trailing_zeros();
+    let alpha_max = (masks[3] >> alpha_shift) as f32;
+    let mut source = Vec::with_capacity(height * stride);
+    for row in pixels.chunks_exact(pitch) {
+        for pixel in row[..stride * bytes].chunks_exact(bytes) {
+            let mut raw = [0; 4];
+            raw[..bytes].copy_from_slice(pixel);
+            let alpha = (u32::from_le_bytes(raw) & masks[3]) >> alpha_shift;
+            source.push(alpha as f32 / alpha_max);
         }
     }
-}
-
-fn bake_label_outline(pixels: &mut [u8], width: usize, height: usize, pitch: usize,
-                      bytes_per_pixel: usize, masks: [u32; 4]) {
-    let alpha = masks[3];
-    let coverage: Vec<bool> = (0..height).flat_map(|y| {
-        pixels[y * pitch..y * pitch + width * bytes_per_pixel]
-            .chunks_exact(bytes_per_pixel)
-            .map(|bytes| {
-                let mut word = [0; 4];
-                word[..bytes_per_pixel].copy_from_slice(bytes);
-                u32::from_le_bytes(word) & alpha != 0
-            })
-    }).collect();
-    let encode = |rgb: [u32; 3]| -> [u8; 4] {
-        let mut packed = alpha;
-        for (component, mask) in rgb.into_iter().zip(masks) {
-            let shift = mask.trailing_zeros();
-            let channel = (u64::from(mask >> shift) * u64::from(component) + 127) / 255;
-            packed |= (channel as u32) << shift;
-        }
-        packed.to_le_bytes()
-    };
-    let fill = encode([232, 236, 255]);
-    let outline = encode([14, 18, 60]);
+    let mut ink = vec![0.0f32; source.len()];
     for y in 0..height {
-        for x in 0..width {
-            let color = if coverage[y * width + x] {
-                fill
-            } else if (y.saturating_sub(2)..=(y + 2).min(height - 1)).any(|row|
-                (x.saturating_sub(2)..=(x + 2).min(width - 1)).any(|column|
-                    row.abs_diff(y).pow(2) + column.abs_diff(x).pow(2) <= 4
-                    && coverage[row * width + column]))
-            {
-                outline
-            } else {
-                continue;
-            };
-            let offset = y * pitch + x * bytes_per_pixel;
-            pixels[offset..offset + bytes_per_pixel].copy_from_slice(&color[..bytes_per_pixel]);
+        let offset = y * stride;
+        ink[offset..offset + start].copy_from_slice(&source[offset..offset + start]);
+    }
+    let mut pen = if prefix == 0 { 2.min(stride) } else { start + cell * 2 / 3 };
+    let target = ((height * 3 + 2) / 5).max(1);
+    for (i, &letter) in label.iter().enumerate() {
+        if letter == b' ' {
+            pen = (pen + cell / 2).min(stride);
+            continue;
+        }
+        let index = prefix + i;
+        let mut columns = (index * cell..(index + 1) * cell)
+            .filter(|&x| (0..height).any(|y| source[y * stride + x] > 0.0));
+        let Some(left) = columns.next() else { continue };
+        let width = columns.next_back().unwrap_or(left) + 1 - left;
+        let scaled = (width * 4 / 5).max(1).min(stride - pen);
+        if scaled == 0 { break; }
+        // Average the exact source area of each destination pixel so thin
+        // strokes survive reduction even on textures with one alpha bit.
+        for y in 0..target {
+            let y0 = y * height;
+            let y1 = y0 + height;
+            for x in 0..scaled {
+                let x0 = x * width;
+                let x1 = x0 + width;
+                let mut sum = 0.0;
+                for sy in y0 / target..y1.div_ceil(target) {
+                    let dy = y1.min((sy + 1) * target) - y0.max(sy * target);
+                    for sx in x0 / scaled..x1.div_ceil(scaled) {
+                        let dx = x1.min((sx + 1) * scaled) - x0.max(sx * scaled);
+                        sum += source[sy * stride + left + sx] * (dx * dy) as f32;
+                    }
+                }
+                ink[(height - target + y) * stride + pen + x] = sum / (width * height) as f32;
+            }
+        }
+        pen = (pen + scaled + 2).min(stride);
+    }
+    let used = (pen + 1).min(stride);
+    // Reserve a continuous rim inside the row. The original title art
+    // leaves space above and below the white lettering for its navy border.
+    if height >= 10 {
+        let original = ink.clone();
+        ink.fill(0.0);
+        let inner = height - 2;
+        for y in 0..inner {
+            let first = y * height;
+            let last = first + height;
+            let dst = (y + 1) * stride;
+            for sy in first / inner..last.div_ceil(inner) {
+                let overlap = last.min((sy + 1) * inner) - first.max(sy * inner);
+                let weight = overlap as f32 / height as f32;
+                for x in 0..used {
+                    ink[dst + x] += original[sy * stride + x] * weight;
+                }
+            }
         }
     }
+    for sample in &mut ink {
+        *sample = (*sample * 1.45).min(1.0);
+    }
+    for y in 0..height {
+        for x in 0..used {
+            let coverage = ink[y * stride + x];
+            let mut opacity = 0.0f32;
+            for sy in y.saturating_sub(2)..=(y + 2).min(height - 1) {
+                for sx in x.saturating_sub(2)..=(x + 2).min(used - 1) {
+                    // Round the outline with a soft outer edge at two texels.
+                    let distance_sq = x.abs_diff(sx).pow(2) + y.abs_diff(sy).pow(2);
+                    let neighbor = ink[sy * stride + sx];
+                    let weight = match distance_sq {
+                        0 | 1 | 2 => 1.0,
+                        4 => 1.0,
+                        5 => 0.75,
+                        _ => 0.0,
+                    };
+                    opacity = opacity.max((neighbor * 2.0).min(1.0) * weight);
+                }
+            }
+            let mut packed = ((opacity * alpha_max).round() as u32) << alpha_shift;
+            if coverage > 0.0 { packed = masks[3]; }
+            if packed != 0 {
+                for (mask, dark) in [(masks[0], 0.), (masks[1], 0.), (masks[2], 85.)] {
+                    let value = dark + (255.0 - dark) * coverage;
+                    let shift = mask.trailing_zeros();
+                    let channel = value * (mask >> shift) as f32 / 255.0;
+                    packed |= (channel.round() as u32) << shift;
+                }
+            }
+            let offset = y * pitch + x * bytes;
+            pixels[offset..offset + bytes].copy_from_slice(&packed.to_le_bytes()[..bytes]);
+        }
+    }
+    used
 }
 
 #[cfg(test)]
@@ -480,14 +627,15 @@ mod tests {
 
     #[test]
     fn sprite_outline_preserves_transparency_and_pitch_padding() {
-        let mut pixels = vec![0; 7 * 32];
-        let center = 3 * 32 + 3 * 4;
+        let mut pixels = vec![0; 12 * 52];
+        let center = 6 * 52 + 6 * 4;
         pixels[center..center + 4].copy_from_slice(&[255; 4]);
-        bake_label_outline(&mut pixels, 7, 7, 32, 4, [0xff0000, 0xff00, 0xff, 0xff000000]);
-        assert_eq!(&pixels[center..center + 4], &[255, 236, 232, 255]);
-        assert_eq!(&pixels[center - 8..center - 4], &[60, 18, 14, 255]);
+        let used = bake_online_label(&mut pixels, 12, 12, 52, 4,
+            [0xff0000, 0xff00, 0xff, 0xff000000], 0, b"A");
+        assert_eq!(used, 6);
+        assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
         assert_eq!(&pixels[..4], &[0; 4]);
-        assert!(pixels.chunks_exact(32).all(|row| row[28..] == [0; 4]));
+        assert!(pixels.chunks_exact(52).all(|row| row[48..] == [0; 4]));
     }
 
     #[cfg(feature = "online-experiment")]

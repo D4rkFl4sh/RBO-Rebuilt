@@ -30,6 +30,7 @@ foreach($file in $package.files){
  }
 }
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8|ConvertFrom-Json
+$env:RBO_GAME_LANGUAGE=if($settings.game_language -ceq 'english-wip'){'english-wip'}else{'original'}
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Configuracion de logs invalida.'};$logging=$settings.enable_logs}
 $api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11')){throw 'API no compatible.'}
 if($api -eq 'd3d11' -and $package.graphics_api_version -lt 2){throw 'Este paquete todavia no incluye Direct3D 11.'}
@@ -111,6 +112,7 @@ try {
  }
  $stream=New-Object IO.MemoryStream;$writer=New-Object IO.BinaryWriter($stream)
  try{foreach($value in $values){$writer.Write([uint32]$value)};$writer.Flush();[IO.File]::WriteAllBytes((Join-Path $config 'KeyConfig.cdt'),$stream.ToArray())}finally{$writer.Dispose();$stream.Dispose()}
+ WriteSetting 'resource-language.txt' 'original'
  WriteSetting 'opening-asset.path' $movie
  WriteSetting 'prefer-packed-stage-select.txt' '1'
  WriteSetting 'prefer-packed-base-stage-scripts.txt' '1'
