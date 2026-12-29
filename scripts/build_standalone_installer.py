@@ -131,7 +131,7 @@ def main():
     previous = json.loads((portable / "portable-package.json").read_text(encoding="utf-8-sig"))
     files = standalone_game_files(previous["files"])
     manifest = dict(schema_version=1, product_version=v, launcher_version=previous["launcher_version"],
-                    graphics_api_version=2, source_sha256=previous["source_sha256"],
+                    graphics_api_version=3, source_sha256=previous["source_sha256"],
                     source_data_policy="base_stage_scripts_and_stage_select_packed",
                     runtime_sha256=None, recompile_only=True, opening_from_original=True,
                     diagnostics_privacy="game_only",

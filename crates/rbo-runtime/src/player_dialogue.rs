@@ -105,6 +105,120 @@ fn substitute(memory: &mut Memory, argument: u32) -> Result<()> {
 }
 
 impl Machine {
+    pub(super) fn style_player_bubble(&mut self) {
+        // The font is painted onto this bubble's original locked surface.
+        // Failure leaves the original raster intact.
+        let _ = self.try_style_player_bubble();
+    }
+
+    fn try_style_player_bubble(&mut self) -> Option<()> {
+        let sp = self.regs[4];
+        let read = |off| self.memory.read32(sp.checked_add(off)?).ok();
+        if read(0x93c)? != 0x43b818 { return None; }
+        if std::env::var_os("RBO_GAME_LANGUAGE").as_deref() != Some(std::ffi::OsStr::new("english-wip")) {
+            return None;
+        }
+        let text = read(0x954)?;
+        // 0043B820 copies the input into the bubble's own buffer before
+        // rasterizing. Match the exact terminated CP932 text at that buffer.
+        let actual = self.memory.c_string(text, SLOT).ok()?;
+        let (index, (_, line)) = LINES.iter().enumerate().find(|(index, (_, line))| {
+            let start = index * SLOT;
+            actual.as_slice() == &catalog()[start..start + line.len()*2]
+        })?;
+        let offset = index * SLOT;
+        let len = line.len()*2 + 2;
+        let table = self.memory.read32(0xd7bb64).ok()?;
+        let font = self.memory.read32(table.checked_add(8)?).ok()?;
+        let ms_g10 = self.memory.read32(table.checked_add(32)?).ok()?;
+        if read(0x96c)? != ms_g10
+            || self.memory.read(font,8).ok()? != [0x2c,0x1e,12,0,12,0,2,4] {
+            return None;
+        }
+        // The raster adds its two coordinate pairs (0040EB36..0040EB5B).
+        // Bubble creation sets the first pair to zero but can pad the text
+        // with the second pair to leave space around the lettering.
+        let x_origin = read(0x944)?.checked_add(read(0x94c)?)? as usize;
+        let y_origin = read(0x948)?.checked_add(read(0x950)?)? as usize;
+        const CELL: usize = 10;
+        const ADVANCE: usize = CELL - 2;
+        const SOURCE: usize = 12;
+        const GLYPH_BYTES: u32 = (SOURCE*SOURCE/2) as u32;
+        let width = line.len() * CELL;
+        let base_x = (width - (line.len()-1)*ADVANCE - CELL)/2;
+        let bits = read(0xa4+84)?;
+        if !matches!(bits,16|32) { return None; }
+        let bytes = bits as usize / 8;
+        let pitch = read(0xa4+16)? as usize;
+        let row_end = x_origin.checked_add(width)?;
+        if row_end > read(0xa4+12)? as usize || y_origin.checked_add(CELL)? > read(0xa4+8)? as usize
+            || pitch < row_end.checked_mul(bytes)? || pitch > 8192 {
+            return None;
+        }
+        let surface_offset = y_origin.checked_mul(pitch)?.checked_add(x_origin.checked_mul(bytes)?)?;
+        let target = read(0xa4+36)?.checked_add(u32::try_from(surface_offset).ok()?)?;
+        let masks = [read(0xa4+88)?,read(0xa4+92)?,read(0xa4+96)?,read(0xa4+100)?];
+        let mut used = 0;
+        for mask in masks {
+            if mask == 0 || mask & used != 0 || (bits == 16 && mask > u16::MAX.into()) {
+                return None;
+            }
+            used |= mask;
+        }
+        let mut ink = vec![0u8; width*CELL];
+        for (i,pair) in catalog()[offset..offset+len-2].chunks_exact(2).enumerate() {
+            let code = u16::from_be_bytes([pair[0],pair[1]]);
+            if code == 0x8140 { continue; }
+            let lookup = 8 + 2*u32::from(code.checked_sub(0x8100)?);
+            let glyph = u32::from(self.memory.read16(font.checked_add(lookup)?).ok()?);
+            if glyph >= 7724 { return None; }
+            let address = font.checked_add(65_032 + glyph*GLYPH_BYTES)?;
+            let src = self.memory.read(address,GLYPH_BYTES as usize).ok()?;
+            for y in 0..CELL {
+                for x in 0..CELL {
+                    let mut sum = 0;
+                    for sy in y*SOURCE/CELL..((y+1)*SOURCE).div_ceil(CELL) {
+                        let dy = ((y+1)*SOURCE).min((sy+1)*CELL) - (y*SOURCE).max(sy*CELL);
+                        for sx in x*SOURCE/CELL..((x+1)*SOURCE).div_ceil(CELL) {
+                            let dx = ((x+1)*SOURCE).min((sx+1)*CELL) - (x*SOURCE).max(sx*CELL);
+                            let b = src[sy*(SOURCE/2)+sx/2];
+                            let v = if sx%2 == 0 { b>>4 } else { b&15 };
+                            sum += usize::from(v)*17*dx*dy;
+                        }
+                    }
+                    let a = (sum*125/(SOURCE*SOURCE*100)).min(255) as u8;
+                    let pixel = y*width+base_x+i*ADVANCE+x;
+                    ink[pixel] = ink[pixel].max(a);
+                }
+            }
+        }
+        let mut rows = vec![0u8; width*CELL*bytes];
+        for y in 0..CELL {
+            for x in 0..width {
+                let i = y*width+x;
+                let a = ink[i];
+                if a == 0 { continue; }
+                let white = 255u32;
+                let mut value = 0;
+                for (mask,channel) in masks.into_iter().zip([white,white,white,u32::from(a)]) {
+                    let shift = mask.trailing_zeros();
+                    value |= ((((mask>>shift)*channel+127)/255)<<shift) & mask;
+                }
+                rows[i*bytes..(i+1)*bytes].copy_from_slice(&value.to_le_bytes()[..bytes]);
+            }
+        }
+        let span = (CELL-1)*pitch+width*bytes;
+        let surface = self.memory.writable_bytes(target,span).ok()?;
+        for (y,row) in rows.chunks_exact(width*bytes).enumerate() {
+            surface[y*pitch..y*pitch+row.len()].copy_from_slice(row);
+        }
+        static REPORTED: std::sync::Once = std::sync::Once::new();
+        REPORTED.call_once(|| rbo_diagnostics::line(format_args!(
+            "RBO_LOCALIZATION player_bubble_font=MS_G12 stroke=0 spacing=-2 width=100 intensity=125"
+        )));
+        Some(())
+    }
+
     pub fn localize_player_bubble(&mut self) -> Result<()> {
         if std::env::var_os("RBO_GAME_LANGUAGE").as_deref() != Some(std::ffi::OsStr::new("english-wip")) {
             return Ok(());

@@ -282,9 +282,9 @@ impl Adapter {
     }
 }
 
-fn use_vulkan(value:&str)->Result<bool>{match value{"vulkan"|"d3d11"=>Ok(true),"d3d9"=>Ok(false),_=>Err("Unknown graphics API; expected vulkan, d3d11 or d3d9".into())}}
+fn use_vulkan(value:&str)->Result<bool>{match value{"vulkan"|"d3d11"|"opengl"=>Ok(true),"d3d9"=>Ok(false),_=>Err("Unknown graphics API; expected vulkan, opengl, d3d11 or d3d9".into())}}
 #[cfg(test)]mod api_tests{
- #[test]fn only_implemented_graphics_apis_can_be_selected(){assert_eq!(super::use_vulkan("vulkan").unwrap(),true);assert_eq!(super::use_vulkan("d3d11").unwrap(),true);assert_eq!(super::use_vulkan("d3d9").unwrap(),false);for name in["opengl","dx11","","Vulkan"]{assert!(super::use_vulkan(name).is_err());}}
+ #[test]fn only_implemented_graphics_apis_can_be_selected(){assert_eq!(super::use_vulkan("vulkan").unwrap(),true);assert_eq!(super::use_vulkan("d3d11").unwrap(),true);assert_eq!(super::use_vulkan("d3d9").unwrap(),false);assert!(super::use_vulkan("opengl").unwrap());for name in["dx11","","Vulkan"]{assert!(super::use_vulkan(name).is_err());}}
 }
 
 // SDK D3DPRESENT_PARAMETERS x64: size64/align8, hDeviceWindow32, Windowed40.

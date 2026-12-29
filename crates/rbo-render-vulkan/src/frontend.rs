@@ -1,5 +1,25 @@
 //! Shared command capture and presentation transforms for Vulkan and Direct3D11.
 //! Only resource allocation, GPU execution and presentation differ by API.
+// Only pure screen-space geometry is cached. Resources and mutable draw state
+// are taken from the current command even for identical vertex input.
+#[derive(PartialEq, Eq)]
+pub(crate) struct GeometryKey {
+    pub presentation: crate::presentation::Presentation,
+    pub source: [u32; 2],
+    pub camera: [u32; 2],
+    pub player: Option<u8>,
+    pub projection: Option<u32>,
+    pub scale: Option<u32>,
+    pub textured: bool,
+}
+pub(crate) struct Geometry<V> {
+    pub key: GeometryKey,
+    pub input: [u8; 128],
+    pub len: usize,
+    pub vertices: V,
+    pub cover: bool,
+}
+
 pub(crate) fn stencil_key(state: &[u32; 64]) -> [u32; 5] {
     if state[52] == 0 {
         return [0; 5];
@@ -7,6 +27,24 @@ pub(crate) fn stencil_key(state: &[u32; 64]) -> [u32; 5] {
     // DX7 defaults: KEEP on every outcome, ALWAYS compare, full masks.
     [1, state[53].max(1), state[54].max(1), state[55].max(1),
         if state[56] == 0 { 8 } else { state[56] }]
+}
+
+/// Reject only whole primitives beyond one common clip plane. Coordinates
+/// already include camera and widescreen shifts. Leave a pixel of margin
+/// for the shader's half-pixel offset and rasterization rounding.
+#[inline]
+pub(crate) fn outside_viewport(vertices: &[u8], [left, top, width, height]: [f32; 4]) -> bool {
+    let mut planes = 0b1111u8;
+    for vertex in vertices.chunks_exact(32) {
+        let x = f32::from_le_bytes(vertex[..4].try_into().unwrap());
+        let y = f32::from_le_bytes(vertex[4..8].try_into().unwrap());
+        planes &= u8::from(x < left - 1.)
+            | (u8::from(x > left + width + 1.) << 1)
+            | (u8::from(y < top - 1.) << 2)
+            | (u8::from(y > top + height + 1.) << 3);
+        if planes == 0 { return false; }
+    }
+    planes != 0
 }
 
 macro_rules! impl_frontend {
@@ -171,92 +209,127 @@ macro_rules! impl_frontend {
             if !matches!(bytes.len(), 96 | 128) {
                 return Err("native graphics draw expects3 or4 vertices".into());
             }
-            for vertex in bytes.chunks_exact(32) {
-                for i in [0, 1, 2, 3, 6, 7] {
-                    let value = f32::from_le_bytes(vertex[i * 4..i * 4 + 4].try_into().unwrap());
-                    if !value.is_finite() || (i == 3 && value <= 0.0) {
-                        return Err("Unreviewed nonfinite/invalid transformed vertex".into());
-                    }
-                }
-            }
             let target = self
                 .targets
                 .get(&self.current)
                 .ok_or("No native graphics draw target")?
                 .clone();
+            // Widescreen can insert margin commands, so use a separate
+            // lookup before those commands only on the regular canvas.
+            let slot = self.commands.len();
+            let key = crate::frontend::GeometryKey {
+                presentation: self.presentation, source: target.source,
+                camera: self.camera.map(f32::to_bits), player,
+                projection: background_projection.map(f32::to_bits),
+                scale: world_scale.map(f32::to_bits), textured: self.bound.is_some(),
+            };
+            let cacheable = self.scene == Some(0) && slot < 4096
+                && (!self.presentation.applies(target.source) || self.frame_prepared.contains(&self.current));
+            let hit = self.geometry.get(slot).and_then(Option::as_ref).filter(|v|
+                cacheable && v.key == key && v.len == bytes.len() && &v.input[..v.len] == bytes);
+            let cached = hit.map(|v| (v.vertices.clone(), v.cover));
+            if cached.is_none() {
+                for vertex in bytes.chunks_exact(32) {
+                    for i in [0, 1, 2, 3, 6, 7] {
+                        let value = f32::from_le_bytes(vertex[i * 4..i * 4 + 4].try_into().unwrap());
+                        if !value.is_finite() || (i == 3 && value <= 0.0) {
+                            return Err("Unreviewed nonfinite/invalid transformed vertex".into());
+                        }
+                    }
+                }
+            }
             self.prepare_world_margins(target.source)?;
+            let (vertices, cover) = if let Some(cached) = cached {
+                cached
+            } else {
+                let mut vertices = VertexBytes::new();
+                if bytes.len() == 128 {
+                    for index in [0, 1, 2, 2, 1, 3] {
+                        vertices.extend_from_slice(&bytes[index * 32..index * 32 + 32]);
+                    }
+                } else {
+                    vertices.extend_from_slice(bytes);
+                }
+                if let Some(scale) = world_scale.filter(|s| s.is_finite() && *s >= 1. && *s <= 4. / 3.)
+                {
+                    if self.presentation.applies(target.source)
+                        && matches!(self.scene, Some(0 | 1))
+                        && matches!(player, None | Some(14 | 15))
+                    {
+                        for v in vertices.chunks_exact_mut(32) {
+                            let rhw = f32::from_le_bytes(v[12..16].try_into().unwrap());
+                            // Favor the walk plane while cropping: a screen-center
+                            // pivot would cut off the player's feet near the bottom.
+                            if rhw > 0. && (rhw < 1. || (player == Some(14) && rhw == 1.)) {
+                                for (offset, center) in [(0, 320.), (4, 420.)] {
+                                    let value =
+                                        f32::from_le_bytes(v[offset..offset + 4].try_into().unwrap());
+                                    v[offset..offset + 4].copy_from_slice(
+                                        &((value - center) * scale + center).to_le_bytes(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(projection) = background_projection {
+                    self.presentation.background_camera(
+                        target.source,
+                        self.scene,
+                        projection,
+                        &mut vertices,
+                    );
+                } else {
+                    self.presentation.camera_anchored(
+                        target.source,
+                        self.scene,
+                        self.camera,
+                        player,
+                        &mut vertices,
+                    );
+                }
+                let black = self.presentation.applies(target.source)
+                    && vertices.chunks_exact(32).all(|v| {
+                        u32::from_le_bytes(v[16..20].try_into().unwrap()) & 0xffffff == 0
+                            && u32::from_le_bytes(v[20..24].try_into().unwrap()) & 0xffffff == 0
+                    });
+                let full_overlay = (black || self.bound.is_none())
+                    && self.presentation.overlay(target.source, &mut vertices);
+                if !full_overlay {
+                    self.presentation.translate_anchored(
+                        target.source,
+                        self.scene,
+                        player,
+                        &mut vertices,
+                    );
+                }
+                let cover = full_overlay && black;
+                if cacheable {
+                    let mut input = [0;128];
+                    input[..bytes.len()].copy_from_slice(bytes);
+                    if self.geometry.len() <= slot { self.geometry.resize_with(slot+1, || None); }
+                    self.geometry[slot] = Some(crate::frontend::Geometry {
+                        key, input, len: bytes.len(), vertices: vertices.clone(), cover,
+                    });
+                }
+                (vertices, cover)
+            };
+            let (logical_viewport, viewport) =
+                self.presentation.viewports(target.source, self.viewport);
+            if matches!(self.scene, Some(0 | 1))
+                && crate::frontend::outside_viewport(&vertices, logical_viewport)
+            {
+                return Ok(());
+            }
             let texture = self
                 .bound
                 .and_then(|id| self.textures.get(&id))
                 .cloned()
                 .unwrap_or_else(|| self.white.clone());
-            let mut vertices = VertexBytes::new();
-            if bytes.len() == 128 {
-                for index in [0, 1, 2, 2, 1, 3] {
-                    vertices.extend_from_slice(&bytes[index * 32..index * 32 + 32]);
-                }
-            } else {
-                vertices.extend_from_slice(bytes);
-            }
-            if let Some(scale) = world_scale.filter(|s| s.is_finite() && *s >= 1. && *s <= 4. / 3.)
-            {
-                if self.presentation.applies(target.source)
-                    && matches!(self.scene, Some(0 | 1))
-                    && matches!(player, None | Some(14 | 15))
-                {
-                    for v in vertices.chunks_exact_mut(32) {
-                        let rhw = f32::from_le_bytes(v[12..16].try_into().unwrap());
-                        // Favor the walk plane while cropping: a screen-center
-                        // pivot would cut off the player's feet near the bottom.
-                        if rhw > 0. && (rhw < 1. || (player == Some(14) && rhw == 1.)) {
-                            for (offset, center) in [(0, 320.), (4, 420.)] {
-                                let value =
-                                    f32::from_le_bytes(v[offset..offset + 4].try_into().unwrap());
-                                v[offset..offset + 4].copy_from_slice(
-                                    &((value - center) * scale + center).to_le_bytes(),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(projection) = background_projection {
-                self.presentation.background_camera(
-                    target.source,
-                    self.scene,
-                    projection,
-                    &mut vertices,
-                );
-            } else {
-                self.presentation.camera_anchored(
-                    target.source,
-                    self.scene,
-                    self.camera,
-                    player,
-                    &mut vertices,
-                );
-            }
-            let black = self.presentation.applies(target.source)
-                && vertices.chunks_exact(32).all(|v| {
-                    u32::from_le_bytes(v[16..20].try_into().unwrap()) & 0xffffff == 0
-                        && u32::from_le_bytes(v[20..24].try_into().unwrap()) & 0xffffff == 0
-                });
-            let full_overlay = (black || self.bound.is_none())
-                && self.presentation.overlay(target.source, &mut vertices);
-            if !full_overlay {
-                self.presentation.translate_anchored(
-                    target.source,
-                    self.scene,
-                    player,
-                    &mut vertices,
-                );
-            }
-            let (logical_viewport, viewport) =
-                self.presentation.viewports(target.source, self.viewport);
             // Full-frame transitions cover the native pattern as well as the map.
             let scissor = self.presentation.scissor(
                 target.source,
-                if full_overlay && black {
+                if cover {
                     None
                 } else {
                     self.scene

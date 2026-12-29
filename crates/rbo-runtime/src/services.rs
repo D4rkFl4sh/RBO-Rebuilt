@@ -934,7 +934,15 @@ pub fn import_request(
     let resource = |v: u32| {
         u16::try_from(v).map_err(|_| "Resource name pointer not supported in this cut".to_string())
     };
-    match (library.to_ascii_uppercase().as_str(), name) {
+    // Most graphics services already carry the canonical RBOCOM name.
+    let uppercase;
+    let canonical = if library.bytes().any(|c| c.is_ascii_lowercase()) {
+        uppercase = library.to_ascii_uppercase();
+        uppercase.as_str()
+    } else {
+        library
+    };
+    match (canonical, name) {
         ("SHLWAPI.DLL", Some("PathRenameExtensionA")) => {
             // Source46C820 wraps this stdcall API. It edits a MAX_PATH string,
             // never renames a file. Native ANSI/DBCS rules operate on owned bytes.
@@ -1645,11 +1653,22 @@ pub fn import_request(
             ))
         }
         ("RBOCOM", Some("IDirect3DDevice7::DrawIndexedPrimitive")) => {
-            if (arg(1)?,arg(2)?,arg(4)?,arg(6)?,arg(7)?)==(4,0x1c4,3,3,0) {
+            // Validate the contiguous argument packet once. If it spans
+            // mappings, fall back to the original individual checked loads.
+            let packet = machine.memory.read(machine.regs[4].wrapping_add(4), 32).ok();
+            let arg = |i: u32| match packet {
+                Some(bytes) => {
+                    let start = i as usize * 4;
+                    Ok(u32::from_le_bytes(bytes[start..start+4].try_into().unwrap()))
+                }
+                None => arg(i),
+            };
+            let layout = (arg(1)?, arg(2)?, arg(4)?, arg(6)?, arg(7)?);
+            if layout==(4,0x1c4,3,3,0) {
                 if machine.memory.read(arg(5)?,6)?!=[0,0,1,0,2,0] {return Err("Unreviewed triangle indices".into());}
                 return Ok((Request::Direct3DIndexedTriangle{object:arg(0)?,vertices:machine.memory.read(arg(3)?,96)?.to_vec()},32));
             }
-            if (arg(1)?, arg(2)?, arg(4)?, arg(6)?, arg(7)?) != (5, 0x1c4, 4, 4, 0)
+            if layout != (5, 0x1c4, 4, 4, 0)
                 || machine.memory.read(arg(5)?, 8)? != [0, 0, 1, 0, 2, 0, 3, 0]
             {
                 return Err("Only source indexed transformed quad supported".into());

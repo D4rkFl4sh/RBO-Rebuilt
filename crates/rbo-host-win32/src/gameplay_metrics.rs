@@ -9,7 +9,7 @@ use std::{
 };
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-const TRACE_AREAS: [(u32, u32); 4] = [(1, 1), (6, 4), (8, 2), (1, 4)];
+const TRACE_AREAS: [(u32, u32); 5] = [(1, 1), (6, 1), (6, 4), (8, 2), (1, 4)];
 const FRAME_TRACE_LIMIT: usize = 32_768;
 
 // One outer driver on this thread. Nested callbacks stay inside the
@@ -17,7 +17,7 @@ const FRAME_TRACE_LIMIT: usize = 32_768;
 #[derive(Default, Clone, Copy)]
 struct Costs {
     ns: [u64;7],
-    sampled: [u64;6],
+    sampled: [u64;21],
     detailed_frames: u64,
     detailed_guest: u64,
     peak: (u64,u32),
@@ -25,21 +25,130 @@ struct Costs {
     outside: u64,
 }
 
+#[derive(Default)]
+struct Breakdown {
+    // sampled dispatches, elapsed ns, ns outside existing entry buckets
+    functions: BTreeMap<u32, (u64,u64,u64)>,
+    services: BTreeMap<(u32, &'static str), (u64,u64)>,
+    logic: Vec<u64>,
+    logic_count: u64,
+    logic_sum: u64,
+    logic_max: u64,
+    nodes: u64,
+    opcodes: u64,
+    live_slots: u64,
+    visible_records: u64,
+    draws: u64,
+}
+
+impl Breakdown {
+    fn merge(&mut self, frame: &Self) {
+        for (&pc, &(count, ns, other)) in &frame.functions {
+            let entry = self.functions.entry(pc).or_default();
+            entry.0 += count;
+            entry.1 += ns;
+            entry.2 += other;
+        }
+        for (&pc, &(count, ns)) in &frame.services {
+            let entry = self.services.entry(pc).or_default();
+            entry.0 += count;
+            entry.1 += ns;
+        }
+        for &ns in &frame.logic {
+            self.logic_count += 1;
+            self.logic_sum += ns;
+            self.logic_max = self.logic_max.max(ns);
+        }
+    }
+
+    fn report(&self, (stage,area): (u32,u32), costs: &Costs) {
+        let other_ns = costs.detailed_guest.saturating_sub(costs.sampled.iter().sum());
+        let other_ms = other_ns as f64 * 1e-6 / costs.detailed_frames.max(1) as f64;
+        let mut rows: Vec<_> = self.functions.iter().collect();
+        rows.sort_unstable_by_key(|&(&pc,&(_,ns,_))| (std::cmp::Reverse(ns),pc));
+        let other_total = self.functions.values().map(|v| v.2).sum::<u64>().max(1);
+        for (rank, (&pc,&(samples,ns,other))) in rows.into_iter().take(30).enumerate() {
+            rbo_diagnostics::line(format_args!(
+                "RBO_FUNCTION stage={stage} area={area} rank={} function={pc:08x} samples={samples} sampled_ns={ns} avg_dispatch_ns={} other_sample_ns={other} other_pct={:.3} estimated_other_ms={:.6} mean_stride=256",
+                rank+1, ns/samples, 100.0*other as f64/other_total as f64,
+                other_ms * other as f64 / other_total as f64));
+        }
+        for (&(pc,name),&(calls,ns)) in &self.services {
+            rbo_diagnostics::line(format_args!(
+                "RBO_SERVICE stage={stage} area={area} pc={pc:08x} name={name} calls={calls} total_ns={ns} avg_ns={}", ns/calls));
+        }
+        let count = self.logic_count;
+        if count != 0 {
+            rbo_diagnostics::line(format_args!(
+                "RBO_UPDATE stage={stage} area={area} count={count} avg_ns={} max_ns={}",
+                self.logic_sum/count, self.logic_max));
+        }
+    }
+}
+
 thread_local! {
+    static WORK: std::cell::RefCell<Breakdown> = std::cell::RefCell::new(Breakdown::default());
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static COSTS: std::cell::RefCell<Costs> = std::cell::RefCell::new(Costs::default());
     static DETAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-pub(super) struct Phase(u64,usize,u32,Instant);
+pub(super) struct Phase(u64,usize,u32,Instant,&'static str);
 impl Phase {
+    pub(super) fn active() -> bool { ACTIVE.get() }
+
+    pub(super) fn collect(work: &mut rbo_runtime::FrameWork) {
+        if work.samples.is_empty() && work.logic_ns.is_empty() && work.nodes == 0
+            && work.opcodes == 0 && work.live_slots == 0 && work.visible_records == 0 {
+            return;
+        }
+        WORK.with_borrow_mut(|frame| {
+            for (pc, ns, other) in work.samples.drain(..) {
+                let entry = frame.functions.entry(pc).or_default();
+                entry.0 += 1;
+                entry.1 += ns;
+                if other { entry.2 += ns; }
+            }
+            frame.logic.append(&mut work.logic_ns);
+            frame.nodes += std::mem::take(&mut work.nodes);
+            frame.opcodes += std::mem::take(&mut work.opcodes);
+            frame.live_slots += std::mem::take(&mut work.live_slots);
+            frame.visible_records += std::mem::take(&mut work.visible_records);
+        });
+    }
     pub(super) fn start(index:usize, pc:u32) -> Self {
-        Self(EPOCH.get(),index,pc,Instant::now())
+        Self(EPOCH.get(),index,pc,Instant::now(),"unclassified")
+    }
+
+    pub(super) fn service(index: usize, pc: u32, request: &rbo_runtime::Request) -> Self {
+        use rbo_runtime::Request;
+        let mut phase = Self::start(index, pc);
+        if index == 6 {
+            phase.4 = match request {
+                Request::PerformanceCounter { .. } => "counter",
+                Request::TimeGetTime => "time",
+                Request::TickCount => "tick",
+                Request::GetInputDeviceState { .. } => "input",
+                Request::ReleaseAllocation { .. } => "free",
+                Request::CloseHandle { .. } => "close",
+                Request::Direct3DBindTexture { .. } => "bind_texture",
+                Request::Direct3DBindRenderTarget { .. } => "bind_target",
+                Request::Direct3DRenderState { .. } => "render_state",
+                Request::Direct3DTextureState { .. } => "texture_state",
+                Request::Direct3DScene { .. } => "scene",
+                Request::Direct3DSetTransform { .. } => "transform",
+                Request::DrawSurfaceRelease { .. } => "surface_release",
+                Request::DrawSurfaceClearBlack { .. } => "surface_clear",
+                _ => "unclassified",
+            };
+        }
+        phase
     }
     // After area entry, timing one frame per 17 keeps the two additional
     // counter reads off the hot path for most frames.
     pub(super) fn detailed() -> bool { DETAIL.get() }
-    pub(super) fn entries(times:[u64;6]) {
+    pub(super) fn entries(times:[u64;21]) {
         COSTS.with_borrow_mut(|c| {
             c.detailed_frames = 1;
             for (sum,value) in c.sampled.iter_mut().zip(times) { *sum += value; }
@@ -48,6 +157,16 @@ impl Phase {
     pub(super) fn finish(self) {
         if self.0 != EPOCH.get() { return; }
         let ns = self.3.elapsed().as_nanos() as u64;
+        if ACTIVE.get() && matches!(self.1, 2 | 6) {
+            WORK.with_borrow_mut(|frame| {
+                if self.1 == 2 { frame.draws += 1; }
+                else {
+                    let entry = frame.services.entry((self.2,self.4)).or_default();
+                    entry.0 += 1;
+                    entry.1 += ns;
+                }
+            });
+        }
         COSTS.with_borrow_mut(|c| {
             c.ns[self.1] += ns;
             c.peak = c.peak.max((ns,self.2));
@@ -78,10 +197,10 @@ impl Costs {
         let residual = (self.outside as f64-self.ns.iter().sum::<u64>() as f64)*scale;
         if self.detailed_frames > 0 {
             let unit = 1e-6 / self.detailed_frames as f64;
-            let [a,b,c,d,e,f] = self.sampled.map(|v| v as f64 * unit);
+            let [a,b,c,d,e,f,scan,pc4300,pc465f,pc4108,fob,node,draw_list,transform,geometry,dispatch,projection,setup,update,objects,scene] = self.sampled.map(|v| v as f64 * unit);
             let remainder = self.detailed_guest.saturating_sub(self.sampled.iter().sum()) as f64 * unit;
             rbo_diagnostics::line(format_args!(
-                "RBO_ENTRY {kind} stage={} area={} measured_frames={} guest_ms={:.5} affine_ms={a:.5} matrix_ms={b:.5} vertices_ms={c:.5} rotation_ms={d:.5} scratch_ms={e:.5} offsets_ms={f:.5} other_guest_ms={remainder:.5}",
+                "RBO_ENTRY {kind} stage={} area={} measured_frames={} guest_ms={:.5} affine_ms={a:.5} matrix_ms={b:.5} vertices_ms={c:.5} rotation_ms={d:.5} scratch_ms={e:.5} offsets_ms={f:.5} pc44ace0_ms={scan:.5} pc4300xx_ms={pc4300:.5} pc465fxx_ms={pc465f:.5} pc4108xx_ms={pc4108:.5} fob_ms={fob:.5} node_ms={node:.5} pc4470e0_ms={draw_list:.5} pc43af10_ms={transform:.5} pc446740_ms={geometry:.5} pc447720_ms={dispatch:.5} pc40f6c0_ms={projection:.5} pc43b0a0_ms={setup:.5} pc401850_ms={update:.5} pc4448d0_ms={objects:.5} pc4483e0_ms={scene:.5} other_guest_ms={remainder:.5}",
                 key.0,key.1,self.detailed_frames,self.detailed_guest as f64 * unit));
         }
         rbo_diagnostics::line(format_args!(
@@ -249,6 +368,7 @@ struct Rate {
     elapsed: Duration,
     max_gap: Duration,
     update_bins: [u64; 4],
+    bin_time: [Duration; 4],
 }
 impl Rate {
     fn record(&mut self, elapsed: Duration, updates: u64) {
@@ -256,6 +376,7 @@ impl Rate {
         self.frames += 1;
         self.at_or_below_60 += u64::from(crate::low_rate::at_or_below_60(elapsed));
         self.update_bins[updates.min(3) as usize] += 1;
+        self.bin_time[updates.min(3) as usize] += elapsed;
         self.updates += updates;
         self.elapsed += elapsed;
         self.max_gap = self.max_gap.max(elapsed);
@@ -276,6 +397,13 @@ impl Rate {
         }
         let seconds = self.elapsed.as_secs_f64();
         let [zero, one, two, more] = self.update_bins;
+        // A tick can leave the pixels unchanged, and a render-only frame
+        // can animate the HUD. Keep this distinct from command equality.
+        let [idle,single,double,multi] = std::array::from_fn(|i|
+            self.bin_time[i].as_secs_f64() * 1000. / self.update_bins[i].max(1) as f64);
+        rbo_diagnostics::line(format_args!(
+            "RBO_CADENCE {kind} stage={} area={} reason={reason} presented_fps={:.3} updated_fps={:.3} render_only_fps={:.3} mean_0_ms={idle:.4} mean_1_ms={single:.4} mean_2_ms={double:.4} mean_3plus_ms={multi:.4}",
+            key.0,key.1,self.frames as f64/seconds,(self.frames-zero) as f64/seconds,zero as f64/seconds));
         rbo_diagnostics::line(format_args!("RBO_METRIC {kind} stage={} area={} frames={} updates={} measured_ms={:.3} mean_fps={:.3} mean_aps={:.3} max_present_gap_ms={:.3} low_1pct_avg_fps={:.3} low_1pct_avg_aps={:.3} aps_basis=update_interval frames_0_updates={zero} frames_1_update={one} frames_2_updates={two} frames_3plus_updates={more} reason={reason} frames_at_or_below_60fps={} low_1pct_fps_ge_100={}",key.0,key.1,self.frames,self.updates,seconds*1000.,self.frames as f64/seconds,self.updates as f64/seconds,self.max_gap.as_secs_f64()*1000.,self.low_fps.mean().unwrap_or(0.),self.low_aps.mean().unwrap_or(0.),self.at_or_below_60,self.low_fps.mean().is_some_and(|fps|fps>=100.)));
     }
 }
@@ -284,8 +412,10 @@ pub(super) struct GameplayMetrics {
     stamp: Option<ThreadStamp>,
     last: Option<((u32, u32), Instant, u64)>,
     tick_last: Option<((u32,u32), Instant)>,
+    opening_done: bool,
     window: Rate,
     totals: BTreeMap<(u32, u32), Rate>,
+    breakdown: BTreeMap<(u32,u32), Breakdown>,
     frame_traces: [Option<FrameTrace>; TRACE_AREAS.len()],
 }
 impl GameplayMetrics {
@@ -311,8 +441,11 @@ impl GameplayMetrics {
         if let Some((key, _, _)) = self.last.take() {
             self.window.report(key, "gameplay_area", reason);
         }
+        ACTIVE.set(false);
+        WORK.with(|work| work.take());
         DETAIL.set(false);
         self.stamp = None;
+        self.opening_done = false;
         self.window = Rate::default();
     }
     #[cfg(test)]
@@ -321,6 +454,7 @@ impl GameplayMetrics {
     }
     pub(super) fn observe_timed(&mut self, key: Option<(u32, u32)>, now: Instant, updates: u64, present: Option<Duration>) {
         let mut costs = Costs::boundary();
+        let frame = WORK.with(|work| work.take());
         let Some(key) = key.filter(|&(s, a)| (1..=9).contains(&s) && (1..=64).contains(&a)) else {
             self.reset("unavailable");
             return;
@@ -328,6 +462,7 @@ impl GameplayMetrics {
         if self.last.is_some_and(|(previous, _, _)| previous != key) {
             self.reset("area_boundary");
         }
+        ACTIVE.set(true);
         // Cover the entry hitch (previously frame 11), then decimate.
         DETAIL.set(self.last.is_none() || self.totals.get(&key).is_none_or(|r| r.frames < 16)
             || EPOCH.get() % 17 == 0);
@@ -349,9 +484,40 @@ impl GameplayMetrics {
                     if let Some(dt) = present.filter(|&dt| dt <= elapsed && costs.ns[0] != 0) {
                         costs.outside = (elapsed-dt).as_nanos() as u64;
                         costs.frames = 1;
+                        if elapsed >= Duration::from_millis(16) {
+                            let (service_pc, service_ns) = frame.services.iter()
+                                .map(|(&(pc,_),&(_,ns))| (pc,ns)).max_by_key(|pair| pair.1).unwrap_or_default();
+                            let (hot_pc, hot_ns) = frame.functions.iter()
+                                .map(|(&pc,&(_,ns,_))| (pc,ns)).max_by_key(|pair| pair.1).unwrap_or_default();
+                            rbo_diagnostics::line(format_args!(
+                                "RBO_WORK stage={} area={} total_updates={updates} updates={delta} logic_ns={:?} walked_nodes={} live_slot_visits={} visible_records={} fob_opcodes={} indexed_draws={} service_pc={service_pc:08x} service_ns={service_ns} sampled_function={hot_pc:08x} sampled_ns={hot_ns}",
+                                key.0,key.1,frame.logic,frame.nodes,frame.live_slots,frame.visible_records,frame.opcodes,frame.draws));
+                        }
+                        self.breakdown.entry(key).or_default().merge(&frame);
                         self.window.costs.merge(costs);
                         self.totals.entry(key).or_default().costs.merge(costs);
                         if elapsed >= Duration::from_millis(16) {
+                            if matches!(key, (1, 1) | (6, 1) | (6, 4)) {
+                                let (stage, area) = key;
+                                // Report sampled CPU time separately from the exact
+                                // residual. Unmeasured frames have no exact breakdown.
+                                let mut top = [(0u64, 0u32); 3];
+                                let mut total = 0u64;
+                                for (&pc, &(_, _, ns)) in &frame.functions {
+                                    total += ns;
+                                    if ns > top[2].0 {
+                                        top[2] = (ns, pc);
+                                        top.sort_unstable_by(|a,b| b.cmp(a));
+                                    }
+                                }
+                                let [(t1,p1),(t2,p2),(t3,p3)] = top;
+                                rbo_diagnostics::line(format_args!(
+                                    "RBO_OTHER stage={stage} area={area} total_updates={updates} detailed={} sampled_other_ns={total} top1={p1:08x}:{t1} top2={p2:08x}:{t2} top3={p3:08x}:{t3}",
+                                    costs.detailed_frames));
+                                rbo_diagnostics::line(format_args!(
+                                    "RBO_HITCH stage={stage} area={area} total_updates={updates} updates={delta} elapsed_us={} present_us={} guest_us={} peak_entry={:08x}",
+                                    elapsed.as_micros(),dt.as_micros(),costs.ns[0]/1000,costs.peak.1));
+                            }
                             costs.report(key,"slow_frame");
                         }
                     }
@@ -368,7 +534,9 @@ impl GameplayMetrics {
             }
         }
         if self.window.elapsed >= Duration::from_secs(10) {
-            self.window.report(key, "gameplay_area", "interval");
+            let reason = if self.opening_done { "interval" } else { "opening_10s" };
+            self.window.report(key, "gameplay_area", reason);
+            self.opening_done = true;
             self.window = Rate::default();
         }
     }
@@ -376,6 +544,7 @@ impl GameplayMetrics {
         self.reset("session_end");
         for (key, rate) in &self.totals {
             rate.report(*key, "gameplay_area_summary", "session_end");
+            if let Some(detail) = self.breakdown.get(key) { detail.report(*key, &rate.costs); }
         }
         for (area, trace) in TRACE_AREAS.into_iter().zip(&mut self.frame_traces) {
             if let Some(trace) = trace.take() {
@@ -397,7 +566,10 @@ mod tests {
         m.observe_timed(Some((1,1)),now,0,None);
         assert!(Phase::detailed());
         COSTS.with_borrow_mut(|c| c.ns = [4000000,10000,90000,0,0,0,0]);
-        Phase::entries([300000,0,500000,0,0,0]);
+        let mut times = [0; 21];
+        times[0] = 300000;
+        times[2] = 500000;
+        Phase::entries(times);
         m.observe_timed(Some((1,1)),now+Duration::from_millis(6),1,Some(Duration::from_micros(400)));
         let c = m.window.costs;
         assert_eq!((c.frames,c.detailed_frames,c.detailed_guest,c.outside),(1,1,4000000,5600000));
@@ -512,5 +684,6 @@ fn update_bins_count_presents_not_ticks() {
     let mut rate = Rate::default();
     for n in [0, 1, 2, 2, 3, 7] { rate.record(Duration::from_millis(16), n); }
     assert_eq!(rate.update_bins, [1, 1, 2, 2]);
+    assert_eq!(rate.bin_time, [16,16,32,32].map(Duration::from_millis));
     assert_eq!((rate.frames, rate.updates), (6, 15));
 }

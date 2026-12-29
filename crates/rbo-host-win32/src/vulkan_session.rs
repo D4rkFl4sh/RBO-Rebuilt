@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 pub(super) struct State {
     skill_labels_uploaded: [bool; 3],
     lobby_note_uploaded: Option<u32>,
+    information_uploaded: [Option<u32>; 8],
     memory_report:Option<std::time::Instant>,
     pub(super) online_captured: u64,
     online_presented: u64,
@@ -108,7 +109,9 @@ fn matches_gray_row(texture: &Texture, x: usize, y: usize, expected: [u64; 16]) 
 // Use the original font payload already loaded by the game. The font slot
 // table is populated by 00434FE0. Check the DF_SOUW5_12 header before decoding.
 fn ui_font(memory: &rbo_runtime::Memory, size: u8) -> Option<&[u8]> {
-    let expected = [0x2c, 0x1e, size, 0, size, 0, 2, 4];
+    let count = if size == 22 { 8222u16 } else { 7724u16 };
+    let [lo, hi] = count.to_le_bytes();
+    let expected = [lo, hi, size, 0, size, 0, 2, 4];
     const GLYPH_DATA: usize = 65_032;
     let stride = usize::from(size).pow(2) / 2;
     let slots = memory.read32(0xd7bb64).ok()?;
@@ -116,11 +119,196 @@ fn ui_font(memory: &rbo_runtime::Memory, size: u8) -> Option<&[u8]> {
         let address = memory.read32(slots.checked_add(index * 8)?).ok()?;
         let header = memory.read(address, expected.len()).ok()?;
         if header != expected { return None; }
-        let payload = memory.read(address, GLYPH_DATA + 7724 * stride).ok()?;
+        let payload = memory.read(address, GLYPH_DATA + usize::from(count) * stride).ok()?;
         // DF and MS_G12 share a header. Distinguish their capital A.
         if size == 12 && payload[GLYPH_DATA + 157 * stride + 7] != 0x13 { return None; }
         Some(payload)
     }).next()
+}
+
+// Base ST_SEL_CHIP01..08. Two body rows distinguish the eight
+// chips from each other and from other 512px UI and gameplay textures.
+const INFORMATION_SIGNATURES: [[[u64; 16]; 2]; 8] = [
+    [[0, 0, 117, 117, 117, 117, 117, 117, 117, 117, 117, 117, 68, 0, 0, 0], [255, 68, 186, 255, 0, 117, 255, 117, 68, 101, 255, 206, 68, 85, 255, 186]],
+    [[2, 3, 5, 6, 7, 7, 7, 7, 7, 6, 5, 5, 5, 6, 6, 7], [68, 117, 186, 101, 16, 0, 0, 0, 0, 68, 255, 118, 3, 5, 5, 3]],
+    [[0, 16, 170, 255, 255, 255, 255, 101, 170, 153, 117, 255, 118, 1, 68, 255], [255, 206, 68, 32, 0, 186, 255, 0, 0, 186, 255, 0, 0, 117, 255, 68]],
+    [[0, 0, 255, 186, 0, 32, 255, 255, 153, 0, 68, 255, 117, 0, 117, 186], [10, 8, 5, 3, 255, 222, 68, 68, 186, 255, 117, 68, 170, 255, 68, 0]],
+    [[0, 0, 238, 255, 0, 68, 255, 186, 255, 222, 186, 255, 68, 0, 255, 186], [0, 0, 0, 0, 186, 255, 68, 255, 255, 255, 255, 255, 255, 255, 186, 0]],
+    [[0, 68, 255, 222, 238, 255, 206, 255, 206, 255, 153, 117, 68, 0, 186, 255], [255, 255, 255, 255, 0, 0, 68, 68, 255, 206, 238, 206, 206, 255, 0, 255]],
+    [[0, 0, 137, 186, 186, 186, 186, 186, 186, 186, 186, 186, 48, 0, 0, 85], [117, 117, 186, 255, 68, 68, 255, 117, 32, 117, 117, 117, 117, 117, 117, 101]],
+    [[2, 4, 5, 5, 3, 69, 255, 255, 238, 19, 4, 4, 4, 2, 137, 255], [0, 0, 0, 0, 0, 117, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]],
+];
+
+const INFORMATION: [&str; 8] = [
+    "Every adventurer must face this first trial. Learn the basics for the journey ahead.",
+    "Tough monsters are waiting in the scorching desert. Stay alert or you'll become their next meal.",
+    "Traps guard the resting places of the dead. This is your first big challenge. Don't let them surround you.",
+    "Head for the orc village and defeat its leader to rescue the girl they captured. The burly orcs may put up a fight.",
+    "Swarms of tough sea creatures will rush you. Focus your attacks and take them down quickly.",
+    "Drive out the monsters beneath the city of magic. The key is dodging the swarms of poisonous mushrooms.",
+    "They say no one has returned from these woods. Defeat the lord said to dwell in the maze. Good luck.",
+    "Trouble! Canes are being snapped all over Prontera. Find the culprit and teach them a lesson. Watch out for dangerous monsters!",
+];
+
+fn information_chip(texture: &Texture) -> Option<usize> {
+    if word(&texture.descriptor,12) != 512 || word(&texture.descriptor,8) != 512 {
+        return None;
+    }
+    INFORMATION_SIGNATURES.iter().position(|s| {
+        matches_gray_row(texture,18,141,s[0]) && matches_gray_row(texture,39,153,s[1])
+    })
+}
+
+fn translated_information(texture: &Texture, font: &[u8], stage: usize) -> Option<Vec<u8>> {
+    const LEFT: usize = 16;
+    const RIGHT: usize = 320;
+    const TOP: usize = 136;
+    const BOTTOM: usize = 199;
+    const FONT_CELL: usize = 12;
+    const CELL_HEIGHT: usize = 13;
+    const WIDTH_PERCENT: usize = 95;
+    const LINE_HEIGHT: usize = 15;
+    const STROKE_RADIUS: f32 = 1.5;
+    const STROKE_EXTENT: isize = 2;
+    const SHADOW_MARGIN: usize = 3;
+    const SHADOW_OPACITY: u32 = 100;
+    // Keep the clear region wide enough to erase the original Japanese,
+    // but wrap the new lettering before the map's right border.
+    const TEXT_RIGHT: usize = 280;
+    const TEXT_WIDTH: usize = TEXT_RIGHT - LEFT;
+    let mut pixels = rgba(texture).ok()?;
+    let mut ink = vec![0u8; (RIGHT-LEFT)*(BOTTOM-TOP)];
+    let stride = RIGHT-LEFT;
+    let mut words = Vec::new();
+    for text in INFORMATION[stage].split_ascii_whitespace() {
+        let mut glyphs = Vec::new();
+        for ch in text.bytes() {
+            let code = match ch {
+                b'A'..=b'Z' => 0x8260 + usize::from(ch-b'A'),
+                b'a'..=b'z' => 0x8281 + usize::from(ch-b'a'),
+                b'.' => 0x8144, b',' => 0x8143, b'!' => 0x8149, b'\'' => 0x8166,
+                _ => return None,
+            };
+            let k = 8+2*(code-0x8100);
+            let idx = usize::from(u16::from_le_bytes(font.get(k..k+2)?.try_into().ok()?));
+            let start = 65032+idx*(FONT_CELL*FONT_CELL/2);
+            let src = font.get(start..start+FONT_CELL*FONT_CELL/2)?;
+            let coverage = |x:usize,y:usize| {
+                let b = src[y*(FONT_CELL/2)+x/2];
+                (if x%2 == 0 { b>>4 } else { b&15 })*17
+            };
+            let active = |c| (0..FONT_CELL).any(|r| coverage(c,r)>0);
+            let first = (0..FONT_CELL).find(|&c| active(c))?;
+            let last = (first..FONT_CELL).rfind(|&c| active(c))?;
+            let span = last-first+1;
+            let cols = (span*CELL_HEIGHT*WIDTH_PERCENT).div_ceil(FONT_CELL*100);
+            let mut glyph = vec![0; CELL_HEIGHT*cols];
+            for row in 0..CELL_HEIGHT {
+                for col in 0..cols {
+                    let mut sum = 0usize;
+                    for sy in row*FONT_CELL/CELL_HEIGHT..((row+1)*FONT_CELL).div_ceil(CELL_HEIGHT) {
+                        let dy = ((row+1)*FONT_CELL).min((sy+1)*CELL_HEIGHT)-(row*FONT_CELL).max(sy*CELL_HEIGHT);
+                        for sx in col*span/cols..((col+1)*span).div_ceil(cols) {
+                            let dx = ((col+1)*span).min((sx+1)*cols)-(col*span).max(sx*cols);
+                            sum += usize::from(coverage(first+sx,sy))*dx*dy;
+                        }
+                    }
+                    glyph[row*cols+col] = (sum*115/(FONT_CELL*span*100)).min(255) as u8;
+                }
+            }
+            glyphs.push((cols,glyph));
+        }
+        words.push(glyphs);
+    }
+    // Measure and position glyphs in half texels so tracking does not
+    // accumulate rounding errors across a line.
+    const START_X: usize = 6;
+    const WORD_GAP: usize = 6;
+    const RIGHT_LIMIT: usize = (TEXT_WIDTH - SHADOW_MARGIN) * 2;
+    let word_width = |glyphs: &[(usize, Vec<u8>)]| {
+        glyphs.iter().map(|(width, _)| width * 2).sum::<usize>() + glyphs.len() - 1
+    };
+    let mut lines = 1;
+    let mut cursor = START_X;
+    for glyphs in &words {
+        let needed = word_width(glyphs);
+        if START_X + needed > RIGHT_LIMIT { return None; }
+        if cursor + needed > RIGHT_LIMIT {
+            lines += 1;
+            cursor = START_X;
+        }
+        cursor += needed + WORD_GAP;
+    }
+    let pitch = if lines > 1 {
+        LINE_HEIGHT.min((BOTTOM - TOP - 2 - CELL_HEIGHT - SHADOW_MARGIN) / (lines - 1))
+    } else {
+        LINE_HEIGHT
+    };
+    if pitch < 11 { return None; }
+    let (mut x, mut y) = (START_X, 2);
+    for glyphs in words {
+        let needed = word_width(&glyphs);
+        if x + needed > RIGHT_LIMIT {
+            x = START_X;
+            y += pitch;
+        }
+        for (width, glyph) in glyphs {
+            for (row, src) in glyph.chunks_exact(width).enumerate() {
+                let offset = (y + row) * stride + x / 2;
+                for (col, &coverage) in src.iter().enumerate() {
+                    let pixel = offset + col;
+                    if x % 2 == 0 {
+                        ink[pixel] = ink[pixel].saturating_add(coverage);
+                    } else {
+                        ink[pixel] = ink[pixel].saturating_add(coverage / 2);
+                        ink[pixel + 1] = ink[pixel + 1].saturating_add(coverage.div_ceil(2));
+                    }
+                }
+            }
+            x += width * 2 + 1;
+        }
+        x += WORD_GAP - 1;
+    }
+    for (i,&white) in ink.iter().enumerate() {
+        let (x,y) = (i%stride,i/stride);
+        let mut border = 0u8;
+        for dy in -STROKE_EXTENT..=STROKE_EXTENT {
+            for dx in -STROKE_EXTENT..=STROKE_EXTENT {
+                let distance = ((dx*dx + dy*dy) as f32).sqrt();
+                let weight = (STROKE_RADIUS + 0.5 - distance).clamp(0.0, 1.0);
+                if weight == 0.0 { continue; }
+                let (Some(sx), Some(sy)) = (x.checked_add_signed(dx), y.checked_add_signed(dy))
+                    else { continue; };
+                if sx < stride && sy < BOTTOM-TOP {
+                    border = border.max((f32::from(ink[sy*stride+sx].saturating_mul(2)) * weight).round() as u8);
+                }
+            }
+        }
+        let foreground = white.max(border);
+        // A soft black layer one texel down and right, below the outline.
+        let mut blurred = 0u32;
+        let weights = [1,2,3,2,1];
+        for (ky, wy) in weights.into_iter().enumerate() {
+            for (kx, wx) in weights.into_iter().enumerate() {
+                if let (Some(sx), Some(sy)) = (
+                    x.checked_add_signed(kx as isize - 3),
+                    y.checked_add_signed(ky as isize - 3),
+                ) {
+                    if sx < stride && sy < BOTTOM-TOP {
+                        blurred += u32::from(ink[sy*stride+sx])*wx*wy;
+                    }
+                }
+            }
+        }
+        // Use the same opacity scale as Font Lab, where 65% is the baseline.
+        let shadow = (blurred * 2 * SHADOW_OPACITY / (81 * 65))
+            .min(255 * SHADOW_OPACITY / 100);
+        let alpha = (u32::from(foreground) + (shadow*(255-u32::from(foreground))+127)/255) as u8;
+        let color = if alpha == 0 {0} else {(255*u16::from(white)/u16::from(alpha)) as u8};
+        let dst = ((TOP+y)*512+LEFT+x)*4;
+        pixels[dst..dst+4].copy_from_slice(&[color,color,color,alpha]);
+    }
+    Some(pixels)
 }
 
 fn lobby_note_atlas(texture: &Texture) -> bool {
@@ -197,8 +385,96 @@ fn menu_line(pixels: &mut [u8], font: &[u8], top: usize, label: &str) -> Option<
 
 const CONTROL: &str = "Player in control:";
 
+// Atlas rectangles from the original lobby draw table. The one-player
+// confirmation uses three sprites, including the shared count suffix.
+fn translate_lobby_dialogues(pixels: &mut [u8], font: &[u8]) -> Option<()> {
+    let regions: &[(usize,usize,usize,usize,&[(usize,&str)])] = &[
+        (0,0,496,80,&[(4,"Welcome! How many of you are playing?"),(38,"(To join, hold a button on your controller.)")]),
+        (0,80,496,80,&[(36,"(Once everyone's joined, let go of the button.)")]),
+        (0,320,112,48,&[(6,"Just one…")]),
+        (0,800,112,48,&[(6,"got it.")]),
+        (496,160,496,32,&[(3,"So, what'll it be?")]),
+        (496,192,496,32,&[(3,"Next, you'll choose your destination on the map.")]),
+        (496,416,496,48,&[(2,"So you're off, then…"),(24,"Make sure you come back alive, ya hear?")]),
+    ];
+    for &(left,top,w,h,lines) in regions {
+        let mut ink = vec![0u8; w*h];
+        for &(y,line) in lines {
+            let mut pen = if left == 0 && top == 800 { 32 } else { 7 };
+            for ch in line.chars() {
+                let code = match ch {
+                    'A'..='Z' => 0x8260 + ch as usize - 'A' as usize,
+                    'a'..='z' => 0x8281 + ch as usize - 'a' as usize,
+                    ' ' => { pen += 9; continue; }
+                    '.' => 0x8144, ',' => 0x8143, '\'' => 0x8166, '!' => 0x8149,
+                    '?' => 0x8148, '…' => 0x8163, '(' => 0x8169, ')' => 0x816a,
+                    _ => return None,
+                };
+                let index = 8 + 2*(code-0x8100);
+                let glyph = usize::from(u16::from_le_bytes(font.get(index..index+2)?.try_into().ok()?));
+                if glyph >= 8222 { return None; }
+                let start = 65_032 + glyph*242;
+                let raw = font.get(start..start+242)?;
+                let alpha = |x: usize, y: usize| {
+                    let i = y*22+x;
+                    let b = raw[i/2];
+                    (if i%2 == 0 { b>>4 } else { b&15 }) * 17
+                };
+                let active = |x| (0..22).any(|y| alpha(x,y) != 0);
+                let first = (0..22).find(|&x| active(x))?;
+                let span = (first..22).rfind(|&x| active(x))? + 1 - first;
+                let advance = (span*7*24).div_ceil(10*22);
+                if pen + advance + 3 > w || y+24 > h { return None; }
+                for row in 0..24 {
+                    for col in 0..advance {
+                        let (a,b) = (col*span,(col+1)*span);
+                        let coverage: usize = (a/advance..b.div_ceil(advance)).map(|src| {
+                            let overlap = b.min((src+1)*advance) - a.max(src*advance);
+                            let source_row = row * 22;
+                            let src_y = source_row / 24;
+                            let fraction = source_row % 24;
+                            let next_y = (src_y + 1).min(21);
+                            let vertical = usize::from(alpha(first+src,src_y))*(24-fraction)
+                                + usize::from(alpha(first+src,next_y))*fraction;
+                            vertical * overlap
+                        }).sum();
+                        ink[(y+row)*w+pen+col] = ((coverage+span*12)/(span*24)) as u8;
+                    }
+                }
+                pen += advance;
+            }
+        }
+        let mut stroke = ink.clone();
+        for (i,&alpha) in ink.iter().enumerate().filter(|(_,a)| **a != 0) {
+            for dy in -3isize..=3 {
+                for dx in -3isize..=3 {
+                    let weight = (3.5 - ((dx*dx+dy*dy) as f32).sqrt()).clamp(0.0,1.0);
+                    if let (Some(x),Some(y)) = ((i%w).checked_add_signed(dx),(i/w).checked_add_signed(dy)) {
+                        if x < w && y < h {
+                            stroke[y*w+x] = stroke[y*w+x].max((weight*f32::from(alpha)).round() as u8);
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..ink.len() {
+            let a = stroke[i];
+            let v = if a == 0 { 0 } else { (255*u16::from(ink[i])/u16::from(a)) as u8 };
+            let dst = ((top+i/w)*1024+left+i%w)*4;
+            pixels.get_mut(dst..dst+4)?.copy_from_slice(&[v,v,v,a]);
+        }
+    }
+    Some(())
+}
+
 fn translated_lobby_note(memory: &rbo_runtime::Memory, texture: &Texture) -> Option<Vec<u8>> {
     let mut pixels = rgba(texture).ok()?;
+    if let Some(font) = ui_font(memory, 22) {
+        let mut translated = pixels.clone();
+        if translate_lobby_dialogues(&mut translated, font).is_some() {
+            pixels = translated;
+        }
+    }
     let menu = ui_font(memory, 24)?;
     for (top, label) in [(328, "Start Adventure"), (360, "Check Status"), (392, "Exit Game")] {
         menu_line(&mut pixels, menu, top, label)?;
@@ -362,6 +638,9 @@ impl State {
     // Guest COM identifiers are recycled between scenes. The translated
     // lobby copy belongs to one particular set of pixels, not to the ID.
     fn invalidate_lobby(&mut self, id: u32) {
+        for cached in &mut self.information_uploaded {
+            if *cached == Some(id) { *cached = None; }
+        }
         if self.lobby_note_uploaded == Some(id) {
             self.lobby_note_uploaded = None;
         }
@@ -457,6 +736,7 @@ fn landscape_sample(w: u32, h: u32, rgba: &[u8]) -> Option<u8> {
 
 fn upload_texture(render: &mut rbo_render_vulkan::modern::Renderer, id: u32, t: &Texture, digest: Option<&str>) -> Result<()> {
     let (w,h) = (word(&t.descriptor,12),word(&t.descriptor,8));
+    warm_texture_tables();
     let bytes = rgba(t)?;
     let stage = landscape_sample(w,h,&bytes).or_else(|| {
         digest.filter(|sha| stage02_landscape(w,h,sha)).map(|_| 2)
@@ -465,6 +745,41 @@ fn upload_texture(render: &mut rbo_render_vulkan::modern::Renderer, id: u32, t: 
     render.landscape_edges(id,stage);
     Ok(())
 }
+fn color_table(masks: [u32;4]) -> Option<&'static [[u8;4]]> {
+    type Lookup = std::sync::OnceLock<Box<[[u8; 4]]>>;
+    static RGB565: Lookup = Lookup::new();
+    static RGB555: Lookup = Lookup::new();
+    static ARGB1555: Lookup = Lookup::new();
+    static ARGB4444: Lookup = Lookup::new();
+    let slot = match masks {
+        [0xf800, 0x7e0, 0x1f, 0] => Some(&RGB565),
+        [0x7c00, 0x3e0, 0x1f, 0] => Some(&RGB555),
+        [0x7c00, 0x3e0, 0x1f, 0x8000] => Some(&ARGB1555),
+        [0xf00, 0xf0, 0xf, 0xf000] => Some(&ARGB4444),
+        _ => None,
+    };
+    slot.map(|slot| slot.get_or_init(|| {
+        (0..=65535u32).map(|value| masks.map(|mask| {
+            if mask == 0 { return 255; }
+            let shift = mask.trailing_zeros();
+            let max = mask >> shift;
+            ((((value & mask) >> shift) * 255 + max / 2) / max) as u8
+        })).collect::<Vec<_>>().into_boxed_slice()
+    }).as_ref())
+}
+
+fn warm_texture_tables() {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("rbo-color-tables".into()).spawn(|| {
+            for masks in [[0xf800,0x7e0,0x1f,0], [0x7c00,0x3e0,0x1f,0],
+                          [0x7c00,0x3e0,0x1f,0x8000], [0xf00,0xf0,0xf,0xf000]] {
+                let _ = color_table(masks);
+            }
+        });
+    });
+}
+
 fn rgba(t: &Texture) -> Result<Vec<u8>> {
     let d = &t.descriptor;
     let w = word(d, 12);
@@ -481,28 +796,7 @@ fn rgba(t: &Texture) -> Result<Vec<u8>> {
     }
     // Specialize common byte layouts and 16-bit masks once per image.
     // Same integer rounding as the generic path, including one-bit alpha.
-    let table = if bits == 16 {
-        type Lookup = std::sync::OnceLock<Box<[[u8; 4]]>>;
-        static RGB565: Lookup = Lookup::new();
-        static RGB555: Lookup = Lookup::new();
-        static ARGB1555: Lookup = Lookup::new();
-        static ARGB4444: Lookup = Lookup::new();
-        let slot = match masks {
-            [0xf800, 0x7e0, 0x1f, 0] => Some(&RGB565),
-            [0x7c00, 0x3e0, 0x1f, 0] => Some(&RGB555),
-            [0x7c00, 0x3e0, 0x1f, 0x8000] => Some(&ARGB1555),
-            [0xf00, 0xf0, 0xf, 0xf000] => Some(&ARGB4444),
-            _ => None,
-        };
-        slot.map(|slot| slot.get_or_init(|| {
-            (0..=65535u32).map(|value| masks.map(|mask| {
-                if mask == 0 { return 255; }
-                let shift = mask.trailing_zeros();
-                let max = mask >> shift;
-                ((((value & mask) >> shift) * 255 + max / 2) / max) as u8
-            })).collect::<Vec<_>>().into_boxed_slice()
-        }).as_ref())
-    } else { None };
+    let table = if bits == 16 { color_table(masks) } else { None };
     let channels = masks.map(|mask| {
         let shift = mask.trailing_zeros();
         (mask, shift, mask.checked_shr(shift).unwrap_or(0))
@@ -1164,13 +1458,32 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 let mut objects = s.objects.borrow_mut();
                 let graphics = &mut objects.graphics.vulkan;
                 if let Some(id) = original {
+                    let machine = s.machine.borrow();
+                    if machine.memory.read32(crate::session_metrics::SCENE).ok() == Some(6) {
+                        if let Some(texture) = graphics.textures.get(&id) {
+                            if let Some(stage) = information_chip(texture) {
+                                let translated = SKILL_LABELS - 4 - stage as u32;
+                                if graphics.information_uploaded[stage] != Some(id) {
+                                    if let Some(pixels) = ui_font(&machine.memory,12)
+                                        .and_then(|font| translated_information(texture,font,stage))
+                                    {
+                                        renderer.upload(translated,512,512,&pixels)?;
+                                        graphics.information_uploaded[stage] = Some(id);
+                                    }
+                                }
+                                if graphics.information_uploaded[stage] == Some(id) {
+                                    replacement = Some(translated);
+                                }
+                            }
+                        }
+                    }
                     let translated = SKILL_LABELS - 3;
                     // Check the current atlas even on a cache hit. A recycled
                     // texture may now contain the gameplay HUD or another menu.
                     if let Some(texture) = graphics.lobby_source(id) {
                         if graphics.lobby_note_uploaded == Some(id) {
                             replacement = Some(translated);
-                        } else if let Some(pixels) = translated_lobby_note(&s.machine.borrow().memory, texture) {
+                        } else if let Some(pixels) = translated_lobby_note(&machine.memory, texture) {
                             renderer.upload(translated, 1024, 1024, &pixels)?;
                             graphics.lobby_note_uploaded = Some(id);
                             replacement = Some(translated);
@@ -1329,6 +1642,31 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                     o.metrics.observe_logic(s.machine.borrow().logic_updates,now);
                     let machine=s.machine.borrow();
                     o.metrics.observe_gameplay(&machine.memory,machine.logic_updates,now,Some(now.saturating_duration_since(present_start)));
+                }
+            }
+            if presented && context.is_none() {
+                let machine = s.machine.borrow();
+                if let Some(deadline) = machine.offline_replay_deadline()
+                    .filter(|_| crate::gameplay_metrics::location(&machine.memory).is_some())
+                {
+                    // Leave room for input and timer polling. A slow presentation
+                    // consumes its own budget, with no dropped simulation ticks.
+                    let mut estimate = present_start.elapsed();
+                    for _ in 0..3 {
+                        let start = std::time::Instant::now();
+                        if deadline.saturating_duration_since(start)
+                            <= estimate + std::time::Duration::from_micros(450) { break; }
+                        if !renderer.borrow_mut().replay_scene(*source, client.right as u32,
+                            client.bottom as u32)? { break; }
+                        let now = std::time::Instant::now();
+                        estimate = now.duration_since(start);
+                        let mut objects = s.objects.borrow_mut();
+                        objects.graphics.present_count += 1;
+                        objects.metrics.presented(now);
+                        objects.metrics.observe_logic(machine.logic_updates, now);
+                        objects.metrics.observe_gameplay(&machine.memory, machine.logic_updates,
+                            now, Some(estimate));
+                    }
                 }
             }
             Reply::value(0)

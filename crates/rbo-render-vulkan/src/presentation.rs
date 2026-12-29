@@ -364,12 +364,16 @@ impl Presentation {
         }
         let [sx,sy] = self.scale();
         let mut out = Vec::with_capacity(640 * 480 * 4);
+        // Preserve pixel-center sampling while sharing horizontal offsets across rows.
+        let columns: [usize; 640] = std::array::from_fn(|x| {
+            let px = (((x as f32 + 0.5 + self.shift()) * sx) as u32).min(self.size[0] - 1);
+            px as usize * 4
+        });
         for y in 0..480 {
-            for x in 0..640 {
-                let px = (((x as f32 + 0.5 + self.shift()) * sx) as u32).min(self.size[0] - 1);
-                let py = (((y as f32 + 0.5) * sy) as u32).min(self.size[1] - 1);
-                let i = ((py * self.size[0] + px) * 4) as usize;
-                out.extend_from_slice(&pixels[i..i + 4]);
+            let py = (((y as f32 + 0.5) * sy) as u32).min(self.size[1] - 1);
+            let row = &pixels[py as usize * self.size[0] as usize * 4..];
+            for &offset in &columns {
+                out.extend_from_slice(&row[offset..offset + 4]);
             }
         }
         Ok(out)

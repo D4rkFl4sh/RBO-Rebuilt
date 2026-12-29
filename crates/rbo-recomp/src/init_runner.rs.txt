@@ -137,6 +137,7 @@ fn run()->Result<()> {
     if profile=="pac-directory"&&command.is_empty(){command=".\\Data\\ETC.PAC".into();}
     let source_icons=rbo_runtime::resources::load_source_icons(&memory,&image)?;
     let mut machine=Machine::from_image(memory,image.imports,command.as_bytes(),dirty)?;
+    machine.set_profile_owners(generated::OWNERS);
     if profile=="title-frame" {initialize_graphics_statics(&mut machine)?;}
     if source_audio_constructor {
         if profile!="engine-config" {return Err("Audio constructor probe requires engine-config".into());}

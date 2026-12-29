@@ -1,5 +1,184 @@
 # Development log
 
+## Stage Select English spacing and shadow
+
+- Keep MS_G12 at 13 texels and 95 percent width. Use half-texel tracking, a 1.5-texel antialiased outline, 115 percent intensity and 100 percent soft-shadow opacity for all eight English descriptions. Keep wrapping and reserve space for the shadow inside the map.
+- Rust syntax, whitespace and layout arithmetic checks only. No build.
+
+## Stage Select English typography adjustment
+
+- Apply MS_G12 at 13 texels, 95 percent width, 120 percent intensity and one-texel outline to all eight English descriptions. Keep zero added tracking, the existing soft shadow and the map wrap. No changes to the heading, Japanese or player bubbles.
+- Rust syntax and whitespace checks only. No build.
+
+## English Stage Select and player bubble typography
+
+- Stage Select descriptions use MS_G12 at 14 texels, 90 percent width, 135 percent intensity, two-texel outline and the existing soft shadow. Wrap within the map and reduce line pitch when necessary. Heading and Japanese paths remain intact.
+- Player dialogue and skill bubbles use minus two texels of tracking and 125 percent intensity, keeping their original box geometry.
+- Static syntax and whitespace checks only. No build.
+
+## Stage Select English text height
+
+- Adjust all eight English (WIP) descriptions in vulkan_session.rs to a 14-texel cell height and line pitch, retaining the 12-texel horizontal scale and map wrap. Preserve the header sprite and original Japanese path.
+- Rust syntax and whitespace checks only. Confirm visible height against the header in game after the next build.
+
+## Repeat the completed offline frame and avoid speculative close waits
+
+- Vulkan/OpenGL recomposes the completed target after a successful offline present. The previous guard rejected queues with copies, additional targets or missing explicit clears. Repeat presentation uses the same 120 Hz deadline and only Immediate or Mailbox.
+- Loose IMG read-ahead is speculative only for fully shared handles without delete-on-close. Close drops an outstanding read-ahead receiver for those handles. Other IMG handles read on demand and close synchronously. RBO_FILE_CLOSE adds the resource kind to slow closes.
+- Static checks only. Compare Stage 1 Area 1 opening with EX3 (490 mean, 428 low) and verify replayed and close timings in the next run.
+
+## Offline gameplay replay before the next guest draw
+
+- fixed_step.rs, vulkan_session.rs, modern.rs and renderer.rs: after a successful offline gameplay presentation following a tick, re-encode the retained single-target queue up to three times within the remaining credit. Require explicit color and relevant depth/stencil clears. Reserve 450 microseconds for polling. RBO_QUEUE replayed counts successful additional presentations of the same state. Wgpu only.
+- aot.rs and machine.rs: specialize stack setup for 00447720, 00446740 and 00401850 with byte, block, budget and stack checks. Keep scalar fallback, original arithmetic and x87 ordering. Prefer inlining small blocks in those routines.
+- Static syntax, prefix and stack layout checks only. Validate replay eligibility, actual APS, frame lows and HUD with next Vulkan session. No build.
+
+## Gameplay queue preparation and hitch diagnostics
+
+- frontend.rs reuses vertex validation for exact cached inputs in Vulkan, OpenGL and D3D11. renderer.rs updates only the differing aligned range of an existing GPU buffer. Full allocation and upload remain on growth. RBO_QUEUE separates comparison, rebuild and reuse times when profiled.
+- aot.rs and block_dispatch.rs add direct calls and local branches for graphics helpers and logic routines. Verified direct call targets and the acyclic graph against previous generated code. Scheduler and x87 instructions remain unchanged.
+- files.rs logs slow CloseHandle time split between the resource drop and bookkeeping.
+- Syntax and whitespace checks and modeled upload range checks only. No build. Guest draw generation still executes and whole-queue replay before that point remains pending, as do object-level attribution and gameplay validation against EX3.
+
+## Gameplay queue preparation and update dispatch
+
+- rbo-render-vulkan/src/{frontend.rs,renderer.rs,d3d11/mod.rs}: cache 4096 exact screen geometry entries. Vulkan/OpenGL retain one ordered gameplay plan up to 16384 slots. Reuse bindings and buffers, refresh changed vertices, invalidate on copies, resource generations (Arc identity), area or state changes. Live pass encoding and guest side effects remain. RBO_QUEUE counts submissions, not pixel differences.
+- rbo-runtime/src/{services.rs,machine.rs}, rbo-recomp/src/{aot.rs,aot/block_dispatch.rs}: validate indexed packets together with scalar fallback, avoid uppercase allocations, guard 004483E0 prologue by bytes and stack, link 159 direct edges including logic and scene helpers. Clock, recursive dispatch and x87 unchanged.
+- rbo-host-win32/src/gameplay_metrics.rs: RBO_CADENCE separates presentations with and without updates and mean times per update count. Compare opening_10s in 1/1 and 6/1, then combat lows in 6/4 with Magnum Break or Thunder Storm.
+- Checks: Rust syntax, whitespace, acyclic targets against existing generated sources, original bytes and 10000 modeled stack layouts. Added tests for queue invalidation, stack fallback and timing bins. No build or test run. Verify graphics, memory, APS and tail latency on next dev update. EX3 untouched.
+
+## Gameplay CPU dispatch and Vulkan capture
+
+- rbo-recomp aot.rs and aot/block_dispatch.rs, rbo-runtime machine.rs: guard the 0043B0A6 stack sequence by original instruction bytes and available steps, link transform helpers, 00401850 and 004448D0 calls, widen forward links and register move groups for scene traversal. Recursive calls still exit. No scheduler or x87 changes.
+- rbo-runtime files/prefetch.rs: abandon outstanding packed read-ahead on close. Native release may follow guest close. Loose files still wait.
+- rbo-render-vulkan renderer.rs and capture.wgsl: reuse identical vertex/uniform uploads (up to 20 MiB extra retained CPU storage), still submit draws. Native canvas to unscaled target copies use GPU pixel lookup with CPU-generated indices. Other scaled cases keep readback.
+- rbo-runtime profiling.rs and rbo-host-win32 gameplay_metrics.rs: four additional dispatch owners, opening_10s per continuous area visit, slow frame details for 1/1, 6/1 and 6/4. Linked costs belong to the outer dispatch. Stand still for ten seconds then exercise Magnum Break or Thunder Storm. Compare openings separately from full combat, update counts and slow frames.
+- Static review against prior generated targets and original call bytes, Rust syntax and whitespace checks only. No build or gameplay run. Verify shader, captures, APS and frame lows on next dev update.
+
+## Stage 6 Area 4 CPU dispatch, hitch attribution and EX3 local test
+
+- In the separate Windows EX3 1.12.53 port, edited outputs/Native Source/ex3host.py for local combat. Re-rasterize the current queue when time remains before the 120 Hz deadline. Extra presentations reuse simulation state. EX3_FPS=120 restores the former pacing and EX3_FPS=60 retains the original 60 mode. Original host backup is local under out/manual-tests/ex3host-1.12.53-before-uncap.py.bak.
+- rbo-recomp aot.rs and aot/block_dispatch.rs now select 27 local routines and 49 direct call pairs including all ten observed targets of 004470E0. Broaden forward edges in 004470E0 and 00446740, keep transform and update helpers local, and batch integer setup in six additional routines. Preserve slice accounting and guest return addresses.
+- rbo-runtime machine.rs and profiling.rs plus rbo-host-win32 gameplay_metrics.rs split five dispatch owners from other_guest_ms. Timings include locally linked callees. Stage 6 Area 4 emits RBO_HITCH and RBO_OTHER for logged slow frames from 16 ms. Top three residual samples are raw nanoseconds, not whole-frame estimates.
+- 21006070 maps to surface BltFast. rbo-render-vulkan renderer.rs and presentation.rs reuse horizontal sampling offsets and copy equal-width rows directly. RBO_BLIT logs scaled copies taking at least 2 ms, including readback time. A GPU wait can still occur.
+- Checked Python and Rust syntax, static call targets and acyclic call graph against existing generated sources, online host edit marker counts, example copy offsets and git whitespace. No build, game launch, new tools or performance measurement. Validate EX3 pacing and Rebuilt behavior, APS, x87 equivalence and lows after user testing.
+
+## Gameplay CPU and rendering work during Stage 6 Area 4
+
+- `crates/rbo-recomp/src/aot.rs` and `aot/block_dispatch.rs` use the EX3 1.12.53 lift.py direct-edge approach for 15 selected routines. Link forward branches throughout small routines and within 64-byte windows in larger ones, loop self edges, and retain function-local dispatch on other jumps. Specialize one level of calls to selected script and transform entries. Batch 32-bit register moves with a scalar partial-budget path. Retain instruction counts, guest stack, slice stops, checkpoints and x87 operations.
+- `crates/rbo-runtime/src/memory.rs` and `machine.rs` share checked page views for FOB context reads and entity traversal, reuse sort scratch across rows and share coincident sampling clocks. `profiling.rs` allocates the owner cache at initialization. `presentation.rs` groups visual queue stack reads with fallback and limits edge reads to rooms using them. These savings also apply during recovery. Existing 120 Hz debt handling already gates intermediate draws and remains in charge of pacing.
+- `crates/rbo-render-vulkan/src/frontend.rs` rejects gameplay primitives outside one common logical viewport plane after all camera, overlay and aspect transforms, before texture lookup and queuing. Retain first-draw margin initialization.
+- Checked Rust syntax with rustc AST output (rustfmt unavailable), whitespace with git diff --check and inspected prior generated routes for the 15 functions. Static checks only. No generation, compilation, gameplay tests or tool installation. Generated-code type checking, timing, x87 parity and visual acceptance pending the next user build.
+
+## Stage 6 Area 4 script dispatch
+
+- `rbo-runtime` (`memory.rs`, `machine.rs`) shares the page lookup for both FOB interpreter slots at the reviewed opcode prefixes `0x428ada` and `0x427b60`. Shared or quarantined pages retain the original checked reads. Opcode state, instruction accounting, x87 and the 120 APS scheduler are unchanged.
+- Static review only. No new game build. The installed EX3 v1.12.53 trace stops at the title screen, so a matched gameplay comparison and the impact on frame times remain pending.
+
+## Portable launcher download size
+
+- Compress the embedded changelog with gzip and check the complete tester launcher after adding session helpers. Keep the existing download limit and preserve the full changelog.
+
+## Compact launcher edition selector
+
+- Shortened the options to Base and EX3 and expanded the version label. PowerShell syntax checked.
+
+## Launcher game edition selector
+
+- Added a visual-only Base Game and Expansion 3 (EX3) selector beside the dashboard version. The selector participates in the existing resize layout and defaults to Base Game. PowerShell syntax checked.
+
+## Stage Select soft text shadow
+
+- English INFORMATION bodies use a soft offset black shadow under the outline, clipped to the body crop with extra wrap margin. The original heading is untouched. Font Lab adds a matching shadow toggle, enabled in the INFORMATION profile, and retains compatibility with older JSON presets. No game build.
+
+## Stage Select text height and shadow analysis
+
+- Match visible MS_G24 capitals at about eight texels with a 12-texel cell. The original heading is outside the localized body crop. Stage 8 source measurements confirm dark low-alpha coverage extends below and between the original Japanese lines. Shadow kept out of this size adjustment. No game build.
+
+## English text visual adjustments
+
+- Reduced the INFORMATION body from 12 to 11 texels for a closer match to the heading. The English player-bubble outline is now zero. No new game build.
+
+## English bubble and INFORMATION typography
+
+- Use MS_G12 resized to the native 10-texel bubble, 110% intensity, 1-texel reinforced black outline and zero added tracking. For INFORMATION, MS_G24 remains at 12 texels with 125% intensity, zero tracking and a reinforced 1-texel outline. Wrap before atlas X 280 and clear the full original body separately. No new game build.
+
+## Font Lab INFORMATION outline
+
+- Use MS_G24 at 12 px and a one-texel radial outline in the Stage Select INFORMATION profile. Added an optional stronger black outline and backward-compatible JSON import. Font Lab only.
+
+## Player bubble raster origin
+
+- Match the native raster origin by adding both coordinate pairs and validate the complete destination inside the original locked bubble. The old guard rejected padded origins. Verified against the generated raster and cargo check with tests. No game build.
+
+## English WIP Stage Select information
+
+- vulkan_session.rs draws English briefings only for base chips 01 through 08 during Stage Select. The copy uses MS_G24 at 12 texels, checks two source signatures and keeps the original draw binding. The body crop is X 16 through 319 and Y 136 through 198. Invalidate cached copies when source textures change or release.
+- Checked all eight body signatures and glyph layout against the local base resources. Cargo check with tests passed. No game build or visual test.
+
+## Player bubble copied text
+
+- The original 0043B820 copies catalog text into the bubble buffer before drawing. Match the complete copied CP932 string at the verified raster call instead of requiring the catalog pointer. Log the first successful MS_G24 draw. Cargo check passed. Visual verification pending.
+
+## Font Lab title reference
+
+- Set View Ranking as the default reference for Online title in tools/font_lab.html. Existing submenu and imported profile selections are preserved.
+
+## English WIP player bubble styling
+
+- Restored the Font Lab MS_G10 profile. player_dialogue.rs and title_settings.rs apply MS_G24 inside the existing player bubble surface in English WIP with stroke 1, spacing -2, width 100% and gain 115%. Require the original bubble raster caller, catalog pointer and exact text before changing pixels. No shared atlas replacement.
+- Cargo check with tests passed. No game build. Visual confirmation pending.
+
+## Tavern suffix, Font Lab and Stage Select inventory
+
+- Increased the English lobby suffix inset by six texels. Changed the English player bubble preview in tools/font_lab.html and retained its MS_G10 Japanese reference. Inventoried the INFORMATION body of 29 Stage Select chips and drafted translations in reverse-engineering/LOCALIZATION.md. No runtime Stage Select or player-bubble changes.
+
+## Tavern dialogue layout
+
+- Render English WIP tavern dialogue at 24 px with a 3 px stroke. Fit the welcome in two lines using shorter copy and pad the count confirmation suffix. Checked original glyph bounds and cargo check with tests. Visual verification pending.
+
+## English WIP tavern dialogue
+
+- Added five English dialogue translations to the existing signature-checked LOBBY.IMG copy in vulkan_session.rs. DF_SOUW5_22W1200 from the original font slots uses 22 px height, 70% width, zero added spacing, 100% intensity and a 2.5 px coverage outline. The player count suffix is shared by the original count sprites. Geometry, headings and original-language rendering remain in the existing paths.
+- Checked glyph coverage and bounds against the local original ETC.PAC. Cargo check with tests passed. No new game build. Visual verification pending.
+
+## Font Lab negative spacing
+
+- tools/font_lab.html accepts spacing from -10 to 10 px, including imported profiles. Preview bounds include overlapping glyphs and negative positions.
+
+## Font Lab italic preview
+
+- tools/font_lab.html uses fractional horizontal coverage per bitmap row before compositing the stroke. This preserves glyph advance and avoids rounding the whole row to an integer offset. No game build.
+
+## Experimental OpenGL renderer
+
+- Added OpenGL via the Windows WGL backend already present in wgpu. It shares drawing and presentation with Vulkan, reports its actual API in diagnostics, and requests GPU timestamps only when supported.
+- Added the launcher choice and launch validation. Graphics API manifest revision 3 marks compatible development and portable builds. Older artifacts remain usable with their supported APIs.
+- Offline Cargo type check and script parsing performed. Windows gameplay, compatibility across drivers and performance remain pending.
+
+## CPU graphics and Stage 6 Area 4 after 0.2.97
+
+- rbo-recomp/src/aot.rs and aot/block_dispatch.rs route ordinary intra-module jumps locally for 00446740, 0043AF10, 00447720, 00426D90, 00428AA0, 004470E0, 00445E10, 004460E0 and 00446000. These are measured source addresses, with graphics and FOB roles inferred from decoded calls. The 0043AF10 transform chain links seven registered math entries using the guest stack. Calls that suspend or leave the routine return to the outer driver. Single-instruction FOB fallthroughs link within 32-byte spans. Each linked block respects the remaining actions, stop and checkpoint.
+- rbo-runtime/src/machine.rs batches two to eight register/immediate argument pushes using one checked guest stack span, with scalar fallback on budget, stack or permission failure. Existing x87 order and 120 APS scheduling retained.
+- rbo-runtime/src/profiling.rs and rbo-host-win32/src/gameplay_metrics.rs use a lazy 4096-slot exact PC cache. RBO_FUNCTION mean_stride changes from 64 to 256. Linked work is attributed to its initiating dispatcher. Use wall times, FPS, lows and APS to compare builds. Raw sample totals and individual entry shares are not directly comparable.
+- rbo-runtime/src/files.rs and files/prefetch.rs reuse partial cached prefixes and start bounded PAC read-ahead after a 16-byte or larger header read on a miss outside rollback tracking.
+- Checked Rust syntax, whitespace, 621 prior generated blocks across nine modules, and seven call targets. Synthetic models checked stack order and boundary accounting. Added Rust regression cases for stack ordering, short budgets and owner cache collisions. Compilation, Rust test execution, x87 equivalence and gameplay results pending. No tools installed.
+
+## Per-area CPU attribution and gameplay pacing
+
+- rbo-recomp/src/aot.rs and init_runner.rs.txt supply exact dispatch PC to generated function ownership. Added 26 same-module forward edges in 00428AA0 (FOB context setup and operand branches). Each follows decoded Flow and link_block guards. Calls and indirect targets stay in dispatch.
+- rbo-runtime/src/machine.rs, profiling.rs and lib.rs sample outer guest dispatches at a randomized mean stride of 64 with frame diagnostics. Count the gated gameplay update from 00436010 to its return at 00439533 inclusive of host waits. CMP supersedes XOR flags in the fused FOB prefix. 0043BEAE walks up to 64 links per checked batch within the existing slice and instruction budgets. No change to the x87 routines or the 120 APS gate.
+- rbo-host-win32/src/gameplay_metrics.rs and callback_probe.rs emit RBO_FUNCTION at session end per stage/area, ranked by sampled nanoseconds (top 30). samples counts sampled dispatches, not whole calls. other_pct uses all unclassified samples including those below rank 30. estimated_other_ms apportions RBO_ENTRY other_guest_ms using that share. RBO_UPDATE measures wall time per logic update. RBO_SERVICE splits other services by PC and recognized request. RBO_WORK joins slow frames by total_updates and gives individual update durations, script operations, walked nodes, live slot visits, visible records and indexed draws. These are activity proxies, not unique sprite or effect identities. Cap gameplay yield deferral at three slices or 100 microseconds between handoffs, preserving focus and deadline checks.
+- rbo-runtime/src/files.rs and files/prefetch.rs start bounded look-ahead on loose IMG opens outside rollback and reuse windows across seeks. rbo-host-win32/src/vulkan_session.rs warms four color conversion tables on a worker. Packed images use streaming reads. No speculative GPU resource creation.
+- Checked all 26 forward destinations against local generated blocks, syntax via AST parsing, and whitespace. No build or gameplay run. Pending on-device comparison of profile overhead, CPU time, audio continuity, APS, slow frames and FPS lows in 1-1 and 6-4. No tool installation.
+
+
+## Gameplay CPU dispatch and Stage 6 Area 4 hitches
+
+- aot.rs links 60 forward jumps in stage_gameplay dependency 0044ace0 through the existing budget and checkpoint guard. Inputs and effects remain the decoded register, flag and memory operations. Semantic role unconfirmed. Calls and backward jumps still return to dispatch.
+- profiling.rs, machine.rs and gameplay_metrics.rs split sampled linked entry times by PC range after the existing six graphics slots. RBO_HITCH joins Stage 6 Area 4 frames of at least 50 ms by total_updates. Laptop v0.2.965 had 214 such frames averaging 8.22 updates.
+- Verified forward destinations against local generated blocks and checked whitespace. Build, differential execution and gameplay measurements pending.
+
 ## Standalone launcher and existing Portable folders
 
 - Prefer a compatible Portable beside the installer over a remembered destination and load its settings. Manual launches offer Play and, for older versions, Update without starting a build. Explicit update targets retain priority.
@@ -275,8 +454,8 @@
 
 - Archived v0.2.949 Stage 1 Area 1 measured 147.15 FPS average,
   58.08 FPS 1% low, and 119.92 APS average. The longer v0.2.931
-  Stage 8 Areas 1–5 sample measured 128.02–154.78 FPS average and
-  70.90–97.83 FPS 1% low.
+  Stage 8 Areas 1â€“5 sample measured 128.02â€“154.78 FPS average and
+  70.90â€“97.83 FPS 1% low.
 - Avoid redundant Vulkan pipeline and viewport changes within a
   render pass and bind the packed vertex buffer once per pass.
   Original draw ranges, order, and render state remain in use.
@@ -337,8 +516,8 @@
 - Enable resizing from the launcher frame. Scale and lay out the artwork,
   actions, folders, news, and progress cards within the available client
   area. Center the layout on very wide displays.
-- Validated launcher initialization and control bounds at 820×640 and
-  1600×940 without opening a window.
+- Validated launcher initialization and control bounds at 820Ã—640 and
+  1600Ã—940 without opening a window.
 
 ## Unlabeled Windows installers and update actions
 
@@ -459,9 +638,9 @@
 - Passed targeted runtime and renderer tests. The in-game reveal, seam
   continuity and scale need visual validation. No game build was generated.
 
-## Ranking bands and Stage 2–3 widescreen edges
+## Ranking bands and Stage 2â€“3 widescreen edges
 
-- The two 640×48 ranking bands come from the loop at `452490` and
+- The two 640Ã—48 ranking bands come from the loop at `452490` and
   share queue return address `4525FD`. Corrected the previous attribution
   to `452728` and `4527DD`, which widened the ranking heading and logo.
 - Applied the source scenery extension used in Stage 1 to the sand on the
@@ -494,11 +673,11 @@
 - Update Github Repo pushes source and documentation to `D4rkFl4sh/RBO-Rebuilt` without packaging game files.
 - Portables created or refreshed by the Builder check the same public Releases channel as standalone releases. New packages use anonymous update checks.
 
-The linked archive contains entries 1–273 covering the reference audit, translation experiments, host services, startup, title, controls and early Start Game investigations through December 1, 2026. Entries from December 10 onward follow in full.
+The linked archive contains entries 1â€“273 covering the reference audit, translation experiments, host services, startup, title, controls and early Start Game investigations through December 1, 2026. Entries from December 10 onward follow in full.
 
 [Full historical record in the private archive](https://github.com/D4rkFl4sh/RBO-Native/blob/820509c73d3522c7b4dfa772b8b2d831d3031a99/docs/development/CHANGELOG.md)
 
-## 2026-12-10 — 274: Avoid constructing an x87 error on successful reads
+## 2026-12-10 â€” 274: Avoid constructing an x87 error on successful reads
 
 - Updated `X87State::top_bits` in `crates/rbo-runtime/src/x87.rs` to construct
   the existing empty-stack error only on failure. Successful reads return the
@@ -508,7 +687,7 @@ The linked archive contains entries 1–273 covering the reference audit, transl
   existing selected runtime. No build or gameplay run was performed.
 - The APS impact remains to be measured after updating the developer build.
 
-## 2026-12-10 — 275: Capture individual gameplay frame intervals
+## 2026-12-10 â€” 275: Capture individual gameplay frame intervals
 
 - Added an opt-in, Stage 8 Area 2 frame trace to the Windows gameplay metrics
   and enabled it in the developer runner when logging is enabled. Each
@@ -523,7 +702,7 @@ The linked archive contains entries 1–273 covering the reference audit, transl
   Verification used the project's existing formatter. The game was not built
   or run. The next developer build requires a gameplay capture for validation.
 
-## 2026-12-10 — 276: Write live diagnostics on a background thread
+## 2026-12-10 â€” 276: Write live diagnostics on a background thread
 
 - Added `rbo-diagnostics` and connected the live session's FPS, APS, area,
   frame, AOT, memory, prefetch, and Vulkan telemetry to its FIFO queue.
@@ -539,7 +718,7 @@ The linked archive contains entries 1–273 covering the reference audit, transl
   interrupt output. The impact on the Stage 8 Area 2 APS 1% low is pending
   a developer build and a comparable combat run.
 
-## 2026-12-10 — 277: Reuse checked output spans for x87 matrices
+## 2026-12-10 â€” 277: Reuse checked output spans for x87 matrices
 
 - The Stage 8 Area 2 trace showed translated guest work in seven of eleven
   sampled stacks within the slowest combat intervals, including the scratch
@@ -558,7 +737,7 @@ The linked archive contains entries 1–273 covering the reference audit, transl
 - No game build or live APS measurement was produced. Stage 8 Area 2 will be
   measured after the user updates the developer build.
 
-## 2026-12-10 — 278: Avoid copying x87 stack for a vertex transform
+## 2026-12-10 â€” 278: Avoid copying x87 stack for a vertex transform
 
 - Stage 8 Area 2 had six guest-dispatch stacks among ten samples in the
   slowest combat frames. Four samples included guest memory work. The
@@ -568,14 +747,14 @@ The linked archive contains entries 1–273 covering the reference audit, transl
   preserve only status for a possible scalar fallback, and store three
   results directly into the already checked destination. Kept the original
   operations, order, and extended-precision depth comparison.
-- The vertex kernel median improved by 1.3–2.0% across two alternating
+- The vertex kernel median improved by 1.3â€“2.0% across two alternating
   synthetic runs. Output and status matched. General memory fast paths and
   an alternative two-row batch were discarded after mixed-case regressions.
   The runtime suite passed 161 tests, with one existing ignored test.
 - No game build. The selected executable hash remained unchanged.
   A new gameplay capture will measure the effect against 53.54 APS 1% low.
 
-## 2026-12-10 — 279: Prepare Windows source and signed local update staging
+## 2026-12-10 â€” 279: Prepare Windows source and signed local update staging
 
 - Rewrote the English README with status bars, goals, FAQ, and issue guidance.
   Added a bug template, root changelog, private GitHub audit and update design,
@@ -704,13 +883,13 @@ The linked archive contains entries 1–273 covering the reference audit, transl
 
 ## 2026-12-11 - 296: Shared projection offsets in the Stage 6 Area 4 hotspot
 
-- In 0.1.26 run menu-20261211-140734-6e1c43ac, lines 778–812, the slow 10.012 s interval averaged 57.828 FPS and 96.380 APS with 37.517 at the 1% low for both. Ordered dot attempts rose from 26.711M to 47.940M across nearby CPU reports. Draw requests rose from 156,856 to 277,464 and measured Vulkan CPU encode/submit from 153.041 to 172.399 ms across nearby renderer reports. 0040F825 was the largest sampled AOT block, followed by 00410590, 004101D0 and 0040F7B5. Report windows are not perfectly aligned and give no GPU execution times.
+- In 0.1.26 run menu-20261211-140734-6e1c43ac, lines 778â€“812, the slow 10.012 s interval averaged 57.828 FPS and 96.380 APS with 37.517 at the 1% low for both. Ordered dot attempts rose from 26.711M to 47.940M across nearby CPU reports. Draw requests rose from 156,856 to 277,464 and measured Vulkan CPU encode/submit from 153.041 to 172.399 ms across nearby renderer reports. 0040F825 was the largest sampled AOT block, followed by 00410590, 004101D0 and 0040F7B5. Report windows are not perfectly aligned and give no GPU execution times.
 - Group 0040F866 and 0040F889 within the reviewed 0040F825 block. In crates/rbo-recomp/src/aot.rs, retain the original depth pop, loop branch and signature-checked fallback. In crates/rbo-runtime/src/machine.rs and x87.rs and crates/rbo-numeric-x87/src/lib.rs, validate disjoint writes, read the translation words together and share one loaded origin and one x87 setup. Keep order, rounding per axis, sticky exceptions, guest counters and the scalar alias and error behavior. Discarded the alternative matrix product kernel after it benchmarked slower.
 - In crates/rbo-runtime/src/projection_stress.rs, compare individual and paired stores across 240 cases with varying x87 modes and seven fallback cases. 206 tests passed, 11 ignored. bench_paired_offsets reported 142.38 vs 61.21 ns per vertex on this PC, 13 alternating measured trials of 50,000 vertices per path. Validated the AOT layout against the existing generated block. No game build, and the selected game executable hash is unchanged. Gameplay FPS/APS gains are unmeasured.
 
 ## 2026-12-11 - 297: Reuse live frame record lookups in the Stage 6 slowdown
 
-- In 0.1.27 run menu-20261211-142806-87872cc4, lines 826–868, the low interval averaged 58.216 FPS and 93.665 APS with 39.219 APS at the 1% low. The nearby AOT sample ranked frame record head 0045CAB6 first, followed by projection 0040F825 and affine matrix 00410590. The neighboring recovery reported 25.731M ordered dot attempts and 112,059 source draw requests, compared with 34.883M and 262,284 near the low. CPU Vulkan encode/submit was 179.624 ms in the low report versus 159.861 ms in the recovery. Report windows are independent and include no GPU execution timings.
+- In 0.1.27 run menu-20261211-142806-87872cc4, lines 826â€“868, the low interval averaged 58.216 FPS and 93.665 APS with 39.219 APS at the 1% low. The nearby AOT sample ranked frame record head 0045CAB6 first, followed by projection 0040F825 and affine matrix 00410590. The neighboring recovery reported 25.731M ordered dot attempts and 112,059 source draw requests, compared with 34.883M and 262,284 near the low. CPU Vulkan encode/submit was 179.624 ms in the low report versus 159.861 ms in the recovery. Report windows are independent and include no GPU execution timings.
 - In crates/rbo-runtime/src/machine.rs and crates/rbo-recomp/src/aot.rs, reuse the lookup of the first live record across the reviewed 0045CAB6/0045CAC9 blocks and reuse later live slot lookups. Keep ordered callbacks, guest flags, instruction counts, fallback and empty-slot scans. Guard the first branch with the exact existing block bytes and retain the complete scalar lowering.
 - In crates/rbo-runtime/src/projection_stress.rs, compare registers, flags, PCs and steps for live slots and check empty, budget and invalid-memory fallback. 208 tests passed, 12 ignored. Five independent release benchmark runs, each with 11 alternating measured trials of 100,000 record heads per path, yielded medians of 44.96 and 16.41 ns per first live record. The benchmark includes the lookup and branch, without executing the callback. No game build produced. Retest actual FPS and APS after recompiling.
 
@@ -742,326 +921,326 @@ The linked archive contains entries 1–273 covering the reference audit, transl
 - scripts/github_testing.ps1 fetches the UI from the same pinned revision, uses the existing verifier and trust key, enforces the launcher sequence and updates the script and inventory. No launcher EXE, game assets or saves are transferred. scripts/enable_portable_launcher_updates.ps1 migrates existing enrolled clients once using two small scripts.
 - tests/test_github_channel.ps1 and the local feed test passed two signed publications and installations, retained saves and verified the new UI inventory hash. Exercised the migration twice against a synthetic installed Portable. No remote publication, release or new game build.
 
-## 2026-12-11 — On-demand guest memory growth
+## 2026-12-11 â€” On-demand guest memory growth
 
 - Raised the guest memory mapping limit from 128 MiB to 2 GiB. The x86 allocator keeps its initial 64 MiB arena and maps additional arenas on demand while preserving freed-block quarantine and reuse.
 - Updated `crates/rbo-runtime/src/machine.rs` and `crates/rbo-runtime/src/memory.rs`. The runtime suite passed with 182 tests and 13 ignored. The heap regression test covers growth, release, reuse and rejection of a request beyond the budget.
 - Gameplay near the limit and host process RAM usage remain unmeasured. The runtime change will take effect with the next game build.
 
-## 2026-12-11 — Graphics image budget
+## 2026-12-11 â€” Graphics image budget
 
 - Added a 512 MiB image allocation budget to Vulkan and Direct3D 11 in the renderer. The check covers tracked textures, color and depth targets, and presentation images before creation.
 - Renderer cargo check passed. Driver allocations and physical VRAM residency remain outside this budget. Gameplay at the limit remains untested.
 
-## 2026-12-11 — Versioned log folders
+## 2026-12-11 â€” Versioned log folders
 
 - Added the installed core version to new developer and portable session folder names in the two runners and their shared session helper.
 - Verified PowerShell syntax and sample folder names for both runners, missing versions, and unsafe characters. No game run was needed for this check.
 
-## 2026-12-11 — Stage 6 projection and stage initialization timing
+## 2026-12-11 â€” Stage 6 projection and stage initialization timing
 
 - Reviewed the Stage 6 Area 4 interval with a 39.452 APS 1% low and the overlapping AOT samples. Moved the source projection depth pop into the checked paired x87 path and reused the validated record base during the initialization-heavy record scan in the runtime.
 - Added per-initialization file, graphics, audio, other service and outside-service timings to the Win32 session metrics. Those buckets describe host service wall time and the remaining initialization interval.
 - Runtime and Win32 library tests passed. The release fixture compared 500.26 ns scalar with 96.65 ns for paired source projection on this machine. This comparison does not measure the gain over the previous build or identify the slowest full-stage initialization subphase. No game build was created.
 
-## 2026-12-11 — Process and graphics budgets
+## 2026-12-11 â€” Process and graphics budgets
 
 - Added a 6 GiB private commit limit for interactive Windows game sessions using a process memory job limit. The process budget module logs whether Windows accepted it and preserves startup when an enclosing job prevents assignment. The x86 guest mapping budget remains 2 GiB.
 - Increased the Vulkan and Direct3D 11 tracked image budget to 1 GiB. Added process peak commit and working-set fields and a memory sample at gameplay initialization completion.
 - The historical 3.52 GiB observation came from a Direct3D 11 session. The available counters cannot attribute the temporary allocation, so no speculative fix was applied. Win32 library tests passed (108 passed, 1 ignored). The job limit and historical spike remain unverified in live gameplay. No game build was generated.
 
-## 2026-12-11 — Restore lower memory budgets
+## 2026-12-11 â€” Restore lower memory budgets
 
 - Set the interactive Windows process commit limit to 2 GiB in process_budget.rs and the shared Vulkan and Direct3D 11 image budget to 512 MiB in the renderer crate.
 - Host and renderer cargo check passed. No gameplay build or simulation changes were made.
 
-## 2026-12-11 — Parallel host texture decoding and Vulkan frame preparation
+## 2026-12-11 â€” Parallel host texture decoding and Vulkan frame preparation
 
 - Split large host RGB-to-RGBA texture conversions into independent row ranges for Vulkan and Direct3D 11. This applies to upload preparation in vulkan_session.rs and keeps the guest resource decoder untouched.
 - Overlapped large Vulkan vertex packing with pipeline and uniform preparation in renderer.rs. Both stages preserve the command order, and device submissions stay on the render thread. The worker is optional and the serial path handles small workloads or a failed thread start.
 - Host and renderer library tests passed (152 passed, 1 ignored), including a padded, odd-sized texture and a large ordered batch. No gameplay executable was built and the frame-time and APS impact remain unmeasured.
 
-## 2026-12-11 — Stage 6 Area 4 frame pacing follow-up
+## 2026-12-11 â€” Stage 6 Area 4 frame pacing follow-up
 
 - The lowest ten-second slice of the 0.1.291 session reached 34.444 APS at the 1% low. The overlapping profile showed more source draws and recurring AOT projection and transform blocks. The log did not count render worker launches or identify per-frame wait sites.
 - Restored single-pass Vulkan frame preparation in renderer.rs to avoid thread startup and a pre-scan during gameplay. Preserved parallel texture conversion used during stage loading.
 - In machine.rs, propagated just the carry flag from the projection loop pointer increment because the following DEC replaces its other arithmetic flags. Extended the existing QPC frame trace to Stage 6 Area 4 in gameplay_metrics.rs.
 - Runtime, Win32 and renderer tests passed, and gameplay metrics passed again after the trace selector change. No gameplay build was made. Load and frame-pacing changes still need a repeated run.
 
-## 2026-12-11 — Tester shutdown and Direct3D 11 memory diagnosis
+## 2026-12-11 â€” Tester shutdown and Direct3D 11 memory diagnosis
 
 - Routed live power broadcasts to the native window procedure in callback_probe.rs. The existing live registered-message fallback covers Mambo's C16F in current source.
 - In threads.rs, retain native handles until worker exit even after guest handle closure, make worker waits interruptible, and join workers during shutdown before cleaning up audio and taking exclusive ownership of the VM. Added a regression test for a blocked worker whose guest handle was already closed.
-- Reviewed Añaña's Stage 5 Direct3D 11 session. The large private commit samples recur around scene initialization. Added DXGI local/nonlocal usage and budget plus process and renderer memory samples on the first successful presentation of a loaded scene. Historical measurements do not identify the allocation source.
+- Reviewed AÃ±aÃ±a's Stage 5 Direct3D 11 session. The large private commit samples recur around scene initialization. Added DXGI local/nonlocal usage and budget plus process and renderer memory samples on the first successful presentation of a loaded scene. Historical measurements do not identify the allocation source.
 - Win32 and renderer library tests passed (153 passed, 1 ignored). Live reproduction on testers' machines remains pending. No game build was generated.
 
-## 2026-12-11 — Tester Git discovery
+## 2026-12-11 â€” Tester Git discovery
 
 - Updated github_testing.ps1 to find Git for Windows in registered and standard install paths as well as PATH and the existing bundled fallback. The private SSH update channel still requires Git on the client.
 - Verified script syntax and local Git discovery. No portable build or channel publication was performed.
 
-## 2026-12-11 — Portable GitHub update client
+## 2026-12-11 â€” Portable GitHub update client
 
 - Package Git and its license under Updater/Git for GitHub-enrolled portables. The packager accepts an extracted MinGit distribution through RBO_PORTABLE_GIT_ROOT.
 - Prefer the bundled client in the private SSH updater and preserve signed patch validation. Updated the portable readme and tester dialog.
 - With Git removed from PATH, a temporary portable fixture selected its bundled client and initialized a bare repository. Existing portable copies need the new updater files once. No releases or repository access changes were made.
 
-## 2026-12-11 — Desktop Builder Git discovery
+## 2026-12-11 â€” Desktop Builder Git discovery
 
 - Resolve Git through the Builder PowerShell environment and pass the distribution root to build_portable.py. This avoids relying on Python to enumerate WindowsApps from the desktop Builder process.
 - Created and verified the 0.1.292 Portable with Git absent from PATH, using the selected game build. Character export was skipped. No release was published.
 
-## 2026-12-11 — Developer Portable update Git
+## 2026-12-11 â€” Developer Portable update Git
 
 - Developer Portable publishing now resolves Git from the verified Portable and scopes its environment changes to publication. Tester SSH keys and patch verification remain unchanged.
 - Updated and verified the local 0.1.292 Portable without Git in PATH. Exercised the publishing preflight with the push stubbed out. No release was created and no files were pushed.
 
-## 2026-12-11 — Builder action for an existing Portable
+## 2026-12-11 â€” Builder action for an existing Portable
 
 - When Create Portable build is selected for an existing package, rbo_builder.ps1 switches to Update Portable build and asks for a second click before starting publication. builder_job.ps1 also rejects the conflicting mode with a direct message before running the packager.
 - Refreshed and verified the local 0.1.293 Portable using the selected build. Verified 471 package files and unchanged UserData hashes. Archived both update bases locally. No publication was performed.
 
-### 2026-12-11 — Separate portable tester SSH identity
+### 2026-12-11 â€” Separate portable tester SSH identity
 - scripts/build_portable.py validates an optional ignored .updates/testing/shared_ed25519 against the designated tester public key before packaging. Keep this key read-only and restricted to the updates repository. Anyone holding the package can extract it. Revocation affects every shared copy.
 - scripts/github_testing.ps1 and scripts/tester_dialog.ps1 use an ACL-protected local copy separate from the developer and per-device identities. Legacy packages retain enrollment.
 - Checked mismatch rejection, synthetic matching key validation and two local identity loads with a disposable Ed25519 pair. The requested private counterpart was unavailable. No live GitHub authentication, packaging or publication.
 
-### 2026-12-11 — One-click GitHub updates
+### 2026-12-11 â€” One-click GitHub updates
 - scripts/tester_dialog.ps1 starts the existing async update on opening, with retry and no SSH key UI. scripts/github_testing.ps1 uses provisioned or existing identities only. scripts/build_portable.py updates package instructions.
 - Parsed both scripts and refreshed local Portable 0.1.2931 with the same runtime. Verification passed for 471 files. Shared private key still absent. No publication or visual test.
 
-### 2026-12-11 — GitHub updater status visibility
+### 2026-12-11 â€” GitHub updater status visibility
 - scripts/tester_dialog.ps1 separates the heading and status by 10 logical pixels to prevent clipping. The retry button remains below the status.
 - Parsed the script, refreshed and verified the local Portable and compared script hashes. Visual confirmation remains manual.
 
-### 2026-12-11 — Require shared tester enrollment
+### 2026-12-11 â€” Require shared tester enrollment
 - scripts/builder_job.ps1 checks the GitHub channel and shared key before portable jobs. scripts/build_portable.py rejects missing shared credentials for GitHub packages. Development-only jobs are unaffected.
 - Checked PowerShell syntax and Python missing-key rejection. No builds or publication. The developer must provision the tester private counterpart once.
 
-### 2026-12-11 — Confirm before downloading updates
+### 2026-12-11 â€” Confirm before downloading updates
 - scripts/github_testing.ps1 fetches metadata using a partial Git fetch. scripts/tester_update.ps1 checks the signed version and waits for consent. scripts/tester_dialog.ps1 prompts and reports check/download failures.
 - Parsed scripts, checked numeric version order and cancellation, verified live signed GitHub metadata for 0.1.2931 with installation declined. No build, installation or visual test.
 
-### 2026-12-11 — New shared tester identity
+### 2026-12-11 â€” New shared tester identity
 - Generated a dedicated Ed25519 pair under ignored .updates/testing and updated the public key pins in scripts/build_portable.py and scripts/github_testing.ps1. Developer credentials unchanged.
 - Verified Builder key matching, PowerShell parsing and Git exclusions. Read-only registration on the updates repository is pending. No build or publication.
 
-### 2026-12-11 — Private updater migration from Builder
+### 2026-12-11 â€” Private updater migration from Builder
 - scripts/rbo_builder.ps1 and scripts/builder_job.ps1 add Create Updater Patch, isolated from game builds and publication. scripts/create_updater_patch.py packages current updater scripts, existing updater executable, shared tester identity, channel policy and public verification key. Optional Git comes from the inventoried developer Portable.
 - scripts/install_updater_patch.ps1 validates hashes and base, takes the session lock and updates only updater and launcher files plus their inventory with rollback. Extract separately and run Actualizar-Launcher.cmd with the launcher closed. Keep the ZIP and extracted directory private.
 - Builder dependency and syntax checks passed. Synthetic migration rejected a missing Git runtime and passed two installs preserving a mock save and version. No actual ZIP, build, publication, UI run or migration of a real Portable.
 
-### 2026-12-11 — View Ranking persistence and diagnostics
+### 2026-12-11 â€” View Ranking persistence and diagnostics
 - scripts/run_current_test.ps1 and scripts/ranking_profile.ps1 recover the latest normally completed base ranking on first use, then persist an independent development profile on clean exits only. Validate size and header, skip identical snapshots and retain a previous copy. No automatic merging or transfer to testers.
 - crates/rbo-host-win32/src/ranking.rs avoids rewriting unchanged rankings and syncs a sibling temporary file before replacement. Added a regression test for read-only close and blocked staging. session_metrics.rs labels scene 3 as view_ranking.
 - Verified recovery from 0.1.291 with a temporary profile, unchanged timestamp, incomplete seed rejection and SHA-256 equality. Historical faults 00451440 and 00452010 already have source intervals in the current title-frame profile. No build or game run. Rust tests, navigation, record replay and return to title still require validation.
 
-### 2026-12-11 — View Ranking / Character Stats portrait lookup
+### 2026-12-11 â€” View Ranking / Character Stats portrait lookup
 - Both 0.1.295 sessions entered scene 10. The 21:09 run stopped at wsprintfA caller 0044EE6A with swordman_m. The 21:10 run returned to title and exited normally. Corrected the scene label in session_metrics.rs.
 - services.rs recognizes the exact portrait template with bounded input, destination and overlap checks. Added regression coverage for all 14 original names, output length, terminator, cdecl and invalid inputs.
 - Compared the logged template and all names against the original table read-only. Rust parsing and diff checks passed. No build, compiled tests or live validation.
 
-### 2026-12-11 — View Ranking top replay and preview
+### 2026-12-11 â€” View Ranking top replay and preview
 - The 0.1.296 failure at 0042350D came from 004308F0 via 00433B60. The next export calls 00434980 for TARankingTop.sim. Reviewed SaveData references and the original writers read-only. AreaRecordTime and SystemData write calls are in general shutdown, outside this export.
 - crates/rbo-runtime/src/replay_saves.rs accepts exactly TARankingTop.sav and TARankingTop.sim through the existing bounded local replay service. Added CreateFileA contract tests in services.rs and a local round-trip test in crates/rbo-host-win32/src/replay_saves.rs.
 - scripts/replay_profile.py and character_profile.py preserve both verified revisions under a separate index. run_current_test.ps1 skips publishing the pair after abnormal exit. portable_runner.ps1 backs up the preview alongside the existing save under UserData.
 - Temporary profile CLI tests with copied replay data passed restore, replacement, missing preview, interrupted session, corruption and isolation from numbered slot exports. PowerShell and Rust parsing and diff checks passed. No builds, Rust test execution, portable refresh or gameplay validation.
 
-### 2026-12-12 — Loading work and ranking replay measurements
+### 2026-12-12 â€” Loading work and ranking replay measurements
 - Baseline 0.1.297 Vulkan 1280x960: normal exit, both top files matched the profile by SHA-256. Two replay launches returned to View Ranking. Title to tavern took 4804.634 ms (2877.617 graphics services), stage select to Stage 1 took 6220.291 ms (4831.861 graphics services). A 1457.734 ms tavern presentation gap has no confirmed UI action. Ranking replay launches averaged 6173.916 ms. Stage 1 area 4 low APS was 55.238, worst full window 47.091.
 - vulkan_session.rs delays empty texture uploads until needed, specializes the six reviewed formats and reuses CPU pixel storage. renderer.rs reuses matching Vulkan images only with exclusive ownership. memory.rs initializes mapped data before zeroing the tail. No gameplay or original asset changes.
 - callback_probe.rs and session_metrics.rs add texture service timing for initialization and tavern gaps. aot.rs observes the checked 00439756 ranking call. Separate ranking-origin replays from normal area samples, and add bounded Stage 1 area 4 traces in gameplay_metrics.rs. summarize_performance.py and tests/unit/test_performance_summary.py include initialization, texture timings and slowest full intervals.
 - Nine Python summary tests passed. Reprocessed the baseline in memory with zero invalid records. Independent formula checks covered all 16-bit values and 32-bit channel sweeps. Rust syntax checked only. No build, live performance claim or visual validation.
 
-### 2026-12-12 — Stage 1 loading and projection follow-up
+### 2026-12-12 â€” Stage 1 loading and projection follow-up
 - Compared two Vulkan 1280x960 sessions labeled 0.1.297 (executable SHA-256 prefixes 17725e1c and f042ff06). Title to tavern 4804.634 to 2714.705 ms, tavern to stage select 63.425 to 39.582 ms, stage select to gameplay 6220.291 to 2658.319 ms. The separate tavern stall (1457.734 to 596.738 ms) cannot be assigned to a particular character action.
 - Area 4 low FPS/APS 50.373/55.238 to 47.746/72.033 over different durations. The worst current full window had 37 single-update frames of 601 and sampled blocks including 0040F825 and 00410590. Only the latest run has frame traces here. These samples do not isolate a single cause.
 - crates/rbo-host-win32/src/vulkan_session.rs coalesces consecutive pre-residency texture edits until surface switch, scene boundary or first bind. Preserve each validated CPU shadow, immediate resident updates and 2048x1024 recognition. Extended the lock test for repeated edits and release. crates/rbo-numeric-x87/src/lib.rs avoids clearing unused temporary x87 save storage in paired projections, offsets and matrix rows. Save/restore and arithmetic instructions unchanged.
 - Nine Python performance summary tests passed and rustfmt parsed both files. No build, Rust test execution or game launch. Repeat the same route to measure the new changes and check textures and first-frame pacing.
 
-### 2026-12-12 — Texture shadow indexing and keyboard scan
+### 2026-12-12 â€” Texture shadow indexing and keyboard scan
 - Compared Vulkan 1280x960 runs 0.1.297 (f042ff06) and 0.1.298 (07bf6228). Title to tavern 2714.705 to 2150.420 ms, internal tavern presentation gap 596.738 to 436.437 ms, tavern to stage select 39.582 to 39.392 ms, stage select to Stage 1 2658.319 to 2080.080 ms. The internal gap does not identify the character action.
 - Area 4 low FPS/APS 47.746/72.033 to 48.501/79.266. Single-update frames 47/5137 to 22/3631. Areas 1-3 regressed in both lows. Worst full Area 4 window 61.033 low APS. Sampled 00437162 is a repeated input scan, not proof of the sole cause.
 - crates/rbo-runtime/src/memory.rs inserts into sorted mappings, looks up the texture shadow by binary search and rebuilds only the affected page index suffix for its lifetime. Added full-index equivalence tests. crates/rbo-runtime/src/machine.rs borrows the checked keyboard state span only within one inactive scan with a per-key fallback. Added pressed-key and fragmented table coverage.
 - Nine Python summary tests passed. Independent randomized indexing model matched full reconstruction for 4000 operations. Both Rust files parsed with rustfmt. Rust tests and actual timing remain pending. No build or game launch. Repeat the same route with logging enabled.
 
-### 2026-12-12 — Stage 1 texture verification and matrix guards
+### 2026-12-12 â€” Stage 1 texture verification and matrix guards
 - Compared Vulkan 1280x960 0.1.298 (07bf6228) with 0.1.2981 (4f7d741d, normal exit). Title to tavern 2150.420 to 2210.868 ms, tavern gap 436.437 to 415.580 ms, tavern to stage select 39.392 to 45.284 ms, Stage 1 load 2080.080 to 1968.177 ms. Tavern graphics work fell but file services and time outside services rose.
 - Area 4 low FPS/APS 48.501/79.266 to 47.091/61.136. Single-update frames 22/3631 to 62/3501, with 57 in the fourth 600-frame window. The worst interval reached 51.878 low APS. Nearby CPU samples include 00410590 and 004101D0. Sampling does not establish the cause of the regression.
 - crates/rbo-runtime/src/memory.rs and services.rs plus crates/rbo-host-win32/src/vulkan_session.rs share the computed SHA-256 for a live texture lock. Invalidate on mutable spans, bulk writes, mapping and removal. Keep length, readback and digest checks. Added mutation and remapping tests. crates/rbo-numeric-x87/src/lib.rs reduces matrix operand and index checks without reordering numeric operations. Added guard tests.
 - Nine Python summary tests passed. Independent checks covered 65536 index pairs and 1536 operand boundary cases. Rust syntax and diff checks passed. No compilation, Rust test execution or game launch. Measure next run for load duration and combat pacing, including possible write-path overhead.
 
-### 2026-12-12 — Laptop Stage 1 profiling and legacy portable log names
+### 2026-12-12 â€” Laptop Stage 1 profiling and legacy portable log names
 - Laptop-tester 01:22:30 and 01:26:53 used the same 0.1.2982 runtime (8f02dd8e), settings and D3D11 1280x960, both normal exits. Stage 1 took 6072.578/6377.936 ms; outside measured services 5605.764/5968.877 ms. Area 4 low FPS/APS 35.317/35.592 and 31.175/31.254. Desktop reference 0.1.2981 Vulkan differs in hardware, version and backend. The laptop has no per-frame trace for this fight.
 - Repeated slow intervals put 00410590, 00410430 and 004101D0 among the leading sampled blocks. crates/rbo-runtime/src/machine.rs shares the checked affine input path, skips decoding padding and reduces plan guards. Inlined plan handling through crates/rbo-runtime/src/x87.rs and crates/rbo-numeric-x87/src/lib.rs to expose fixed operands to the compiler. Numeric order unchanged.
 - scripts/build_portable.py includes a compatibility hook in the portable UI for older runners that still emit unversioned run folders. Uses the current session manifest version and updates last-result.path on exit. No installed files changed.
 - Parsed the generated UI and exercised its isolated helper under Windows PowerShell on synthetic data (old-session guard, version insertion, pointer, idempotence). Nine Python summary tests, 256 operand indices and 1000 padding comparisons passed. Rust syntax and diff checks passed. No build, publication or game launch. Repeat on the same laptop to measure impact.
 
-### 2026-12-12 — Separate Stage 1 initialization from gameplay profiling
+### 2026-12-12 â€” Separate Stage 1 initialization from gameplay profiling
 - Laptop-tester 0.1.2982 runs 01:22 and 01:26 left 5605.764/5968.877 ms outside timed services. Request construction computes SHA-256 before suspension for 9181 texture unlocks per run. The rolling ten-second samples include 00412531 but overlap other scenes and exclude request construction. Neither cost can be assigned an exact share retroactively.
 - crates/rbo-runtime/src/memory.rs reuses SHA-256 chaining state only after exact comparison of consecutive 8 KiB blocks, retaining up to 512 KiB of previous pixels plus state. Added whole-digest equivalence cases. machine.rs reads the validated 00412531 frame once and keeps source channel tables, aliases, permissions and the scalar tail intact.
 - crates/rbo-runtime/src/profiling.rs, machine.rs and crates/rbo-host-win32/src/callback_probe.rs add init_blocks, init_sha256 and init_driver scoped to the outer INIT/INITIALIZED checkpoints. Hash time is included in execution, not additive. Yields are timed separately. Counts and sampled block durations are diagnostic, not exclusive elapsed time.
 - Independent models matched 960 full SHA-256 references and 1000 stack layouts. Nine Python summary tests, Rust parsing and diff checks passed. No build, Rust test execution or game launch. Compare next laptop log for actual prefix reuse, hashing cost, execution and yield times, and any timing overhead.
 
-### 2026-12-12 — Laptop 0.1.2983 package and Stage 1 pixel conversion
+### 2026-12-12 â€” Laptop 0.1.2983 package and Stage 1 pixel conversion
 - All three D3D11 1280x960 sessions had the same 8f02dd8e runtime as 0.1.2982. The 01:44 portable job used the 01:18 development selection. No isolated init profiles were available. Stage 1 loads were 5726.817, 5753.860, 6745.734 and 6997.660 ms (last log has two). The unclassified portion was 93.89% of total initialization. Nearby rolling samples repeatedly show 00412531, without isolating its share.
 - crates/rbo-runtime/src/channel_table.rs batches the checked scalar pixel argument stores and final table lookup/store. crates/rbo-recomp/src/aot.rs emits the two paths under reviewed byte checks, retaining the original call and scalar fallback. Added tests for registers, stack, branch, pixel output and budget. scripts/rbo_builder.ps1 clarifies that portable updates use the selected executable.
 - Rust and PowerShell parsing, diff checks and nine Python summary tests passed. Independent checks matched 5000 randomized argument and pixel cases and the generated block instruction counts. No build, Rust test run, game launch or publication. Next measurement requires a freshly compiled development executable followed by a portable update with a newer version.
 
-### 2026-12-12 — Laptop 0.1.2984: live texture verification
+### 2026-12-12 â€” Laptop 0.1.2984: live texture verification
 - Laptop-tester 02:14:59 D3D11 1280x960 exited normally. Runtime c570f423 matches both selected and portable executables, replacing 8f02dd8e. One Stage 1 load took 3548.884 ms versus 6306.018 ms across four previous loads. SHA-256 took 2443.071 of 3544.367 ms initialization (9181 requests); tavern 1570.520 of 2630.561 ms.
 - crates/rbo-runtime/src/memory.rs, services.rs and machine.rs support a temporary exact byte snapshot of an explicitly marked local lock, redacted from debug and excluded from serialization. crates/rbo-host-win32/src/vulkan_session.rs and callback_probe.rs route and verify this request only for live modern textures up to 1 MiB. Keep ownership, size and complete byte comparisons. Readbacks, landscape recognition, large textures, legacy and reference paths retain hashes. Added init_texture_snapshot copy timing; comparison time is included in unlock services.
 - Added Rust test for changes at first, middle and last byte, recovery and stale unlock. Nine Python summary tests passed; rustfmt parsed all five files and diff checks passed. No Rust compilation, test execution, launch or publication. Compare next laptop run for copy/verification time, retained hashes, total loads and visual results.
 
-### 2026-12-12 — Laptop 0.1.2985 loading and Stage 1 Area 4
+### 2026-12-12 â€” Laptop 0.1.2985 loading and Stage 1 Area 4
 - Compared D3D11 1280x960 runs at 02:35 and 02:40 (3de607b6) with 0.1.2984 (c570f423). Title to tavern fell from 2698.668 to 1068.442/1222.796 ms. The matching 49-create, 2319-lock character frame gap fell from 742.214 to 161.838/206.372 ms. This proxy excludes menu navigation but lacks explicit confirmation and ready events. Stage 1 fell from 3548.884 to 1177.282/1438.718 ms. Hash time fell from 2443.071 to 15.746/21.111 ms.
 - Extended reviewed row conversion for constant RGB and indexed color with explicit alpha in crates/rbo-runtime/src/machine.rs and channel_table.rs. Retained scalar tail and checked fallbacks. Added byte guard in crates/rbo-recomp/src/aot.rs. Added tavern texture-to-present timing independent of the 100 ms threshold in crates/rbo-host-win32/src/callback_probe.rs and session_metrics.rs.
 - The longer session reached Area 5. Area 4 averaged 54.264 FPS and 80.989 APS with both lows at 30.709. Nearby CPU profiles highlighted 004101D0 and 00410590. Grouped successful diagnostic counts per matrix in machine.rs and crates/rbo-runtime/src/profiling.rs without changing math. No equivalent Area 4 baseline or measured speedup for this change.
 - Rustfmt parsed six files. Nine Python summary tests passed. Checked image digest, dispatch targets, instruction counts and 1000 randomized rows in an independent model. Added Rust tests for alpha, fallback and profiler counts. No compilation, Rust test execution, launch or publication. Next compare the same three loads, transparency and full Area 4 on the laptop after a manual rebuild.
 
-### 2026-12-12 — Gameplay APS and ordered matrix operations
+### 2026-12-12 â€” Gameplay APS and ordered matrix operations
 - Focus on gameplay stability. Laptop 0.1.2985 Stage 1 Area 4 recorded 30.709 APS global 1% low and 22.237 in a slow window. Nearby samples include 004101D0 and 00410590. Temperature and CPU frequency were not measured, so the profile does not isolate thermal effects.
 - crates/rbo-recomp/src/aot.rs emits local fixed operand plans for the checked 004101D0, 00410590 and 00410430 routines. crates/rbo-runtime/src/machine.rs and x87.rs forward the plans. crates/rbo-numeric-x87/src/lib.rs uses direct literal displacements into the checked local inputs on x86-64, avoiding 512 or 216 bytes of expanded operand pairs per matrix. Kept the ordered arithmetic, virtual status, dynamic path and guest fallbacks. No changes to loading, simulation cadence or rendering.
 - Rustfmt parsed the four sources. An independent check using all three selected local plans and 1000 random input arrays per plan matched ordered input words. Added Rust tests for direct versus gathered result bits and status under different precision, rounding and sticky flags. No compilation, Rust test run or game launch. Performance is unmeasured. Next compare full Area 4 sessions on each machine separately, recording thermal conditions where available.
 
-### 2026-12-12 — Desktop 0.1.2986 Stage 8 gameplay
+### 2026-12-12 â€” Desktop 0.1.2986 Stage 8 gameplay
 - Local 03:09:08 Vulkan RTX 3050 session ended normally. Across 482.523 measured seconds, 28947 presents and 57617 updates gave 59.991 FPS and 119.408 APS. Area APS lows in order were 57.475, 65.192, 79.912, 60.437, 82.157, 78.712, 61.080 and 92.741. Area 2 had 35 one-update and 2377 two-update intervals. Recomputing the slowest 25 rates reproduced 46.137 FPS and 65.192 APS.
 - Repeated sampled CPU blocks in Stage 8 included 0045CAB6, 00437162 and 0045F936. In crates/rbo-runtime/src/machine.rs grouped adjacent record and keyboard reads, retaining per-access paths for fragmented mappings. In that file and crates/rbo-recomp/src/aot.rs added byte-guarded timer argument and entry batches at 0045F936 and 0045F9C0. Actual clock reads, comparisons, branches and update cadence are preserved. crates/rbo-host-win32/src/gameplay_metrics.rs now counts intervals with zero, one, two and three or more updates per area without expanding frame tracing.
 - Rustfmt parsed all three files. Diff checks and nine Python summary tests passed. 1000 randomized local x86 emulations matched an independent timer model for register, stack, clock and branch effects. Added Rust tests for these paths, fallback cases, split key codes and update bins. No compilation, Rust tests or game launch. Sampling cannot attribute individual slow frames to these blocks. Repeat Stage 8 on the same PC and compare areas 1, 2, 4 and 7.
 
-### 2026-12-12 — Laptop gameplay projection and angle setup
+### 2026-12-12 â€” Laptop gameplay projection and angle setup
 - Laptop 0.1.2987 Direct3D 11, Stage 4 Area 5 averaged 59.524 APS with 31.700 APS low. Stage 5 Area 2 reached 25.605 APS low. Slow windows repeatedly sampled 0040F825 and 004109E0. Samples identify candidates, not exclusive causes or measured savings.
 - crates/rbo-recomp/src/aot.rs checks source signatures for both prefixes. crates/rbo-runtime/src/machine.rs and x87.rs share the checked projection inputs and keep the binary32 intermediate local, preserving the depth pop, x87 flags, operand order and guest budget. Exact signed zero stores bypass general conversion. crates/rbo-runtime/src/rotation.rs reuses up to 32 rotation results per machine keyed by exact angles, scale, control and status. Destination, residual stack, matrix writes and affine call are retained. Original paths remain available for rejected guards.
 - Added differential and fallback tests in crates/rbo-runtime/src/projection_stress.rs, rotation.rs and x87.rs. Rustfmt parsed all five sources, tracked diff checks and nine Python summary tests passed. Verified both signatures and compared isolated x86 emulation with independent models for 500 rotation setups and 1000 projection cases with power-of-two divisors. These checks did not execute the new Rust paths. No compilation or launch. Regenerate AOT in the next manual dev build. Compare laptop 4-5, 5-2 and 5-4 using the same settings and verify animation and projection visually.
 
-### 2026-12-12 — Seven gameplay hotspots from Laptop-tester 0.1.2987
+### 2026-12-12 â€” Seven gameplay hotspots from Laptop-tester 0.1.2987
 - crates/rbo-numeric-x87/src/lib.rs and crates/rbo-runtime/src/x87.rs share x87 setup within 0040F825 projection/translation and 0040F7B5 vertex/depth calculations. Keep binary32 intermediate stores and extended depth comparison. At 004101D0, a compile-time operand check and exact affine column guards permit three known +0 results outside round-down. Preserve the final C1-producing store.
 - crates/rbo-runtime/src/rotation.rs keys 004109E0 by angles, scale and control, merging the generated condition flags and sticky exceptions with live guest status. 004108CD batches the forward 16-word copy and stack preparation. crates/rbo-runtime/src/machine.rs groups 00410430 padded row copies and 0047010C stack/return handling. crates/rbo-recomp/src/aot.rs guards the reviewed ranges. Added coverage in rotation.rs, crates/rbo-runtime/src/projection_stress.rs and numeric tests.
-- Offline type checks and 217 library tests passed (13 ignored). The nine Python summary tests passed. Verified 300 affine copies and 300 rotation preparations via local x86 emulation. Isolated optimized CPU test harness, nine batches of 100000 calls per measurement. Projection took 96–99 vs 78–80 ns, vertex 90–94 vs 69–70 ns. Eligible affine 4x4 took 28–29 vs 27 ns (two comparisons in opposite orders). Synthetic medians on the desktop are not gameplay gains. Temporary harness removed automatically.
+- Offline type checks and 217 library tests passed (13 ignored). The nine Python summary tests passed. Verified 300 affine copies and 300 rotation preparations via local x86 emulation. Isolated optimized CPU test harness, nine batches of 100000 calls per measurement. Projection took 96â€“99 vs 78â€“80 ns, vertex 90â€“94 vs 69â€“70 ns. Eligible affine 4x4 took 28â€“29 vs 27 ns (two comparisons in opposite orders). Synthetic medians on the desktop are not gameplay gains. Temporary harness removed automatically.
 - No game executable, Portable or release generated. Recompile the development AOT before the next manual run. Check laptop Stage 4 Area 5 and Stage 5 Areas 2 and 4 for presentation, mean rates and 1% lows.
 
-## 2026-12-12 — Gameplay fixed timestep
+## 2026-12-12 â€” Gameplay fixed timestep
 
 - Reviewed the original counter gates. The QPC path advances one period and rebases to the current sample when more than another interval remains. The multimedia timer has a similar late reset.
 - crates/rbo-recomp/src/aot.rs verifies the base wrapper and scene-zero dispatch hashes and inserts a gate at 0043253A. crates/rbo-runtime/src/machine.rs owns the per-machine state in the new crates/rbo-runtime/src/fixed_step.rs.
 - Gameplay and demonstration share the pause-adjusted input sample for 120 Hz input and simulation and 60 Hz drawing. Retain fractional counter units, coalesce missed draws, cap debt at nine whole steps and permit a due draw after eight steps or earlier under sustained overload. Rebase on gaps above 250 ms. Keep other scenes, explicit transition draws, nonstandard rates and legacy clock fallback on original timing.
-- Verified image hashes and call targets, offline runtime and recomp type checks, runtime suite (203 passed, 13 ignored), then all four focused tests including a new display deadline test. Synthetic clock tests cover 15–144 Hz polling and overload. No game build or run. Recompile development AOT and validate timing, inputs, focus, replay sync and Stage 6 Area 4 lows in gameplay.
+- Verified image hashes and call targets, offline runtime and recomp type checks, runtime suite (203 passed, 13 ignored), then all four focused tests including a new display deadline test. Synthetic clock tests cover 15â€“144 Hz polling and overload. No game build or run. Recompile development AOT and validate timing, inputs, focus, replay sync and Stage 6 Area 4 lows in gameplay.
 
-## 2026-12-12 — Correct QPC units and uncap scene-zero presentation
+## 2026-12-12 â€” Correct QPC units and uncap scene-zero presentation
 
 - crates/rbo-runtime/src/machine.rs caches the successful QueryPerformanceFrequency reply. crates/rbo-runtime/src/fixed_step.rs uses this full denominator instead of the truncated 0045F7A8 timer period. Retain 120 Hz input and logic, bounded catch-up and focus suspension. Permit presentation without a step and remove the 60 Hz software gate in gameplay and demonstrations. No interpolation.
 - Record cumulative fixed_step diagnostics every ten source seconds and on scene exit. pending is outstanding whole steps after servicing a tick, peak_pending is the high-water mark, recovered counts retired debt and discarded includes gap_discarded and abandoned debt. crates/rbo-host-win32/src/callback_probe.rs flushes the last scene before diagnostics close.
-- Offline host check passed. Runtime library tests passed (205 passed, 13 ignored), including simulated 15–240 Hz, a service-reply fixture with a separate timer period, backlog recovery and clock gaps. No game build or live run. Verify actual rates and rendering side effects in gameplay. Existing per-present low APS may include legitimate zero-update frames at high FPS.
+- Offline host check passed. Runtime library tests passed (205 passed, 13 ignored), including simulated 15â€“240 Hz, a service-reply fixture with a separate timer period, backlog recovery and clock gaps. No game build or live run. Verify actual rates and rendering side effects in gameplay. Existing per-present low APS may include legitimate zero-update frames at high FPS.
 
-## 2026-12-12 — Update interval lows and Stage 6 Area 4 vertex offsets
+## 2026-12-12 â€” Update interval lows and Stage 6 Area 4 vertex offsets
 
 - crates/rbo-recomp/src/aot.rs and crates/rbo-runtime/src/machine.rs timestamp original gated logic calls in live diagnostics. crates/rbo-host-win32/src/callback_probe.rs consumes timestamps at the next main drive suspension. session_metrics.rs and gameplay_metrics.rs in the same directory now compute the slowest 1% mean from consecutive update intervals (aps_basis=update_interval), excluding boundary gaps. Keep throughput, frame traces and FPS independent. Per-update jitter includes delayed calls even if catch-up preserves average throughput.
 - The 13:48 PC trace showed recurring 0044690B samples during combat. The generator checks the nine-instruction loop digest. Machine and crates/rbo-runtime/src/x87.rs reuse a bounded paired x87 kernel with scalar fallback, preserving stores, branch, flags and budget. Checked the selected image digest and instruction count.
 - Offline runtime suite 206 passed, 14 ignored. Host metrics and low-rate tests 16 passed, Python summary tests 9 passed, host and recompiler checks passed. Explicit isolated optimized library benchmark (three runs per path, 200000 vertices each) median 100.88 to 47.66 ns per vertex including fixture writes. No gameplay speedup inferred. No game or Portable built. Recompile dev AOT before testing in Stage 6 Area 4. Older per-present APS lows are not comparable.
 
-## 2026-12-12 — Scene-wide fixed timestep and system-managed memory
+## 2026-12-12 â€” Scene-wide fixed timestep and system-managed memory
 
 - crates/rbo-runtime/src/fixed_step.rs and crates/rbo-recomp/src/aot.rs cover the 24 verified timer return sites in scenes 0, 2, 3, 4, 6, 7, 10 and 11. Keep scene 8 logos and scene 9 opening on source timing. Reset on scene changes, preserve transition draws and log scene IDs. The standard 120 Hz QPC path uses uncapped drawing. Legacy clock and nonstandard speed fallback remain.
 - Removed the Windows private commit job (rbo-host-win32 Cargo.toml, src/lib.rs, callback_probe.rs and removed process_budget.rs), artificial guest aggregate byte ceiling (rbo-runtime memory.rs and machine.rs), and image quota scans (rbo-render-vulkan lib.rs, renderer.rs, d3d11/mod.rs). Retain x86 address checks, page-index tags, texture validation and device limits.
 - Host session_metrics.rs, gameplay_metrics.rs and low_rate.rs record low_1pct_fps_ge_100 and frames_at_or_below_60fps. Reference PC goal is at least 100 FPS at the 1% low with 120 APS. Tester goal is zero frames at or below 60 FPS. Previous PC Stage 6 Area 4 trace recorded 364 such frames out of 17715.
 - Verified the source dispatch digest and timer call addresses. Offline checks passed for the host and recompiler. Passed 206 runtime tests (14 ignored) plus the new memory accounting test, 17 host metric tests, 43 renderer tests and 9 Python summary tests. No game build or live measurements. Recompile the dev AOT and validate timing and memory on PC and tester devices.
 
-## 2026-12-12 — Stage 7 missing target and combat dispatch
+## 2026-12-12 â€” Stage 7 missing target and combat dispatch
 
 - Registered the missing 004342A0 interval in crates/rbo-recomp/src/start_scene_ranges.rs. The original increment and tail jump to 004341F0 now lower through the normal generator.
 - crates/rbo-recomp/src/aot.rs links 31 same-function edges in the 0043BE90 list scan, 00428AA0 and 00427B60 dispatch paths and 0040F7A0 vertex transform. The scan loops without recursion. Indirect destinations, the destroyed-context check and source ticks remain intact. Outlined scalar fallbacks for matrix, projection, depth and conversion kernels.
 - crates/rbo-runtime/src/machine.rs preserves action limits, stops and checkpoints on linked jumps and packs adjacent conversion frame stores. Profiling now attributes a linked chain to the entry dispatch.
 - Offline library suites passed (208 runtime, 17 numeric, 9 recompiler). The separate reviewed_dispatch_paths test passed syntax and metadata-only type checks for nine generated routines against the read-only reference. No game build or gameplay test. Recompile locally, verify Stage 7 Area 9 and compare Stage 6 Area 4 frame and update lows on the same hardware.
 
-## 2026-12-12 — Private repository refresh
+## 2026-12-12 â€” Private repository refresh
 
 Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision and development documentation. English summaries link to the original records. Preserved checkpoint scores. Verified private visibility and inspected tracked paths. View Ranking and replay checks remain pending. No release or game build was created.
 
-## 2026-12-12 — Stage 7 coverage and combat CPU paths
+## 2026-12-12 â€” Stage 7 coverage and combat CPU paths
 
 - Confirmed the failing 0.2.0 executable lacks 004342A0. The source already registers that interval. Added source signature and caller checks in crates/rbo-recomp/src/aot.rs and a nonblocking stale-package warning in scripts/build_portable.py.
 - Linked angle normalization and vertex loop continuations. Added checked matrix template copy and rotation completion in crates/rbo-runtime/src/rotation.rs. In crates/rbo-runtime/src/machine.rs, combined matrix arguments and return reads and simplified x87 conversion flags. Retained scalar fallbacks and slice boundaries.
 - Passed 210 runtime, 17 numeric and 9 recompiler unit tests plus a separate reference code generation and metadata check. Checked the warning against the old manifest and an in-memory corrected list. No new game build. Retest Stage 7 Area 10 and compare Area 7 lows on the affected laptop after recompilation.
 
-## 2026-12-12 — Gallery refresh and startup checks
+## 2026-12-12 â€” Gallery refresh and startup checks
 
 - README.md and docs/media now show the supplied 1080p gallery and leave language and contributor statistics to GitHub.
 - scripts/run_current_test.ps1 and scripts/verify_opening.py reuse the original movie digest within a launch and cache the prepared AVI check against file identity, timestamps, size and expected digest. Executable checks remain unchanged.
 - scripts/session_process.ps1 and scripts/portable_runner.ps1 collect hardware diagnostics concurrently with the process. Verified redirected output, successful exit and the hardware report with a synthetic Windows PowerShell session.
 - Local prepared video check including interpreter startup measured 1833 ms on first verification and 82 ms on repeat. A same-size edit with restored modification time was rejected. README media links checked. End-to-end startup remains unmeasured.
 
-## 2026-12-12 — Development launcher startup and first-frame timing
+## 2026-12-12 â€” Development launcher startup and first-frame timing
 
 - The development runner prepares controls and profiles in one hidden Python process while copying and verifying ranking data. It waits for the worker before launch and before releasing the session lock. Up to four workers write independent gallery session copies. History selection, backups, checksums and durable writes remain in place.
 - With logging enabled, startup-timing.json separates launcher preparation and the remaining wait. Native startup metrics measure graphics adapter initialization and elapsed session time through the first scene presentation. These intervals overlap.
 - Local isolated comparison with copied profiles, existing history and ranking copy plus both SHA-256 checks measured 1324/1275/1448 ms before and 640/668/941 ms after. All 39 session output hashes matched. Six profile tests passed and Windows PowerShell parsed the runner. No game build or live launch. Full click-to-visible timing and portable performance remain unverified.
 
-## 2026-12-13 — Development launcher exit code 1
+## 2026-12-13 â€” Development launcher exit code 1
 
 - Restored the UTF-8 header of scripts/run_current_test.ps1. Its corrupted prefix prevented Windows PowerShell from binding SettingsFile before diagnostics started. Added a parameter-block regression check to scripts/rbo_launcher.ps1 -ValidateOnly.
 - Windows PowerShell recognized SettingsFile after the fix and launcher validation passed. An isolated preflight using the selected 0.2.12 manifest and copied profiles reached the launch boundary with exit code 0 using the standard Windows PowerShell module path. An initial Python-spawned test lacked Get-FileHash on its inherited module path. No build, game execution or gameplay validation.
 
-## 2026-12-13 — First presentation and ranking reads
+## 2026-12-13 â€” First presentation and ranking reads
 
 - The 0.2.12 development session at 00:02:43 recorded 1173 ms in the runner and 5132.996 ms from native session start to the first presentation. The latter includes 5067.762 ms before scene initialization, including 181.572 ms in renderer setup. Presentation does not prove visibility during a fade.
 - scripts/prepare_session.py overlaps independent character, gallery and replay groups. Three isolated comparisons per variant (copied profiles, actual read-only history, ranking copy and checks) measured median 599 vs 508 ms with 39 matching output hashes. Six profile tests passed. Windows PowerShell preflight reached the launch boundary in 920 ms using isolated profiles.
 - crates/rbo-host-win32/src/ranking.rs now retains a read-only handle and reads requested ranges until the first edit. Valid startup at 00430E70 requests only 2788 of 146696852 bytes. A separate warm Python I/O comparison measured median 50.315 vs 0.247 ms with identical index bytes. This is not a measurement of the new native runtime. Added a first-edit preservation test.
 - crates/rbo-host-win32/src/callback_probe.rs and crates/rbo-runtime/src/profiling.rs separate pre-scene guest, yield and host-service timings and snapshot sampled blocks. The main pre-scene delay still needs attribution. Diff checks passed. Rustfmt was unavailable. No compilation, native tests or game launch performed.
 
-## 2026-12-13 — Experimental in-game Settings menu
+## 2026-12-13 â€” Experimental in-game Settings menu
 
 - The live title now inserts Settings between View Ranking and Exit. Confirm opens a page with Back to Title as its sole action. It returns to the title with Settings selected. The title's attract timer is held while the page is open.
 - crates/rbo-runtime/src/title_settings.rs adds the labels to the existing title text texture through the original font rasterizer. It reuses the current title background, selection tint, input handling and confirmation sound.
 - crates/rbo-recomp/src/aot.rs checks the five reviewed source routines before emitting the title hooks. The original executable and assets are read-only inputs.
 - Cargo check passed for rbo-runtime and rbo-recomp. Focused tests passed for cursor order, entering and leaving the page, and emission of hooks and branch targets against the reference executable. The game executable was not rebuilt or run. Visual validation remains pending.
 
-## 2026-12-13 — Black screen in the Settings title build
+## 2026-12-13 â€” Black screen in the Settings title build
 
 - The 0.2.2 session at 14:05:14 initialized the title twice without reaching a successful title presentation. The demonstration between those attempts was presented and the session exited normally.
 - The extra Settings label reused the footer drawing instructions with the wrong guest stack depth. The shared cleanup removed two arguments from the earlier background draw on both passes. crates/rbo-runtime/src/title_settings.rs now reserves those eight bytes before reentering the footer draw so that the second pass preserves the original stack layout.
 - The focused runtime test passed with a regression assertion for both cleanup passes. Diff validation passed. No game build was generated. The title still needs visual validation after rebuilding.
 
-## 2026-12-13 — Settings title label styling
+## 2026-12-13 â€” Settings title label styling
 
 - The Settings label now uses a bilingual layout with the existing game font and the same fourth-row spacing as the title menu. The Settings and Back to Title labels are drawn with condensed italic lettering, a dark navy outline, and the title selection fade.
 - The focused runtime test verifies that all outline and fill passes restore the original guest stack, and that cursor and confirmation behavior still work. No game build was generated. The artwork match remains subject to visual validation.
 
-## 2026-12-13 — Precomposed Settings label sprites
+## 2026-12-13 â€” Precomposed Settings label sprites
 
 - The original font rasterizer supplies glyphs during title initialization. Reviewed hook 0040EC1B shades each new label and bakes its navy outline into the existing alpha-capable title texture before the original Unlock. The version row and texture padding remain intact.
 - Settings and Back to Title now issue one textured quad each. The previous multiple draw passes for the outline were removed. The labels retain bilingual layout, condensed dimensions, italic slant and title selection tint.
 - Runtime tests passed for pixel output, transparency, pitch padding and menu navigation. The source verification test checks the raster hook and its title callers. No game build was generated. Exact visual matching is pending an in-game comparison.
 
-## 2026-12-13 — Settings proportions against View Ranking
+## 2026-12-13 â€” Settings proportions against View Ranking
 
 - Adjusted the precomposed Settings sprite using the supplied title screenshot. Its English portion now uses three quarters of the glyph row height and shares the Japanese label baseline. Reduced horizontal scale and slant. Rounded the two-pixel outline and shifted the colors toward the title's blue and white palette.
 - The same English styling applies to Back to Title. Runtime sprite and navigation tests passed. No game build was produced. The updated sprite still needs an in-game visual comparison.
 
-## 2026-12-13 — Title text slant
+## 2026-12-13 â€” Title text slant
 
 - Increased the Settings and Back to Title sprite shear to a top-to-bottom displacement of 26 percent of the glyph height, keeping the sprite centered. The angle is estimated from the title screenshot. Font identity across the name-entry and title artwork has not been established.
 - Diff validation passed. No game build was generated.
 
-## 2026-12-13 — Settings title sprite spacing
+## 2026-12-13 â€” Settings title sprite spacing
 
 - Packed the original name-entry glyphs into a taller region of the existing title texture with proportional spacing and a two-texel outline. Kept the previous layout for other atlas sizes.
 - Checked a selected-state preview against View Ranking using the original font data. Runtime sampling and alignment still need in-game verification. No build generated.
 
-## 2026-12-13 — Settings title scale
+## 2026-12-13 â€” Settings title scale
 
 - Increased the compact Settings quad from 89 by 17 to 97 by 19 logical pixels around the same center. Compared the preview with View Ranking and Exit. No build or in-game test.
 
-## 2026-12-13 — In-game Settings follow-up
+## 2026-12-13 â€” In-game Settings follow-up
 
 - Recorded the prototype, screenshot comparison and open design decisions for editable options in [In-game Settings](IN_GAME_SETTINGS.md). The latest screenshots show both selection states and remaining visual differences.
 - Documentation only. Relative links and whitespace checked. No build or game test performed.
 
-## 2026-12-13 — Planned in-game Settings options
+## 2026-12-13 â€” Planned in-game Settings options
 
 - Updated [In-game Settings](IN_GAME_SETTINGS.md) with the approved options. Volume has separate Master, SFX and Music controls. Input configuration covers three players. Graphics API changes require restarting the game.
 - Documentation only. Checked the option list and diff whitespace.
 
-## 2026-12-13 — Laptop power and DPI notifications
+## 2026-12-13 â€” Laptop power and DPI notifications
 
 - The 0.2.13 laptop sessions at 13:09:51 and 13:11:34 stopped on WM_POWERBROADCAST (PBT_APMPOWERSTATUSCHANGE). The 02:45:12 fullscreen session stopped on WM_DPICHANGED.
 - crates/rbo-host-win32/src/callback_probe.rs now keeps those live notifications on the native path. The queued message keeps its ID and scalar WPARAM with a placeholder LPARAM for the guest. Dispatch uses the captured native MSG. The native window procedure delegates both messages to Windows without entering the x86 callback or applying a DPI-suggested resize.
@@ -1069,7 +1248,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - The battery run spent 18.38 of 23.38 seconds in pre-scene host services. The slowest individual service recorded was DirectSoundBuffer::Play at 812.80 ms. This is a separate startup finding.
 - Checked diff whitespace. No build generated. Power transitions and fullscreen device geometry still need in-game verification.
 
-## 2026-12-13 — Battery gameplay hot paths and audio service timing
+## 2026-12-13 â€” Battery gameplay hot paths and audio service timing
 
 - crates/rbo-recomp/src/aot.rs adds guarded forward links for the FOB dispatch blocks at 00428B17 through 00428B29. Small opcode-fetch and 0043BE90 list-scan successors can inline into their callers. The original Flow target, slice boundaries and node access order remain authoritative.
 - crates/rbo-runtime/src/compatibility.rs inlines the live FOB context check and outlines the destroyed-context case. crates/rbo-runtime/src/x87.rs uses the matrix kernel's existing all-exceptions-masked requirement to avoid constructing a pending-exception error in its fast path. The integer conversion detects discarded significand bits with a trailing-zero count.
@@ -1113,7 +1292,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Treat gameplay clock gaps over one second and backwards clock jumps as discontinuities. Scene exits still account for unprocessed ticks. Sustained CPU overload can accumulate delay.
 - Added regression cases for 5 and 10 FPS, a stalled presentation and persistent overload. Game performance remains unverified.
 
-## 2026-12-13 — Reduce execution overhead in Stage 6 combat paths
+## 2026-12-13 â€” Reduce execution overhead in Stage 6 combat paths
 
 - In rbo-recomp/src/aot.rs, link additional reviewed FOB instruction sequences directly, inline small dispatch and angle-normalization blocks, and specialize single-instruction fallthroughs. Keep instruction ticks, slice exits, checkpoints, indirect targets and the destroyed-context check.
 - At 0043BEAE, reuse the head and next link on the verified back edge. Preserve guest tick accounting, read order on cold entry and resumed slices, and the original sequence of list writes.
@@ -1121,20 +1300,20 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - At 0040F7B5, specialize the native vertex kernel with the ordered operand plan from the checked source bytes. In rbo-runtime/src/machine.rs, reuse decoded matrix words when both source pointers match. Preserve operation order, the x87 environment and the scalar fallbacks.
 - Offline library tests passed for runtime (213), recompiler (9) and x87 numeric kernels (17). The reviewed dispatch test also passed and type-checked 12 generated routines against the read-only reference, with 52 reviewed direct edges. No game executable was built or run. The APS impact in Stage 6 Area 4 is still unmeasured.
 
-## 2026-12-13 — Resizable window and aspect ratio preference
+## 2026-12-13 â€” Resizable window and aspect ratio preference
 
-- The Win32 host enables resizing and maximizing in Windowed mode and presents using the current client dimensions. The guest retains the logical 640×480 client. Borderless and fullscreen keep their monitor geometry.
+- The Win32 host enables resizing and maximizing in Windowed mode and presents using the current client dimensions. The guest retains the logical 640Ã—480 client. Borderless and fullscreen keep their monitor geometry.
 - The launcher and both runners save and apply Keep Aspect Ratio, enabled by default. Vulkan and Direct3D 11 fit the selected game aspect to the client or stretch gameplay when disabled. Legacy Direct3D 9 uses a fitted destination in its existing Windowed 4:3 mode.
 - The window title shows the selected graphics API. The optional title FPS counter and its launcher preference were removed. In-game and diagnostic counters remain.
 - Removed the native-wide Stage 1 Area 3 and Area 6 presentation enlargement. Source camera zooms and the Stage 2 Phreeoni presentation remain.
 - Validated the launcher preferences and PowerShell syntax, checked the Win32 host, and exercised the aspect ratio calculations with unit tests. In-game visual acceptance remains pending. No game executable or package was produced.
 
-## 2026-12-13 — Maintenance, local build rollback and functional checkpoints
+## 2026-12-13 â€” Maintenance, local build rollback and functional checkpoints
 
 - Audited the local workspace without following reparse points. Rotated five inactive binaries and their symbols through a verified ZIP archive. Preserved the active build and four alternatives, together with the existing evidence and user profiles.
 - Added Build History / Rollback to the Builder. Activation checks build integrity and source compatibility, updates the selection atomically and retains the previous selection. Pending personal builds stay out of history until the artifact check passes.
 - Added a single Player 1 defaults file for arrow keys and Z/X/C/V, a P1 reset button and clean Portable preferences. Existing settings survive updates and activation. No P2/P3 defaults changed.
-- Replaced the active F0–F8 score with 14 weighted functional checkpoints in five categories. F0–F8 remain archived. The generator produces 20 SVGs and updates the README and STATUS.md. CI checks consistency.
+- Replaced the active F0â€“F8 score with 14 weighted functional checkpoints in five categories. F0â€“F8 remain archived. The generator produces 20 SVGs and updates the README and STATUS.md. CI checks consistency.
 - The synthetic retention and portable packaging tests passed. WinForms interaction, physical keyboard gameplay, live branch recovery on testers and public release packaging remain unverified.
 
 ## 2026-12-13: Persist Best Times across sessions
@@ -1382,49 +1561,49 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Exercised the button transitions without contacting the release channel.
   No build or publication was made.
 
-## 2026-12-14 — Restore Portable artwork and expose Build
+## 2026-12-14 â€” Restore Portable artwork and expose Build
 
 - scripts/build_portable.py seeds nine local illustrations into UserData/Gallery during creation and updates, preserving existing artwork and excluding the mockup.
 - scripts/rbo_launcher.ps1 reserves space for Build and checks for overlap during layout validation.
 - Verified nine local Portable copies and checked the layout without launching the game. Existing packaged scripts require a Portable refresh.
 
-## 2026-12-14 — Shared setup dashboard, gamepad bindings and update progress
+## 2026-12-14 â€” Shared setup dashboard, gamepad bindings and update progress
 
 - installer_bootstrap.ps1 launches the Portable dashboard for offline setup. build_standalone_installer.py checks the embedded GNU toolchain, assembler and import library tools. Local setup carries settings and the user-selected cover forward through portable_recompile.ps1. No game data, prepared opening or tester credentials are added to the installer.
 - rbo_launcher.ps1 and dinput_session.rs map Windows joystick and XInput buttons, axes and hats into 24 per-player input slots. Device slots depend on Windows enumeration. Physical controller models and reconnect behavior still require user testing.
 - tester_dialog.ps1, tester_update.ps1 and github_testing.ps1 report signed update milestones through the build progress bar. ETA is stage-based. recompile_dialog.ps1 tracks Cargo component starts. The public distribution channel is not configured for locally compiled copies.
 - Updated test_testing_feed.ps1 and test_github_channel.ps1 for explicit consent and ascending versions. Local signed HTTP and Git fixtures, offline host cargo check and noninteractive launcher layouts passed. No new game build, installer or remote publication. Final offline installation and controller acceptance remain pending.
 
-## 2026-12-14 — Create Release Build in the developer Builder
+## 2026-12-14 â€” Create Release Build in the developer Builder
 
 - rbo_builder.ps1 and builder_job.ps1 add a local release action, version selection, collision-safe filenames and an Open Release shortcut. The operation exits before Portable synchronization.
 - build_standalone_installer.py prepares a fresh temporary source kit from tracked working files and uses the existing local Portable launcher stub, manifest, vendor tree and offline tools. No original game path is required from the developer.
 - Builder validation, PowerShell parsing and a mocked packaging dry run passed. Actual installer creation and offline testing remain with the developer. Nothing was published.
 
-## 2026-12-14 — Resolve Git for local release preparation
+## 2026-12-14 â€” Resolve Git for local release preparation
 
 - scripts/create_compiler_kit.py prefers the developer tools MinGit executable and falls back to Git on PATH. The failed 0.2.521 job could not start git ls-files.
 - With Git absent from PATH, created and verified a temporary 141-entry source archive for 0.2.521. The temporary archive was removed. Installer assembly and publication were not run.
 
-## 2026-12-14 — Retry transient Testing channel publication failures
+## 2026-12-14 â€” Retry transient Testing channel publication failures
 
 - The Portable 0.2.522 package completed locally and verified 476 files. One signed branch was pushed before GitHub returned HTTP 503 on the next push.
 - publish_testing_channel.ps1 retries transient network failures up to four attempts with 5, 10 and 15 second delays. It preserves Git diagnostics and rejects permanent errors immediately. Existing per-base publication receipts allow subsequent Builder runs to resume.
 - Mocked tests confirmed recovery after two HTTP 503 failures, immediate rejection of HTTP 403, and bounded retry exhaustion. Actual remote synchronization remains pending.
 
-## 2026-12-14 — Restore gallery and changelog on existing tester Portables
+## 2026-12-14 â€” Restore gallery and changelog on existing tester Portables
 
 - Existing signed launcher updates carried only the launcher script. Testers with older packages therefore had neither the nine local artwork files nor the changelog.
 - build_portable.py embeds resized JPEG copies and the changelog in the signed tester launcher. On startup it restores missing illustrations in UserData/Gallery and writes the current launcher changelog in UserData. Existing original PNGs are preserved. create_updater_patch.py uses the same media-enabled launcher. The standalone installer continues using the media-free variant.
 - Verified that the generated script fits under the existing 1 MiB download ceiling and that a temporary tester profile with no gallery or notes restored all nine JPEGs and the exact changelog through ValidateLayout. No game build or remote publication was performed. Testers on 0.2.522 need a newer version because their installed update checker only advertises newer game versions.
 
-## 2026-12-14 — Inline standalone release compilation
+## 2026-12-14 â€” Inline standalone release compilation
 
 - The release dashboard now invokes the existing recompilation worker and timer without showing the secondary Recompile form. The main progress bar receives the phase, percentage and ETA. The dashboard is disabled during compilation and restored afterward.
 - On success Build becomes Open folder and opens the verified installation. Errors remain visible in the dashboard and job logs. Retained the worker process handle to reliably read its exit code.
 - PowerShell syntax and development layout validation passed. A synthetic worker completed through the inline entry point, reached 100% and restored the main form. Actual release packaging and visual acceptance remain pending.
 
-## 2026-12-14 — Release defaults, privacy, controller timing and artwork
+## 2026-12-14 â€” Release defaults, privacy, controller timing and artwork
 
 - Fresh standalone installations default to 1024x768 windowed Vulkan, native widescreen off, aspect ratio preserved, master 40/SFX 100/music 100, focus-loss pause off, and diagnostic logs on. Existing settings are preserved.
 - Release diagnostics omit OS version, CPU/GPU models, GPU driver version, installed memory capacity, and explicit data/config paths. Known local roots are redacted from runtime logs; hardware collection is bypassed for locally recompiled releases. Development and private tester hardware diagnostics remain available.
@@ -1432,7 +1611,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - The standalone release uses the same supplied launcher artwork as private Portables and labels the panel Artwork. Both setup and installed-release modes show Check for Updates, which reports public release availability until the public channel is implemented.
 - Offline host cargo check, private context and path-redaction checks, synthetic Portable packaging, release-default validation and both release layouts passed. Real controller latency and final release acceptance remain pending. Original Japanese assets and public update/changelog integration are future work.
 
-## 2026-12-14 — Original resource layer and standalone installation location
+## 2026-12-14 â€” Original resource layer and standalone installation location
 
 - Read-only audit of the current installation identified 45 loose CG/Chara/Script files and the English notice. All nine image overrides, the base character/skill scripts and the five font resources have matching names in the registered base PAC archives. Ten loose expansion-only script/object files have no base match. The English patch readme and unpatch instructions establish the overlay origin, but no independently pristine Japanese installation is available.
 - NativeHost defaults to original archive resources for the patch namespaces and notice. resource-language.txt in the local configuration accepts original or loose-overrides for future mod work; explicit base-stage safety selections remain active. New Portable and standalone inventories exclude the identified English overlay. Existing files and the source installation are preserved. Opening continues to be prepared from the selected copy's opening.mpg.
@@ -1440,7 +1619,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - The embedded logo is now RGBA PNG; other artwork remains JPEG. The launcher prefers the PNG when older JPEG copies exist.
 - Verified all three resource-layer unit tests, offline host cargo check, the signed launcher size and PNG alpha format, exact destination selection and nonempty-folder rejection using synthetic PrepareOnly inputs, and launcher layout initialization. Full Japanese gameplay and visual acceptance of the new picker/logo require user testing. No release package was generated.
 
-## 2026-12-14 — RBO-Rebuilt identity and Online entry
+## 2026-12-14 â€” RBO-Rebuilt identity and Online entry
 
 - The maintainer validated the original Japanese Caution, skills and dialogue. The opening looked unchanged.
 - Renamed active product branding in launcher, Builder, runtime window title, packaging, installer and current documentation. New launcher and Builder entry points use RBO-Rebuilt.exe and RBO-Rebuilt-Builder.exe. Reused the stable launcher wrappers locally and preserved old filenames. Existing tester packages can recreate the new alias from the verified legacy executable. The physical development workspace, tool paths, Cargo package identifiers, legacy private feed, signing key and profile paths remain stable for compatibility.
@@ -1449,14 +1628,14 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - GitHub plugin verified admin access to the private source repo and did not find an accessible RBO-Rebuilt repo. The user authorized renaming, then requested use of the GitHub plugin. Updated the remote README to RBO-Rebuilt and added the Ko-fi URL. The plugin exposes no repository rename operation, so the remote source repository name remains RBO-Native.
 - Passed the two title-hook unit tests, Builder validation, synthetic Portable packaging and local icon reconstruction/layout checks. No game build or release was created. Actual in-game Online label and visible taskbar icon await the maintainer's visual acceptance.
 
-## 2026-12-14 — Online core audit ON01–ON03
+## 2026-12-14 â€” Online core audit ON01â€“ON03
 
 - scripts/audit_online_contracts.py verifies the identified base executable hash and 41 instruction anchors plus six scene dispatch entries. Bounded Unicorn probes verified four join-slot cases and five stage-eligibility predicate cases. Only private synthetic state is used; the original installation is read-only.
 - docs/development/ONLINE_CORE_AUDIT.md records the three join flags/count, Button 1 release guard, 120-count timer, activation/selection records and input mapping, stage predicate/special condition, character ownership and persistence constraints, and structural determinism risks. ONLINE_ROADMAP.md links the evidence.
 - ON01/ON02 are partially verified. ON03 is structural only; a same-input state-hash comparison and snapshot boundary remain pending. No network code, simulation changes, progress score changes or game build were performed.
 - The GitHub plugin confirmed the requested new repository name is still unavailable as a readable repository. Its repository metadata and README tools do not expose renaming. The user asked for the manual GitHub settings procedure instead.
 
-## 2026-12-14 — ON03 deterministic RNG and ON04 reference snapshots
+## 2026-12-14 â€” ON03 deterministic RNG and ON04 reference snapshots
 
 - scripts/audit_online_contracts.py now probes both branches of original RNG dispatcher 0045F620 across three streams and 192 calls per run. Identical seeds reproduced all outputs and the RNG page. A perturbed seed diverged, and restoring the page reproduced the entire sequence. The seed initializer 0045F540 uses GetTickCount at 0047A0D4; synthetic equal/different clock replies confirmed clock-dependent seeds.
 - Added isolated in-memory snapshot capture and restoration in rollback_snapshot.rs, memory.rs and x87.rs. FixedStep exposes an active-clock guard. The snapshot includes CPU/FPU/memory/quarantine/allocator/counters, rebuilds derived indexes, and rejects live diagnostics, native imports, host service history, active clock, worker mappings and native resource leases. It is not called in normal gameplay.
@@ -1464,13 +1643,13 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Six existing Fixed Timestep tests passed. Live-game determinism, deterministic side effect boundaries, snapshot optimization and online integration remain pending. No game build generated.
 - ONLINE_ROADMAP.md records the approved online pause behavior: local menu opens while the shared simulation continues, including focus loss. Offline pause behavior remains unchanged. Menu routing and network synchronization still require implementation and verification.
 
-## 2026-12-14 — ON04 incremental rollback snapshots
+## 2026-12-14 â€” ON04 incremental rollback snapshots
 
 - Track dirty 4 KiB guest pages on all memory write paths and share unchanged page contents and groups across snapshots. Restore reuses matching regions and copies divergent pages only; mapping changes, permissions, allocator metadata and derived cache invalidation remain supported.
 - The isolated 64.1 MiB Debug fixture measured a first capture of 26.774 ms. For 1,024 distributed changed pages (4 MiB), capture p95 was 1.472 ms and restore p95 was 0.755 ms, excluding hashing and simulation. The full-copy reference was 10.882 ms capture and 13.154 ms restore. Detailed timings are in ONLINE_CORE_AUDIT.md.
 - Runtime library tests passed (219 passed, 14 ignored), including restoration across retained frames, divergent branches, all write paths and mapping changes. Live gameplay boundaries, actual dirty-page rates, bounded history and end-to-end 120 APS verification remain pending. No game build was generated.
 
-## 2026-12-14 — ON05 GGRS rollback library integration
+## 2026-12-14 â€” ON05 GGRS rollback library integration
 
 - Reviewed MK-3D-rollback, SF4 Ember Netplay, Timestone, GGPO, GekkoNet and GGRS. ONLINE_CORE_AUDIT.md records the library comparison, selection rationale and remaining live contracts.
 - Added an optional pinned GGRS 0.11.1 dependency, online-experiment feature and online.rs adapter. Its session configuration uses the existing 120 Hz constant, two or three slots, two ticks of input delay and an eight-tick prediction window. Ordered save/load requests use ON04 shared snapshots; each advance is checked for exactly one logic update. Failed requests invalidate the isolated session. Capture/restore/replay/hash/simulation timing and copied payload metrics are exposed.
@@ -1478,21 +1657,21 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Cargo.lock records 17 added packages, and THIRD_PARTY_NOTICES.md plus third_party/licenses preserve upstream notices. The varinteger archive supplies only an MIT declaration in its README/metadata, so its README is retained. Cargo downloaded the dependencies to its existing registry cache.
 - The tests use synthetic logic and an in-memory transport; real peer connections, live game snapshots, efficient checksums, pacing, side-effect isolation and the Online menu are pending. No game build or publication was performed.
 
-## 2026-12-14 — ON06 isolated tavern and character selection integration
+## 2026-12-14 â€” ON06 isolated tavern and character selection integration
 
 - Added online_tavern.rs under the optional online-experiment runtime feature and connected its ordered two/three-peer roster to GGRS. A configured local physical controller feeds only its agreed guest slot. Original fourteen-button masks replace finalized physical poll samples; previous history and the original edge routine are preserved. Missing participants receive the original Button 1 pulse; the release guard and countdown remain intact.
 - An immutable participant-owned selection plan maps the original fifteen local browsing indices to unique virtual session indices, verifies the loaded record digest and adapts the original conflict check/store while restoring the browsing cursor. Source resolution distinguishes remote records from local saves. Stage transition validation requires all accepted slots and an empty unused slot; the original stage predicate retains authority.
 - Extended scripts/audit_online_contracts.py to verify 50 anchors and execute the original input, join, release, occupied selection initialization, duplicate comparison and index store/lookup paths for two and three participants with synthetic memory and stubbed presentation. All original stage eligibility and RNG probes passed. Five Rust tavern tests passed, including 120 logical GGRS ticks for both participant counts. The ON05 three-peer delayed-input test uses the new roster builder and recovered eight updates. The full runtime suite passed 227 tests (14 ignored), and offline locked cargo check passed.
 - Live dispatcher integration and remote character field exchange/validation, per-owner browsing, cancellation and confirmed save service routing remain pending. This prototype does not read or write remote character files, change original logic, or generate a game build.
 
-## 2026-12-14 — ON07 paced network/rollback benchmark
+## 2026-12-14 â€” ON07 paced network/rollback benchmark
 
 - Added online_pacing.rs inside the optional online experiment. It schedules with the existing 120 Hz constant, keeps logical debt and a single input sample on stalled frames, counts replay separately, honors GGRS waits, and polls transport even when blocked. Prediction-horizon stalls suppress redundant advance/save requests until confirmed input advances. The existing offline fixed-step logic is untouched.
 - Added negotiated timing configuration to the GGRS and tavern builders. The standard 8/2 profile remains the default; tested alternative profiles are 14/4 and 20/12.
 - Added the opt-in online_network_benchmark.rs test. A real monotonic clock paces two and three isolated participants with controlled per-direction latency, jitter, reordering and random packet loss, 480 ticks per participant, 64/256 distributed dirty pages. Eleven post-gate cases completed all ticks and matched an independent state hash. Results, workload, metrics definitions and reproduction command are in ONLINE_CORE_AUDIT.md. Three-peer harsh 14/4 restored 120 APS, reduced p99 gaps from 26.75 to 11.15 ms at about 5% measured loss. The stress 20/12 profile restored 120 mean APS from 106.25 with 20/6, and reduced replayed updates from 2,819 to 396; worst one-second count was 118, and maximum rollback batch 16.959 ms.
 - Full runtime suite passed 228 tests (15 ignored including the separately executed benchmark). No real network packets, game execution, new game build, or publication. Real gameplay APS, live service/side-effect boundaries, actual process memory and remote transport are outstanding.
 
-## 2026-12-14 — Online title and direct-IP connection test
+## 2026-12-14 â€” Online title and direct-IP connection test
 
 - Extended the existing title font atlas and reviewed hooks to render Host Game, Join Game and Back to Title. Confirming Host/Join suspends at a synthetic host service and resumes the original title epilogue with balanced stack. The Windows callback driver opens a cancellable owned dialog, with the network worker independent of guest state.
 - Added online_connection.rs: host TCP roster/ready/digest exchange, direct GGRS UDP transport with bounded packets and session token filtering, IPv4 LAN/VPN address selection, two/three-player slots and selectable timing presets. Runs the isolated snapshot/pacer bridge for 600 ticks per peer and presents APS, sampled peak RTT, replays, rollback cost and final hash verification. No game assets, character data, or live guest state are sent.
@@ -1500,7 +1679,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Actual localhost TCP/UDP tests passed for two and three participants, 600 ticks and 120 APS per peer with matching final digests. Runtime library suite passed 229 tests (16 ignored including the separately executed network tests). Title navigation, quad cleanup and service suspension/resumption tests passed. Visual acceptance and testing between computers remain pending.
 - The live game remains gated: native services, active thread contexts, deterministic clock/RNG and complete live rollback state, character exchange and confirmed persistence require further implementation. No gameplay logic changed, no game executable was built, and no network publication occurred.
 
-## 2026-12-19 — Cooperative rollback execution and connection dialog faults
+## 2026-12-19 â€” Cooperative rollback execution and connection dialog faults
 
 - Reviewed ten developer sessions, including five from 0.2.8. Four showed the same WM_ENTERIDLE message fault during Host/Join. Routed that notification to the native window and separated the Online title service sentinel addresses from the guest thread return address.
 - Extended incremental snapshots with owned worker mappings and complete guest worker contexts, pending service requests, virtual events, thread handles, deadlines and the 120 Hz virtual clock. Added rollback_process.rs and connected it to the existing GGRS session and online pacer. The offline dispatcher retains its existing behavior.
@@ -1509,20 +1688,20 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Real remote connectivity was reported by the maintainer. Live game handoff, native graphics/audio and COM state, actual scene tick boundary, remote characters and confirmed persistence remain pending. The connection probe cannot yet start live gameplay. No game build or publication occurred.
 - Full runtime library suite with online-experiment passed 235 tests (16 ignored); Windows host test compilation passed and the WM_ENTERIDLE routing regression test passed.
 
-## 2026-12-19 — Synchronized game lobby, character files and confirmed media
+## 2026-12-19 â€” Synchronized game lobby, character files and confirmed media
 
 - Added a separate real-game protocol in online_connection.rs, keeping TCP/UDP open across content and title agreements, selected character exchange, cooperative GGRS synchronization and 120 Hz execution. The diagnostic probe keeps its previous protocol. The lobby issues a one-use title transition authorization consumed by title_settings.rs at the original Start Game branch 0046C0C1.
 - Added online_character.rs with the reviewed base-game file decoder and session read-only virtual character files. File integrity matches the original 0044E960, 00460190 and 0045F5D0 paths. A read-only scan of 289 saved file instances matched their integrity words. The audit script verified 57 instruction anchors, six scene dispatch entries and five synthetic source cipher cases. Local selected file access uses the native save resolver. The selection plan supports the virtual browsing indices, with no remote save writing to disk.
 - Added online_media.rs and integrated its confirmed-only command journal into cooperative snapshots and the real game pacer. Native command playback is ordered, discards speculative effects and rejects restores across committed effects or failed media submission. The Windows graphics/audio adapters expose existing resource IDs and native dispatch, and the modern renderer accepts copied scene/camera/draw metadata. The original offline path is preserved.
 - Real localhost TCP/UDP fixture tests for two and three players exchanged synthetic character files, completed 120 ticks and matched final checkpoints. Media ordering, virtual character file restoration, source format and game lobby tests passed; Windows host test compilation passed.
 - Resource allocation/release, native locks, streaming audio/notification state, semantic character validation, actual title-session ownership and input/tick handoff, pause behavior and confirmed persistence still require integration. No playable Start Game action is enabled in the existing diagnostic dialog. No game build, publication or gameplay run was performed.
-- Repeated three-player test exposed a late-confirmation race. The pacer now distinguishes network-received input from the confirmed frontier actually reconciled by the guest; media effects use the latter. The retest completed 120 timed ticks at 119.64–119.79 APS including confirmation, zero debt, and matching two/three-player state after a final reconciliation tick. Added selected-file and irreversible native media failure regressions; both passed. The initial full runtime suite passed 240 tests (16 ignored) before these follow-up tests and the confirmation fix.
+- Repeated three-player test exposed a late-confirmation race. The pacer now distinguishes network-received input from the confirmed frontier actually reconciled by the guest; media effects use the latter. The retest completed 120 timed ticks at 119.64â€“119.79 APS including confirmation, zero debt, and matching two/three-player state after a final reconciliation tick. Added selected-file and irreversible native media failure regressions; both passed. The initial full runtime suite passed 240 tests (16 ignored) before these follow-up tests and the confirmation fix.
 
 - The native-media registry also checks for resident and retired native worker contexts. Transport errors remain terminal and are checked before committing native effects. Windows host test compilation passed after these guards.
-- Full runtime suite after the applied-confirmation fix passed 242 tests (16 ignored). The diagnostic connection probe now also reconciles its final predicted input and reads the corrected frame-600 checkpoint while preserving its existing wire protocol and reported tick count. Final game-lobby retest on two and three localhost peers completed 120 timed ticks at 118.73–119.76 APS including confirmation, with zero debt and matching corrected frame-120 checkpoints. The latest Windows host test compilation passed.
+- Full runtime suite after the applied-confirmation fix passed 242 tests (16 ignored). The diagnostic connection probe now also reconciles its final predicted input and reads the corrected frame-600 checkpoint while preserving its existing wire protocol and reported tick count. Final game-lobby retest on two and three localhost peers completed 120 timed ticks at 118.73â€“119.76 APS including confirmation, with zero debt and matching corrected frame-120 checkpoints. The latest Windows host test compilation passed.
 - The existing diagnostic probe separately passed on real localhost TCP/UDP for both two and three participants, 600 timed updates each at 120.0 APS, matching corrected checkpoints, and no rollback in that local run.
 
-## 2026-12-19 — Mutable media restoration and native worker ownership
+## 2026-12-19 â€” Mutable media restoration and native worker ownership
 
 - Added online_resources.rs and integrated texture/PCM shadows into cooperative checkpoints. Added logical locks, 4 KiB shared PCM pages, duplicate sample groups, exact rational sample timing, virtual notifications and identity-ordered texture/secondary sound/notification lifetime commands. Native Vulkan and DirectSound confirmed sinks verify resource IDs and apply payloads without exposing native pointers in guest memory. Modified services.rs, memory.rs, rollback_process.rs, online_media.rs, and the Windows graphics/audio adapters.
 - Added cooperative park/cancel/commit in the Windows native thread registry. Preserve pending waits and complete guest contexts and transfer the original TEB/stack mappings only after OS entries exit. Added shared-process adoption, thread/event token restoration, clock origins and source Start Game continuation to the cooperative runtime. Native event modes and pending signals are tracked for the transfer. Read-only file forking retains active source handle IDs and cursors. PreparedOnlineHandoff guards cancellation on preflight failure.
@@ -1530,7 +1709,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Real UI Start Game remains gated pending exclusive resident driver handoff, canonical clock/RNG state, deterministic native input/window callbacks and exact scene tick boundary, GPU readback/legacy resource contracts and confirmed save progression. The resource and worker fixtures do not establish actual multiplayer gameplay compatibility or live APS.
 - Final resource regressions passed after avoiding redundant PCM comparison copies and hashes for already-shared pages. The repeat 36 MiB fixture measured p95 capture 0.0279 ms and restore 0.0277 ms. The paced cooperative two/three-player regression completed 120 ticks in 1000.769/1000.689 ms, replaying three/five updates with matching state. The runtime also passed an offline-feature cargo check.
 
-## 2026-12-19 — Original source input and timer synchronization; separate tester publishing
+## 2026-12-19 â€” Original source input and timer synchronization; separate tester publishing
 
 - Added the prepared source checkpoint 00439E39 for the cooperative owner.
   The guarded AOT poll call consumes one ordered GGRS input frame, keeps
@@ -1568,7 +1747,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   All five tavern input/selection tests passed, and the final offline
   runtime, host and recompiler test-target checks passed.
 
-## 2026-12-19 — Experimental Start Game connection and live source driver
+## 2026-12-19 â€” Experimental Start Game connection and live source driver
 
 - Replaced the Host/Join connection-test dialog with a retained GameLobby,
   explicit existing character slot selection, virtual slot display and
@@ -1586,7 +1765,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   local focus/window queue effects outside the shared source simulation.
   Added periodic confirmed GGRS checksums and immutable guest memory group,
   texture and PCM digest caches. The full-memory checksum fixture initially
-  ran at 63–68 APS; the repeat source fixture reached 119.68–119.77 APS with
+  ran at 63â€“68 APS; the repeat source fixture reached 119.68â€“119.77 APS with
   zero pending ticks and matching digests across two and three participants.
   Memory cache invalidation/restoration and the four media tests passed.
 - The connected pilot still requires a real game execution with matching
@@ -1598,13 +1777,13 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   build, original game launch or remote publication.
 
 - Final loopback regression passed all three game-lobby tests. The source
-  dispatcher fixture completed 120 ticks at 119.78–119.79 APS with zero
+  dispatcher fixture completed 120 ticks at 119.78â€“119.79 APS with zero
   pending ticks and matching final states for two and three participants.
   The negative test introduced a different resident word, rejected Start
   on both peers and restored each original checkpoint. The Windows native
   waiting-worker handoff/restore test and final offline cargo checks passed.
 
-## 2026-12-19 — Host-only Start Game and Vulkan handoff registry
+## 2026-12-19 â€” Host-only Start Game and Vulkan handoff registry
 
 - Reviewed the latest PC 0.2.82 session
   `menu-v0.2.82-20261219-190343-2ab3bb5b` in the local logs archive.
@@ -1630,7 +1809,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   runtime, Windows host and recompiler passed. Real gameplay remains to be
   validated using the updated executable.
 
-## 2026-12-19 — Solo online rollback pilot
+## 2026-12-19 â€” Solo online rollback pilot
 
 - Host Game accepts a one-player test lobby, without a configured external
   IP address or listening port. The local GGRS session still uses the
@@ -1647,7 +1826,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   the two/three-player regressions also passed. Actual gameplay remains
   unverified.
 
-## 2026-12-19 — Rollback presentation coordinate services
+## 2026-12-19 â€” Rollback presentation coordinate services
 
 - Reviewed the solo 0.2.83 session
   `menu-v0.2.83-20261219-192348-df47f8c2`. Line 45 of native-errors.log
@@ -1668,7 +1847,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Offline runtime/host/recompiler checks passed. No game build or launch.
   The full real solo gameplay route remains unverified.
 
-## 2026-12-19 — Synchronized calendar services
+## 2026-12-19 â€” Synchronized calendar services
 
 - Reviewed the latest solo 0.2.831 session
   `menu-v0.2.831-20261219-193326-85147dc0`. It reached the source
@@ -1692,7 +1871,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Offline runtime, host and recompiler checks passed. Actual gameplay
   after the calendar service still requires the next user trial.
 
-## 2026-12-19 — Deterministic resource path extension replacement
+## 2026-12-19 â€” Deterministic resource path extension replacement
 
 - Reviewed the latest 0.2.833 solo log
   `menu-v0.2.833-20261219-195100-3cb8926f`. It reached the source
@@ -1710,7 +1889,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   operation, and a Windows native-equivalence test covering the path
   cases and buffer boundaries. No game build or gameplay launch.
 
-## 2026-12-19 — Rollback-owned graphics device capabilities
+## 2026-12-19 â€” Rollback-owned graphics device capabilities
 
 - Reviewed the 0.2.834 solo session
   menu-v0.2.834-20261219-200256-ddf060a4. It started the 120 Hz
@@ -1729,7 +1908,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   dispatcher cases. No new game build, launch, or publication.
   Live gameplay and mixed-hardware session validation remain pending.
 
-## 2026-12-19 — Confirmed stencil clear HRESULT and diagnostics
+## 2026-12-19 â€” Confirmed stencil clear HRESULT and diagnostics
 
 - Reviewed 0.2.835 solo session menu-v0.2.835-20261219-201543-a56bd935.
   The session started at 120 Hz, progressed beyond GetCaps and reached
@@ -1752,7 +1931,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   or launch. The next live trial must confirm scene progression.
   Full cooperative rollback test group passed (12/12); media journal tests passed (2/2).
 
-## 2026-12-19 — Reversible online save file services
+## 2026-12-19 â€” Reversible online save file services
 
 - The 0.2.836 solo log menu-v0.2.836-20261219-202711-a1bea20d
   progressed beyond the confirmed-media error. The last online sample
@@ -1780,7 +1959,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   build, launch or publication; next solo trial is required.
   Runtime, Win32 host and recompiler checks passed; all five game-lobby tests passed, including solo and two/three-peer synthetic transport.
 
-## 2026-12-19 — Confirmed offscreen surface lifetime
+## 2026-12-19 â€” Confirmed offscreen surface lifetime
 
 - Reviewed 0.2.84 solo log menu-v0.2.84-20261219-204122-f6c8e61c.
   The previous CreateFileA blocker was passed: the log records
@@ -1813,7 +1992,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   creation during gameplay and GPU readback into speculative guest
   memory remain unvalidated. No game build, launch or publication.
 
-## 2026-12-19 — Online timing diagnostics and independent presentation
+## 2026-12-19 â€” Online timing diagnostics and independent presentation
 
 - The previous 0.2.84 solo log reported 556 recovered ticks out of 592
   at its first sample and 721 recovered by tick 3001. A cumulative
@@ -1858,13 +2037,13 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   contracts remain separate work. No claim of actual post-change speed
   or FPS is made.
 
-## 2026-12-20 — Online gameplay pacing, terminal exit and checkpoint comparison
+## 2026-12-20 â€” Online gameplay pacing, terminal exit and checkpoint comparison
 
 - Reviewed 0.2.842 solo session menu-v0.2.842-20261220-005534-bb36bb03:
   5018 confirmed ticks, 109.70 APS, 45.58 APS 1% low, 469 last-accounted
   pending and 2181 recovered ticks. Presentation averaged 1572.06 FPS
   including 68535 repeats; its 1% low was 67.87 FPS. In 14 complete
-  Stage 1 Area 1 windows, weighted APS was 103.86 (91.68–125.34), actual
+  Stage 1 Area 1 windows, weighted APS was 103.86 (91.68â€“125.34), actual
   presentation averaged 25.96 FPS, and simulation consumed approximately
   8.5 ms per tick in the slower windows before media confirmation.
   There were zero predicted/replayed updates and zero rollback loads.
@@ -1902,7 +2081,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   log summary tests passed. No game build or launch. The next trial
   must validate actual APS/FPS and checkpoint agreement between PCs.
 
-## Online — Open lobbies, DNS and presentation diagnostics
+## Online â€” Open lobbies, DNS and presentation diagnostics
 
 - The Windows Host/Join dialog now separates the address and TCP/UDP port
   (default 27888). Hosts bind to all IPv4 interfaces by default; guests can
@@ -1927,7 +2106,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Future UI work: move the connection and lobby controls into the game,
   including editable IP/DNS and port fields and a live participant list.
 
-## Builder — Fix standalone recompiler compilation
+## Builder â€” Fix standalone recompiler compilation
 
 - In fixed_step.rs, retain SourceTick.draw in both feature configurations,
   because gameplay_timer_gate reads it unconditionally. Only the online
@@ -1938,7 +2117,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   locked. Both passed. The recompiler emitted an existing unused-method
   warning in rollback_snapshot.rs. No game build or launch was performed.
 
-## Online — 0.2.843 timing correction
+## Online â€” 0.2.843 timing correction
 
 - Analyzed menu-v0.2.843-20261220-034633-e3321d6f. Vulkan selected
   Immediate. Over 48.391 seconds the session ran 119.67 APS (1% low
@@ -1970,7 +2149,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   tests passed (26, two opt-in tests ignored), and all 15 cooperative
   rollback tests passed. No game build or launch. Actual 120 APS stability and cross-PC start agreement remain pending.
 
-## Storage maintenance — Ten developer builds
+## Storage maintenance â€” Ten developer builds
 
 - Reduced the logical project size from approximately 103.73 GB
   (96.60 GiB) to 27.93 GB (26.01 GiB), measured after cleanup.
@@ -2001,7 +2180,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   compilation was deliberately omitted. No gameplay launch, build,
   commit, remote change or release publication was performed.
 
-## Online — 0.2.844 evidence, version agreement and local multiplayer testing
+## Online â€” 0.2.844 evidence, version agreement and local multiplayer testing
 
 - Compared the completed solo 0.2.843 and 0.2.844 sessions. Mean presentation
   FPS increased from 1574.06 to 1907.46; 1% low FPS from 83.31 to 101.37;
@@ -2041,7 +2220,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - The development storage ceiling is now 50 GB unless justified by a
   documented technical requirement. Measured 30.64 GB during validation.
 
-## Online — 0.2.845 two-instance start checkpoint
+## Online â€” 0.2.845 two-instance start checkpoint
 
 - Reviewed host menu-v0.2.845-20261220-144740-e6e7d727 and guest
   menu-v0.2.845-20261220-144801-a989722c. Both completed the lobby
@@ -2076,7 +2255,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   remains pending the next two-instance user test. No game build or
   launch performed.
 
-## Online — 0.2.846 two-instance start checkpoint
+## Online â€” 0.2.846 two-instance start checkpoint
 
 - Reviewed host `menu-v0.2.846-20261221-001358-cdd66156` and guest
   `menu-v0.2.846-20261221-001419-14cc6945`. Both attempts reached
@@ -2105,7 +2284,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   The deliberate mismatch test verified a 16-byte differing span.
   No game build, portable update, or gameplay launch performed.
 
-## Online — 0.2.847 two-instance start checkpoint
+## Online â€” 0.2.847 two-instance start checkpoint
 
 - Reviewed host `menu-v0.2.847-20261221-002842-a736024a` and guest
   `menu-v0.2.847-20261221-002912-815cc3c7`. The 60-tick prelude again
@@ -2135,7 +2314,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Actual checkpoint equality remains pending a two-instance game test.
   No game build, portable update or gameplay launch performed.
 
-## Online — 0.2.848 two-instance start checkpoint
+## Online â€” 0.2.848 two-instance start checkpoint
 
 - Reviewed host `menu-v0.2.848-20261221-004058-2906f75c` and guest
   `menu-v0.2.848-20261221-004131-7e6b706e`. Both again reached scene 4
@@ -2173,7 +2352,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - Host and standalone recompiler type checks also passed. The standalone
   configuration emitted the existing warning about unused snapshot methods.
 
-## Online — 0.2.849 two-instance start checkpoint
+## Online â€” 0.2.849 two-instance start checkpoint
 
 - Reviewed host `menu-v0.2.849-20261221-005344-d0be1991` and guest
   `menu-v0.2.849-20261221-005401-a290b74c`. Both completed the same
@@ -2213,7 +2392,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   warning in standalone configuration). Actual two-instance gameplay
   remains unverified. No new game executable or Portable was generated.
 
-## Online — first real tavern sessions and voluntary character catalog
+## Online â€” first real tavern sessions and voluntary character catalog
 
 - Reviewed the four newest local sessions: 005401-a290b74c (earlier
   checkpoint rejection), 010637-2c8eb204, 010743-a1f53ca2 and
@@ -2251,7 +2430,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   unused-method warning). Real two-instance stage/gameplay test pending.
   No game build or portable was generated.
 
-## Rendering performance — Mambo logs and source render kernels
+## Rendering performance â€” Mambo logs and source render kernels
 
 - Reviewed `rbo_testers/Mambo-tester/logs.zip` and the latest PC archive.
   Mambo's latest complete gameplay session, 0.2.82
@@ -2263,19 +2442,19 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   the long 0.2.82 run were 69.802 s over 1858.159 s logged wall time
   (3.76%, not GPU execution time). Recurrent CPU samples include matrix
   operations, x87 conversion, FOB and render-record preparation/sorting.
-- Latest PC Online logs report 1324.30–1553.82 presented FPS but only
-  104.5–118.8 distinct confirmed source images per second. Added explicit
+- Latest PC Online logs report 1324.30â€“1553.82 presented FPS but only
+  104.5â€“118.8 distinct confirmed source images per second. Added explicit
   final `unique_fps` and `low_1pct_avg_unique_fps` and interval unique
   1% low to distinguish newly rendered source images from repeated
   presentations. No presentation cap change or simulation-rate change.
-- 004461D0, sort at 00446260–004462DF: replace translated passes with
+- 004461D0, sort at 00446260â€“004462DF: replace translated passes with
   bounded native passes. Preserve original signed comparison and immediate
   swaps (including equal-key ordering), final scratch triple, registers,
   flags, instruction budget and source block accounting. Stop before a
   requested internal checkpoint; fallback on aliases and invalid spans.
   Reviewed executable range SHA-256 and checked actual in-memory code
   generation using the original read-only executable.
-- 00449080, reciprocal loop 0044908F–004490B6:
+- 00449080, reciprocal loop 0044908Fâ€“004490B6:
   fuse exact zero comparison, reciprocal and binary32 store. Hardware x87
   uses guest control-word precision/rounding and preserves virtual TOP,
   sticky exception flags, the observed FNSTSW value, and integer flags.
@@ -2295,9 +2474,9 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   unverified. Cross-mode character progression is deferred until the
   performance work requested first is validated.
 
-## Rendering performance continuation — collection and batched reciprocity
+## Rendering performance continuation â€” collection and batched reciprocity
 
-- 004461F6–00446248 is the source render-record collection loop for up
+- 004461F6â€“00446248 is the source render-record collection loop for up
   to 40 records before the reviewed sort. It checks occupancy and the
   special tag, then builds ordered triples of index, source pointer and
   depth key. Fuse a bounded prefix, preserving exact source ordering,
@@ -2305,7 +2484,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   budgets, and failure/checkpoint boundaries. Use contiguous checked
   memory spans and commit only actual output records. The AOT hook has
   a reviewed SHA-256 guard and in-memory original code-generation test.
-- Extend 0044908F–004490B6 to batch up to 32 reciprocal vertices per
+- Extend 0044908Fâ€“004490B6 to batch up to 32 reciprocal vertices per
   checked source span. Maintain the exact guest x87 rounding and status
   after each vertex and return to the scalar path on unsupported input.
   Add low-cost render-kernel attempts/hits/source-unit counters to the
@@ -2321,7 +2500,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   was generated. End-to-end FPS remains pending a real gameplay test.
 
 
-## 2026-12-21 — Live client geometry and batched vertex offsets
+## 2026-12-21 â€” Live client geometry and batched vertex offsets
 
 - Reviewed the three latest developer sessions in `out/manual-tests/logs.zip`.
   v0.2.850 (Vulkan, 1024x768 windowed) reached Stage 1 Area 4: gameplay
@@ -2338,12 +2517,12 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   `vulkan_session.rs`, and `d3d_targets.rs` in rbo-host-win32.
 - The CPU profile repeatedly reports source-side transformations, matrix
   multiplication, x87 conversion, linked lists and FOB dispatch while Vulkan
-  CPU encode/submit costs approximately 0.29–0.53 s per 10 s in late gameplay
+  CPU encode/submit costs approximately 0.29â€“0.53 s per 10 s in late gameplay
   windows. This metric excludes GPU execution. Existing render-kernel hit
   counts: collect 1,673,034/1,930,633; sort 1,117,465/1,472,108; reciprocal
   3,146,837/3,241,640 across reported windows. These are sampled windows,
   not a complete GPU or per-frame attribution.
-- Batch four vertices in 0044690B–00446926 within the existing guarded AOT
+- Batch four vertices in 0044690Bâ€“00446926 within the existing guarded AOT
   hook. Inputs: EAX vertex pointer, ECX remaining count, global XY offsets
   at 0047A284. Effects: ordered XY stores at stride 32, exact x87 precision,
   registers, flags and instruction/action budgets; fallback at exceptional
@@ -2352,14 +2531,14 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   `machine.rs` and `profiling.rs`; new `vertex_offset_batch` counters record
   attempts, hits and vertices. No regenerated guest code is needed.
 - Isolated Release microbenchmark with 400,000 vertices per trial:
-  individual 51.93–52.07 ns/vertex, batched 27.94–29.90 ns/vertex (~1.80x).
+  individual 51.93â€“52.07 ns/vertex, batched 27.94â€“29.90 ns/vertex (~1.80x).
   Runtime Release unit tests: 227 passed, 18 ignored; host test-target
   compile check passed. No game build or game launch. Actual window behavior,
   FPS improvement and rollback gameplay remain subject to user validation.
   Fixed timestep and the 120 APS simulation clock are unchanged. No tools
   were installed or configuration changed.
 
-## 2026-12-21 — Temporary offline APS throughput experiment
+## 2026-12-21 â€” Temporary offline APS throughput experiment
 
 - Enabled `UNLOCK_OFFLINE_APS` in `crates/rbo-runtime/src/fixed_step.rs`.
   Offline interactive scenes execute one source update and draw per advancing
@@ -2373,7 +2552,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   No game build or launch performed; throughput remains to be measured by the user.
 
 
-## 2026-12-21 — Restore 120 Hz and optimize five CPU paths
+## 2026-12-21 â€” Restore 120 Hz and optimize five CPU paths
 
 - Restored `UNLOCK_OFFLINE_APS = false` in `fixed_step.rs`. The original
   offline elapsed-time accumulator and synchronized online 120 Hz clock are
@@ -2401,10 +2580,10 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   in callers. The source return address, four local stack words, flags, virtual
   x87 state, instruction count and action budget remain exact. A partial slice,
   checkpoint, unmapped span or fault falls back to the original CALL.
-- FOB opcode fetch at 00428ADA–00428AF3 and 00427B60–00427B78: validate both
+- FOB opcode fetch at 00428ADAâ€“00428AF3 and 00427B60â€“00427B78: validate both
   global pointers, dereferences and opcode before committing registers and CMP
   flags. Retain the original lifetime check at 00428D2C, branch targets and all
-  opcode handlers. Entity/list traversal at 0043BEAE–0043BEBC: walk up to 16
+  opcode handlers. Entity/list traversal at 0043BEAEâ€“0043BEBC: walk up to 16
   links while validating each read and checking that the writable head slot does
   not alias a link; commit the final head, registers, flags and exact original
   instruction/action counts. Fallback on access faults and budget/checkpoint
@@ -2432,7 +2611,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   must be validated by the user.
 
 
-## 2026-12-21 — Fix v0.2.853 startup FOB dispatch regression
+## 2026-12-21 â€” Fix v0.2.853 startup FOB dispatch regression
 
 - Latest developer session `menu-v0.2.853-20261221-144906-08236993`
   (Vulkan, 1280x960 windowed) exited with code 1 before the title at
@@ -2457,7 +2636,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Gameplay and end-to-end FPS/APS validation remain pending.
 
 
-## 2026-12-21 — Per-player character catalogs and confirmed local progression
+## 2026-12-21 â€” Per-player character catalogs and confirmed local progression
 
 - Game protocol 000015 replaces the shared fifteen-record capacity with
   fifteen original numbered slots for each of one, two or three owners.
@@ -2468,10 +2647,10 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
 - The source loader at 0044E960 (caller 0044EA70, destination record at
   02657C88 + owner * 0x598), writer at 0044EAA0 (explicit player and slot),
   and deletion wrapper at 0044EBC0 resolve their original one-based filename
-  requests to session-only virtual names 01–45. The global occupancy probe
+  requests to session-only virtual names 01â€“45. The global occupancy probe
   at 0044EC10 retains its owner-zero scope. The reviewed 00405AC7 comparison
   skips a same-number conflict between different owners only during the
-  namespaced online source tick. The original 0–14 browsing/selection range,
+  namespaced online source tick. The original 0â€“14 browsing/selection range,
   game records, 120 Hz fixed timestep, offline conflict check and mechanics
   are retained. The exact source frames were verified by running the generated
   loader, writer and deletion prologues against synthetic records up to the CRT
@@ -2515,7 +2694,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Real tavern selection, character creation/level-up in gameplay and visual
   acceptance require the user's next Recompile dev build and tests.
 
-## 2026-12-21 — Restore the common initial Online render state
+## 2026-12-21 â€” Restore the common initial Online render state
 
 - Both 0.2.855 local two-instance logs established the lobby, then rejected the
   source start checkpoint before the tavern. The comparison isolated one
@@ -2532,7 +2711,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   selection redesign is deferred until the connection is stable in actual
   two-instance and separate-computer tests.
 
-## 2026-12-21 — Remove the experimental Online catalog exchange
+## 2026-12-21 â€” Remove the experimental Online catalog exchange
 
 - Two 0.2.856 Online sessions started successfully but reported zero imported
   characters. The unchecked lobby option replaced the local catalog with an
@@ -2554,7 +2733,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Runtime suite: 285 passed, 23 ignored. Windows host cargo check passed.
   No game build or visual test was performed.
 
-## 2026-12-21 — Pass the active version through legacy Portable runners
+## 2026-12-21 â€” Pass the active version through legacy Portable runners
 
 - Mambo's latest available ZIP session is 0.2.842 and ended normally after
   the host rejected its initial checkpoint. A later screenshot shows Online
@@ -2572,7 +2751,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   and the original package version 0.2.8. No game build, Portable creation,
   tester log modification, GitHub publication, or gameplay launch performed.
 
-## 2026-12-21 — Independent local characters over P2P (protocol 000017)
+## 2026-12-21 â€” Independent local characters over P2P (protocol 000017)
 
 - The 0.2.857 host and Mambo used identical executable hashes, but their
   distinct character catalogs were rejected before native Start Game. Restore
@@ -2621,7 +2800,7 @@ Updated README.md, AGENTS.md, CHANGELOG.md, compatibility, research, decision an
   Project logical storage after verification: 38.07 GB (35.45 GiB).
   No game executable, Portable, release or publication was produced.
 
-## 2026-12-21 — Cross-computer title checkpoint correction (protocol 000018)
+## 2026-12-21 â€” Cross-computer title checkpoint correction (protocol 000018)
 
 - The 0.2.86 host and Mambo agreed on the executable, six character records
   (four host and two guest), CPU, allocator, resource identities, graphics,
@@ -2785,7 +2964,7 @@ Fixed an issue that prevented older tester releases from updating through the ne
 - Fixed a setup issue that could interrupt recompilation when the extracted launcher was missing.
 - Setup now verifies installation files before compilation and reports the missing file if a required input is unavailable.
 
-## Native 16:9 corrections for View Ranking and Stages 1–3
+## Native 16:9 corrections for View Ranking and Stages 1â€“3
 
 - Route source scene 10 through the same scrolling-background presentation as the title. Keep ranking tables and navigation in their original layout.
 - Reuse matched original landscape textures at their source scale for Stage 1 Area 3 left and Area 6 right, Stage 2 Area 8 left, and Stage 3 Areas 3 and 8 right and Area 9 left. The extension carries the adjoining texture coordinates and interpolated depth.
@@ -2821,7 +3000,7 @@ Fixed an issue that prevented older tester releases from updating through the ne
 ## FontLab title reference selector
 
 - tools/font_lab.py reads four local base TITLE.IMG rectangles. tools/font_lab.html lets the user select the comparison independently of the editable sample. Documented in reverse-engineering/LOCALIZATION.md. Regenerated ignored out/FontLab.html.
-- Node canvas stub checked four nonempty 208 × 32 references, Online defaults, profile reset and 12 samples. Browser visuals pending. No game build or changes to original files.
+- Node canvas stub checked four nonempty 208 Ã— 32 references, Online defaults, profile reset and 12 samples. Browser visuals pending. No game build or changes to original files.
 
 ## Dialogue location audit
 

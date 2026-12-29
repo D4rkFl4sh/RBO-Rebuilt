@@ -16,7 +16,7 @@ struct Target {
 }
 // Every source draw contains at most two triangles. Keep its GPU copy inline
 // instead of allocating and freeing a separate heap block for every sprite.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct VertexBytes {
     bytes: [u8; 192],
     len: usize,
@@ -107,6 +107,7 @@ fn compatible_draws(a: &Command, b: &Command) -> bool {
 }
 
 pub struct Renderer {
+    geometry: Vec<Option<crate::frontend::Geometry<VertexBytes>>>,
     presentation: crate::presentation::Presentation,
     scene: Option<u32>,
     camera: [f32; 2],
@@ -167,6 +168,7 @@ impl Renderer {
         state[25] = 8;
         Ok(Self {
             presentation: Default::default(),
+            geometry: Vec::new(),
             scene: None,
             camera: [0.; 2],
             resampled_copies: 0,

@@ -409,6 +409,113 @@ impl Machine {
         if !self.visual.wide{return value;}
         self.visual.comparison(pc,value,self.memory.read32(0xd7d0c8).ok())
     }
+    /// Consecutive register/immediate pushes in graphic argument setup.
+    /// No operand reads ESP or memory. Bail before any write on a partial
+    /// budget, unusual stack or fault so scalar ticks retain fault order.
+    #[inline]
+    pub fn try_push_args<const N: usize>(&mut self, values: [u32; N], last_pc: u32) -> bool {
+        let sp = self.regs[4];
+        if !(2..=8).contains(&N) || sp > STACK_BASE + STACK_SIZE
+            || sp < STACK_BASE + (N * 4) as u32
+            || self.budget.saturating_sub(self.steps) < N as u64 {
+            return false;
+        }
+        let next = sp - (N * 4) as u32;
+        let Ok(dst) = self.memory.writable_bytes(next, N * 4) else { return false };
+        for (word, value) in dst.chunks_exact_mut(4).rev().zip(values) {
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+        self.regs[4] = next;
+        self.steps += N as u64;
+        self.pc = last_pc;
+        true
+    }
+
+    /// Validate the entire register save area before changing guest state.
+    /// The two incoming arguments are above the original stack pointer.
+    #[inline]
+    pub fn try_graphics_entry<const PC: u32>(&mut self) -> bool {
+        let (locals, count, steps, last) = match PC {
+            0x447720 => (776, 4, 7, 0x447737),
+            0x446740 => (420, 7, 8, 0x446751),
+            0x401850 => (444, 1, 5, 0x40185e),
+            _ => return false,
+        };
+        let sp = self.regs[4];
+        let size = count * 4;
+        if self.budget.saturating_sub(self.steps) < steps
+            || sp < STACK_BASE + locals + size || sp > STACK_BASE + STACK_SIZE {
+            return false;
+        }
+        let (arg1, arg2) = if PC == 0x447720 {
+            if sp > STACK_BASE + STACK_SIZE - 12 { return false; }
+            let Ok(pair) = self.memory.read_word_pair(sp + 4, sp + 8) else { return false };
+            pair
+        } else if PC == 0x401850 {
+            let Ok(value) = self.memory.read32(0x494024) else { return false };
+            (value, 0)
+        } else { (0, 0) };
+        let next = sp - locals - size;
+        let Ok(dst) = self.memory.writable_bytes(next, size as usize) else { return false };
+        let saved = [self.regs[3], self.regs[5], self.regs[6], self.regs[7], 500, 0, 0];
+        if PC == 0x401850 {
+            dst.copy_from_slice(&self.regs[6].to_le_bytes());
+            self.regs[0] = arg1;
+            self.regs[6] = 0;
+            self.sub(arg1, 0, 32);
+        } else {
+            for (word, value) in dst.chunks_exact_mut(4).rev().zip(saved) {
+                word.copy_from_slice(&value.to_le_bytes());
+            }
+            self.sub(sp, locals, 32);
+            if PC == 0x447720 {
+                self.regs[5] = arg1;
+                self.regs[6] = arg2;
+            }
+        }
+        self.regs[4] = next;
+        self.steps += steps;
+        self.pc = last;
+        true
+    }
+
+    // 004483E0: [esp+4] cannot overlap either save slot. Validate all
+    // addresses before committing the frame. CMP overwrites SUB/XOR flags.
+    #[inline]
+    pub fn try_scene_entry(&mut self) -> Option<u32> {
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 7
+            || sp < STACK_BASE + 144 || sp > STACK_BASE + STACK_SIZE - 8 {
+            return None;
+        }
+        let node = self.memory.read32(sp + 4).ok()?;
+        let dst = self.memory.writable_bytes(sp - 144, 8).ok()?;
+        dst[..4].copy_from_slice(&self.regs[6].to_le_bytes());
+        dst[4..].copy_from_slice(&self.regs[3].to_le_bytes());
+        self.regs[4] = sp - 144;
+        self.regs[6] = node;
+        self.regs[3] = 0;
+        self.sub(node, 0, 32);
+        self.steps += 7;
+        self.pc = 0x4483f3;
+        Some(if node == 0 { 0x44878e } else { 0x4483f9 })
+    }
+
+    #[inline]
+    pub fn try_transform_call_args(&mut self) -> bool {
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 5
+            || sp < STACK_BASE + 8 || sp > STACK_BASE + STACK_SIZE - 16 {
+            return false;
+        }
+        let Ok((a, b)) = self.memory.read_word_pair(sp + 12, sp + 8) else { return false };
+        if !self.try_push_args([a, b], 0x43b0af) { return false; }
+        self.regs[0] = a;
+        self.regs[6] = b;
+        self.steps += 2;
+        true
+    }
+
     pub fn push32(&mut self, v: u32) -> Result<()> {
         let sp = self.regs[4].wrapping_sub(4);
         self.memory.write32(sp, v)?;
@@ -634,6 +741,7 @@ impl Machine {
                 self.regs[pointer] = base;
                 self.sub(slot, u32::MAX, 32);
                 self.steps = steps;
+                if self.profiler.gameplay { self.profiler.work.live_slots += 1; }
                 self.pc = 0x45cad2;
                 return Some(0x45cad8);
             }
@@ -740,6 +848,7 @@ impl Machine {
                 self.regs[6] = first;
                 self.regs[7] = 0;
                 self.steps = steps;
+                if self.profiler.gameplay { self.profiler.work.live_slots += 1; }
                 self.pc = 0x45cad2;
                 return Some(0x45cad8);
             }
@@ -1264,6 +1373,9 @@ impl Machine {
         self.slice_left = remaining;
         self.pc = 0x446248;
         self.profiler.render_hit(0, next_index - index);
+        if self.profiler.gameplay {
+            self.profiler.work.visible_records += u64::from(count - initial_count);
+        }
         Some(if next_index == 40 { EXIT } else { HEAD })
     }
 
@@ -1302,12 +1414,13 @@ impl Machine {
         let mut next_index = index;
         let mut last_swap = None;
         let mut last_ebp = self.regs[5];
+        // Only the initialized prefix is replayed. Reuse it across all rows.
+        let mut changes = [(0usize, [0u8; 12]); 39];
         while next_index < count {
             let start = ((next_index - index) * 12) as usize;
             let row = &mut records[start..];
             let mut first: [u8; 12] = row[..12].try_into().ok()?;
             let mut first_key = i32::from_le_bytes(first[8..12].try_into().ok()?);
-            let mut changes = [(0usize, [0u8; 12]); 39];
             let mut swaps = 0usize;
             let mut ebp = 0;
             for (j, record) in row[12..].chunks_exact(12).enumerate() {
@@ -1438,10 +1551,8 @@ impl Machine {
             || [self.slice_stop, self.slice_checkpoint].into_iter().any(|pc| pc > head && pc <= branch) {
             return None;
         }
-        let program_slot = self.memory.read32(0xab6b64).ok()?;
-        let offset_slot = self.memory.read32(0xab2244).ok()?;
-        let program = self.memory.read32(program_slot).ok()?;
-        let offset = self.memory.read32(offset_slot).ok()?;
+        let (program_slot, offset_slot) = self.memory.read_word_pair(0xab6b64, 0xab2244).ok()?;
+        let (program, offset) = self.memory.read_word_pair(program_slot, offset_slot).ok()?;
         let opcode = u32::from(self.memory.read16(program.wrapping_add(offset)).ok()?);
         if STACK {
             self.regs[0] = opcode;
@@ -1453,8 +1564,9 @@ impl Machine {
             self.regs[2] = opcode;
             self.regs[7] = offset;
         }
-        self.logic(0, 32);
+        // CMP replaces every status bit written by the preceding XOR.
         self.sub(opcode, limit, 32);
+        if self.profiler.gameplay { self.profiler.work.opcodes += 1; }
         self.steps = steps;
         self.slice_left -= 7;
         self.pc = branch;
@@ -1471,7 +1583,7 @@ impl Machine {
         const EXIT: u32 = 0x43bebe;
         let boundaries = [self.slice_stop, self.slice_checkpoint];
         if boundaries.into_iter().any(|pc| pc > HEAD && pc < EXIT) { return None; }
-        let max = self.slice_left.saturating_add(1).min(16)
+        let max = self.slice_left.saturating_add(1).min(64)
             .min(self.budget.saturating_sub(self.steps) / 6);
         let max = if boundaries.contains(&HEAD) { max.min(1) } else { max };
         if max == 0 { return None; }
@@ -1480,13 +1592,22 @@ impl Machine {
             || u64::from(slot) + 4 <= u64::from(address);
         let first = self.memory.read32(slot).ok()?.wrapping_add(20);
         if !disjoint(first) { return None; }
-        let mut current = self.memory.read32(first).ok()?;
+        // Keep the cursor and page in locals until the single head-slot commit.
+        let mut page = self.memory.clean_page(first);
+        let mut current = page.and_then(|view| crate::Memory::page_word(view, first))
+            .or_else(|| self.memory.read32(first).ok())?;
         let mut next;
         let mut completed = 0;
         loop {
             let link = current.wrapping_add(20);
             if !disjoint(link) { return None; }
-            next = self.memory.read32(link).ok()?;
+            next = match page.and_then(|view| crate::Memory::page_word(view, link)) {
+                Some(word) => word,
+                None => {
+                    page = self.memory.clean_page(link);
+                    self.memory.read32(link).ok()?
+                }
+            };
             completed += 1;
             if next == 0 || completed == max { break; }
             current = next;
@@ -1499,6 +1620,7 @@ impl Machine {
         self.slice_left -= completed - 1;
         self.pc = 0x43bebc;
         self.profiler.render_hit(5, completed as u32);
+        if self.profiler.gameplay { self.profiler.work.nodes += completed; }
         Some(if next == 0 { EXIT } else { HEAD })
     }
 
@@ -1837,10 +1959,26 @@ impl Machine {
                 scene, hashes, bytes, reused, elapsed.as_secs_f64() * 1000.0));
         }
     }
+    pub fn set_profile_owners(&mut self, owners: &'static [(u32,u32)]) {
+        self.profiler.set_owners(owners);
+    }
+
+    pub fn profile_gameplay(&mut self, enabled: bool) {
+        self.profiler.gameplay = enabled;
+        if !enabled { self.profiler.logic_start = None; }
+    }
+
+    pub fn finish_profile_slice(&mut self) -> &mut crate::FrameWork {
+        // Host services may re-enter this machine. Exclude nested work from
+        // guest samples while keeping the whole update's wall clock open.
+        self.profiler.gameplay = false;
+        &mut self.profiler.work
+    }
+
     pub fn profile_graphics_entries(&mut self, enabled:bool) {
         self.profiler.detailed = enabled;
     }
-    pub fn take_graphics_times(&mut self) -> [u64;6] {
+    pub fn take_graphics_times(&mut self) -> [u64;21] {
         std::mem::take(&mut self.profiler.graphics_ns)
     }
     pub fn dot_statistics(&self)->[u64;2]{self.profiler.dot_counts()}
@@ -2543,11 +2681,17 @@ impl Machine {
         self.slice_left = 0;
         result
     }
-    /// Only for generated, intra-function jumps to ordinary compiled blocks.
+    /// Generated links must stop before a callback, checkpoint or slice end.
+    #[inline(always)]
+    pub fn can_link_block(&self, next: u32) -> bool {
+        self.slice_left != 0 && next != self.slice_stop && next != self.slice_checkpoint
+    }
+
+    /// Only for generated jumps to ordinary compiled blocks.
     /// Preserve the outer dispatcher's action count and both stop boundaries.
     #[inline(always)]
     pub fn link_block(&mut self, next: u32) -> bool {
-        if self.slice_left == 0 || next == self.slice_stop || next == self.slice_checkpoint {
+        if !self.can_link_block(next) {
             return false;
         }
         self.slice_left -= 1;
@@ -2564,6 +2708,14 @@ impl Machine {
                 return Ok(Suspension::Yielded);
             }
             self.slice_left -= 1;
+            // Gated gameplay update, including services and slice boundaries.
+            if self.pc == 0x436010 && self.profiler.gameplay {
+                self.profiler.logic_start = Some(std::time::Instant::now());
+            } else if self.pc == 0x439533 {
+                if let Some(start) = self.profiler.logic_start.take() {
+                    self.profiler.work.logic_ns.push(start.elapsed().as_nanos() as u64);
+                }
+            }
             if matches!(self.pc, title_settings::HOST_PROBE | title_settings::JOIN_PROBE) {
                 if !self.live_diagnostics || self.memory.read32(self.regs[4])? != 0x46c13b {
                     return Err("Invalid Online menu service boundary".into());
@@ -2667,10 +2819,24 @@ impl Machine {
                 }));
             }
             let pc=self.pc;let sample=self.profiler.start();
-            let graphics = self.profiler.graphics_start(pc);
+            let sampled = self.profiler.sample_function();
+            let slot = if self.profiler.detailed || sampled {
+                self.profiler.graphics_slot(pc)
+            } else { None };
+            // Share a timestamp when block and function sampling coincide.
+            let timer = if sampled || slot.is_some() {
+                Some(sample.unwrap_or_else(std::time::Instant::now))
+            } else { None };
             let result=dispatch(self);
-            if let Some((slot,start)) = graphics {
-                self.profiler.graphics_ns[slot] += start.elapsed().as_nanos() as u64;
+            if let Some(start) = timer {
+                let ns = start.elapsed().as_nanos() as u64;
+                if self.profiler.detailed {
+                    if let Some(i) = slot { self.profiler.graphics_ns[i] += ns; }
+                }
+                if sampled {
+                    let owner = self.profiler.owner(pc);
+                    self.profiler.work.samples.push((owner, ns, slot.is_none()));
+                }
             }
             if let Some(start)=sample{self.profiler.end(pc,start);}
             let flow = result.map_err(|e| format!("AOT fault at {:08x}: {e}", self.pc))?;
@@ -2826,6 +2992,34 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_entry_matches_scalar_and_declines_short_budget() {
+        for node in [0, 1, 0x80000000, u32::MAX] {
+            let mut m = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+            m.regs[3] = 17;
+            m.regs[6] = 29;
+            let sp = m.regs[4];
+            m.memory.write32(sp + 4, node).unwrap();
+            let regs = m.regs;
+            m.budget = m.steps + 6;
+            assert_eq!(m.try_scene_entry(), None);
+            assert_eq!(m.regs, regs);
+            let mut scalar = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+            scalar.flags = m.flags;
+            scalar.sub(sp, 136, 32);
+            scalar.logic(0, 32);
+            scalar.sub(node, 0, 32);
+            m.budget += 1;
+            assert_eq!(m.try_scene_entry(), Some(if node == 0 { 0x44878e } else { 0x4483f9 }));
+            assert_eq!(m.flags, scalar.flags);
+            assert_eq!(m.steps, m.budget);
+            assert_eq!(m.regs[4], sp - 144);
+            assert_eq!(m.memory.read32(sp - 144).unwrap(), 29);
+            assert_eq!(m.memory.read32(sp - 140).unwrap(), 17);
+            assert_eq!((m.regs[3], m.regs[6]), (0, node));
+        }
+    }
 
     #[test]
     fn cached_matrix_replays_status_only_for_identical_inputs() {
@@ -3776,6 +3970,28 @@ mod fob_and_entity_tests {
             }
             eprintln!("entity fast={fast} ns/node={:.2}",start.elapsed().as_nanos() as f64/(2_000.0*511.0));
         }
+    }
+
+    #[test]
+    fn graphic_push_batch_matches_scalar_stack_and_rejects_short_budget() {
+        let mut batch = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+        let mut scalar = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+        let values = [1, 0xabcdef01, 0xffffffff, 7];
+        let sp = batch.regs[4];
+        batch.budget = batch.steps + 3;
+        assert!(!batch.try_push_args(values, 0x43af18));
+        assert_eq!(batch.regs[4], sp);
+        assert_eq!(batch.steps, scalar.steps);
+        batch.budget = batch.steps + 4;
+        scalar.budget = batch.budget;
+        for (pc, v) in [0x43af10, 0x43af11, 0x43af16, 0x43af18].into_iter().zip(values) {
+            scalar.tick(pc).unwrap();
+            scalar.push32(v).unwrap();
+        }
+        assert!(batch.try_push_args(values, 0x43af18));
+        assert_eq!((batch.pc,batch.steps,batch.regs,batch.flags),
+                   (scalar.pc,scalar.steps,scalar.regs,scalar.flags));
+        assert_eq!(batch.memory.read(sp-16,16).unwrap(), scalar.memory.read(sp-16,16).unwrap());
     }
 
     #[test]

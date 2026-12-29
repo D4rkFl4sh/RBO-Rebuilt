@@ -312,6 +312,8 @@ impl Host for ReadOnlyFiles {
                     use std::os::windows::fs::OpenOptionsExt;
                     options.share_mode(*share).custom_flags(*flags);
                 }
+                let packed = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pac"));
+                let image = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("img"));
                 match options.open(path) {
                     Ok(file) => {
                         let identity = requested.map(|path| ResourceIdentity::new(path, *share, *flags, &file)).transpose()?;
@@ -320,7 +322,15 @@ impl Host for ReadOnlyFiles {
                             .next
                             .checked_add(1)
                             .ok_or("File handle table exhausted")?;
-                        self.files.insert(token, ResourceFile::new(file));
+                        let resource = if image && self.rollback_files.is_none()
+                            && *share == 7 && *flags & 0x0400_0000 == 0 {
+                            ResourceFile::new_image(file)
+                        } else if packed && self.rollback_files.is_none() {
+                            ResourceFile::new_archive(file)
+                        } else {
+                            ResourceFile::new(file)
+                        };
+                        self.files.insert(token, resource);
                         #[cfg(feature = "online-experiment")]
                         self.open_paths.insert(token,(open_path,*share,*flags));
                         if let (Some(identities), Some(identity)) = (&mut self.rollback_files, identity) {
@@ -422,14 +432,29 @@ impl Host for ReadOnlyFiles {
                     )),
                 }
             }
-            Request::CloseHandle { handle } => Ok(if self.files.remove(handle).is_some() {
-                if let Some(identities) = &mut self.rollback_files { identities.remove(handle); }
-                #[cfg(feature = "online-experiment")]
-                self.open_paths.remove(handle);
-                Reply::value(1)
-            } else {
-                Reply::failure(0, 6)
-            }),
+            Request::CloseHandle { handle } => {
+                let start = std::time::Instant::now();
+                let file = self.files.remove(handle);
+                let kind = file.as_ref().map_or("invalid", ResourceFile::close_kind);
+                let closed = file.is_some();
+                drop(file);
+                let native = start.elapsed();
+                let reply = if closed {
+                    if let Some(identities) = &mut self.rollback_files { identities.remove(handle); }
+                    #[cfg(feature = "online-experiment")]
+                    self.open_paths.remove(handle);
+                    Reply::value(1)
+                } else {
+                    Reply::failure(0, 6)
+                };
+                let total = start.elapsed();
+                if total >= std::time::Duration::from_millis(2) {
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_FILE_CLOSE handle={handle:08x} kind={kind} native_us={} cleanup_us={} total_us={}",
+                        native.as_micros(), total.saturating_sub(native).as_micros(), total.as_micros()));
+                }
+                Ok(reply)
+            }
             Request::GetLastError { value } => Ok(Reply::value(*value)),
             _ => Err("ReadOnlyFiles received non-file service".into()),
         }

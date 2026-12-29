@@ -47,7 +47,10 @@ impl VisualState {
                 self.camera=[0.,0.];self.cull_reserve=0.;
                 // Snapshot the presentation room with the view and keep it on queued draws.
                 let room = gameplay_room(memory);
-                let right = memory.read32(0xaf0368).ok();
+                let right = match room {
+                    Some((2, 2) | (1, 1)) => memory.read32(0xaf0368).ok(),
+                    _ => None,
+                };
                 self.landscape_edges = landscape_room(room).filter(|_| match room {
                     // The exit cave is in the last section. Earlier combat
                     // sections have their own moving right limits and tile joins.
@@ -66,16 +69,25 @@ impl VisualState {
             0x464c70 | 0x4659b2 => self.panel = None,
             0x464e64 => self.panel = u8::try_from(regs[7]).ok().filter(|n| *n < 3),
             0x410d80 => {
-                let command = memory.read32(
-                    regs[4]
-                        .checked_add(8)
-                        .ok_or("Visual queue stack overflow")?,
-                )?;
+                // The queue also runs during catch-up. Keep its metadata even
+                // when drawing is deferred. Read the three stack words together.
+                let sp = regs[4];
+                let command_slot = sp.checked_add(8).ok_or("Visual queue stack overflow")?;
+                let stack = sp.checked_add(12).and_then(|_| memory.read(sp + 4, 12).ok());
+                let command = match stack {
+                    Some(args) => u32::from_le_bytes(args[4..8].try_into().unwrap()),
+                    None => memory.read32(command_slot)?,
+                };
                 let vertices = command
                     .checked_add(0x80)
                     .ok_or("Visual vertex address overflow")?;
-                let origin = regs[4].checked_add(12).and_then(|p| memory.read32(p).ok());
-                let head = memory.read32(regs[4] + 4)?;
+                let (head, origin) = match stack {
+                    Some(args) => (
+                        u32::from_le_bytes(args[..4].try_into().unwrap()),
+                        Some(u32::from_le_bytes(args[8..].try_into().unwrap())),
+                    ),
+                    None => (memory.read32(sp + 4)?, sp.checked_add(12).and_then(|p| memory.read32(p).ok())),
+                };
                 let layer = head
                     .checked_sub(0x76a850)
                     .filter(|n| n % 12 == 0 && *n < 256 * 12)

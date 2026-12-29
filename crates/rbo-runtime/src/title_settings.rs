@@ -226,6 +226,7 @@ impl Machine {
 
     #[doc(hidden)]
     pub fn title_settings_hook(&mut self, pc: u32) -> Result<Option<u32>> {
+        if pc == 0x40ec1b { self.style_player_bubble(); }
         if !self.live_diagnostics {
             return Ok(None);
         }

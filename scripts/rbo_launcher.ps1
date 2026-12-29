@@ -227,7 +227,7 @@ function Get-PauseOnFocusLoss($Value) {
 }
 function Get-GraphicsApi($Value) {
  if($null -eq $Value){return 'vulkan'}
- if($Value -notin @('vulkan','d3d9','d3d11')){throw 'Graphics API no compatible.'}
+ if($Value -notin @('vulkan','d3d9','d3d11','opengl')){throw 'Graphics API no compatible.'}
  return [string]$Value
 }
 function Get-LogEnabled($Value) {
@@ -259,7 +259,7 @@ if($ValidateOnly){
  foreach($value in @(0,1,'true','false')){$rejected=$false;try{$null=Get-PauseOnFocusLoss $value}catch{$rejected=$true};if(-not $rejected){throw 'Settings de pausa invalida aceptada.'}}
  if((Get-GraphicsApi $null) -ne 'vulkan' -or (Get-GraphicsApi 'd3d9') -ne 'd3d9' -or (Get-GraphicsApi 'd3d11') -ne 'd3d11'){throw 'API inesperada.'}
  if(-not(Get-LogEnabled $null) -or (Get-LogEnabled $false) -or -not(Get-LogEnabled $true)){throw 'Logs inesperados.'}
- foreach($value in @('opengl','dx11',0)){$rejected=$false;try{$null=Get-GraphicsApi $value}catch{$rejected=$true};if(-not $rejected){throw 'API invalida aceptada.'}}
+ foreach($value in @('dx11',0)){$rejected=$false;try{$null=Get-GraphicsApi $value}catch{$rejected=$true};if(-not $rejected){throw 'API invalida aceptada.'}}
  foreach($value in @('true','false',0,1)){$rejected=$false;try{$null=Get-LogEnabled $value}catch{$rejected=$true};if(-not $rejected){throw 'Logs invalidos aceptados.'}}
  Write-Output 'Key mapping and volume validated; boolean preferences validated without forms, player or game.';return
 }
@@ -587,8 +587,8 @@ $keepAspect.Checked=if($prefs -and $null -ne $prefs.keep_aspect_ratio){Get-Boole
 $form.Controls.Add($keepAspect)
 $pauseFocus=New-Object Windows.Forms.CheckBox;$pauseFocus.Text='Pause on focus loss';$pauseFocus.Location=New-Object Drawing.Point(20,528);$pauseFocus.AutoSize=$true;$pauseFocus.Checked=Get-PauseOnFocusLoss $(if($prefs){$prefs.pause_on_focus_loss}else{$null});$form.Controls.Add($pauseFocus)
 LabelAt 'Graphics API' 20 564
-$graphicsApi=New-Object Windows.Forms.ComboBox;$graphicsApi.Location=New-Object Drawing.Point(230,560);$graphicsApi.Width=180;$graphicsApi.DropDownStyle='DropDownList';@('Vulkan','Direct3D 9 (experimental)','Direct3D 11')|ForEach-Object{[void]$graphicsApi.Items.Add($_)}
-$apiNames=@('vulkan','d3d9','d3d11');$graphicsApi.SelectedIndex=[Array]::IndexOf($apiNames,(Get-GraphicsApi $(if($prefs){$prefs.graphics_api}else{$null})));$form.Controls.Add($graphicsApi)
+$graphicsApi=New-Object Windows.Forms.ComboBox;$graphicsApi.Location=New-Object Drawing.Point(230,560);$graphicsApi.Width=180;$graphicsApi.DropDownStyle='DropDownList';@('Vulkan','Direct3D 9 (experimental)','Direct3D 11','OpenGL (experimental)')|ForEach-Object{[void]$graphicsApi.Items.Add($_)}
+$apiNames=@('vulkan','d3d9','d3d11','opengl');$graphicsApi.SelectedIndex=[Array]::IndexOf($apiNames,(Get-GraphicsApi $(if($prefs){$prefs.graphics_api}else{$null})));$form.Controls.Add($graphicsApi)
 LabelAt 'Graphics adapter' 20 594
 $gpuAdapter=New-Object Windows.Forms.ComboBox
 $gpuAdapter.SetBounds(230,590,180,25)
@@ -747,6 +747,7 @@ $start.Add_Click({try{
     'vulkan' { 'vulkan-1.dll' }
     'd3d9' { 'd3d9.dll' }
     'd3d11' { 'd3d11.dll'; 'dxgi.dll' }
+    'opengl' { 'opengl32.dll' }
  }
  $missing = @($required | Where-Object {
     -not (Test-Path -LiteralPath (Join-Path $systemFolder $_) -PathType Leaf)
@@ -1267,8 +1268,16 @@ if($portable -or $localBuilder){
  $heading.SetBounds(684,22,254,58)
  $form.Controls.Add($heading)
  $versionLabel=New-Object Windows.Forms.Label
- $versionLabel.SetBounds(686,88,252,27)
+ $versionLabel.SetBounds(686,88,177,27)
+ $versionLabel.AutoEllipsis=$true
  $form.Controls.Add($versionLabel)
+ $gameEdition=New-Object Windows.Forms.ComboBox
+ $gameEdition.AccessibleName='Game edition'
+ $gameEdition.DropDownStyle='DropDownList'
+ $gameEdition.Items.AddRange([object[]]@('Base','EX3'))
+ $gameEdition.SelectedIndex=0
+ $gameEdition.SetBounds(869,83,69,25)
+ $form.Controls.Add($gameEdition)
  $refreshPortableVersion={
   try{
    $form.Text="RBO-Rebuilt v$(Get-LauncherBuildVersion)"

@@ -4928,6 +4928,44 @@ fn dot_expression(block:&[&Instruction])->Result<Option<(usize,String)>>{
 // The only back edge is the node scan, emitted as a loop, never recursion.
 fn hot_successors(pc: u32) -> &'static [u32] {
     match pc {
+        // Stage gameplay 0044ace0. Link only reviewed forward successors.
+        // Loop exits use the function dispatcher.
+        0x44ace7 => &[0x44ae5d, 0x44acf3],
+        0x44acf3 => &[0x44acfa],
+        0x44acfa => &[0x44ad08, 0x44acff],
+        0x44acff => &[0x44ae1b, 0x44ad08],
+        0x44ad08 => &[0x44ad47, 0x44ad10],
+        0x44ad10 => &[0x44ad39, 0x44ad19],
+        0x44ad19 => &[0x44ad39, 0x44ad25],
+        0x44ad25 => &[0x44ad47, 0x44ad2a],
+        0x44ad2a => &[0x44ad47],
+        0x44ad39 => &[0x44ad47],
+        0x44ad47 => &[0x44adb8, 0x44ad4c],
+        0x44ad4c => &[0x44adb8, 0x44ad5d],
+        0x44ad5d => &[0x44adb8, 0x44ad6d],
+        0x44ad6d => &[0x44ad79, 0x44ad77],
+        0x44ad77 => &[0x44ad79],
+        0x44ad80 => &[0x44ad97, 0x44ad94],
+        0x44ad94 => &[0x44ad97],
+        0x44ad97 => &[0x44adb8, 0x44ad9d],
+        0x44ad9d => &[0x44adb8, 0x44ada4],
+        0x44ada4 => &[0x44adb8, 0x44adae],
+        0x44adae => &[0x44adb8],
+        0x44adb8 => &[0x44ae1b, 0x44adc9],
+        0x44adc9 => &[0x44ae1b, 0x44add9],
+        0x44ade3 => &[0x44adfa, 0x44adf7],
+        0x44adf7 => &[0x44adfa],
+        0x44adfa => &[0x44ae1b, 0x44ae00],
+        0x44ae00 => &[0x44ae1b, 0x44ae07],
+        0x44ae07 => &[0x44ae1b, 0x44ae11],
+        0x44ae11 => &[0x44ae1b],
+        0x44ae1b => &[0x44ae51, 0x44ae20],
+        0x44ae20 => &[0x44ae4d, 0x44ae27],
+        0x44ae27 => &[0x44ae51, 0x44ae3b],
+        0x44ae3b => &[0x44ae51],
+        0x44ae4d => &[0x44ae51],
+        0x44ae51 => &[0x44ae5b],
+        0x44ae5b => &[0x44ae5d],
         // Signed angle normalization. Link both correction and skip branches.
         0x410890 => &[0x4108b7, 0x4108b9],
         0x4108b7 => &[0x4108b9],
@@ -4940,6 +4978,30 @@ fn hot_successors(pc: u32) -> &'static [u32] {
         0x43bea4 => &[0x43beae, 0x43bec6],
         0x43beae => &[0x43beae, 0x43bebe],
         0x43bec0 => &[0x43bec6],
+        // FOB context setup and operand paths. Leave calls, lifetime checks
+        // and indirect opcode selection with the existing dispatcher.
+        0x428aa0 => &[0x428aa6],
+        0x428aa6 => &[0x428aa7],
+        0x428aa7 => &[0x428aae],
+        0x428aae => &[0x428aaf],
+        0x428aaf => &[0x428ab5],
+        0x428ab5 => &[0x428aba],
+        0x428aba => &[0x428abd],
+        0x428abd => &[0x428ada, 0x428abf],
+        0x428abf => &[0x428ac0],
+        0x428ac0 => &[0x428e46, 0x428ac6],
+        0x428ac6 => &[0x428acc],
+        0x428acc => &[0x428acd],
+        0x428acd => &[0x428ad2],
+        0x428ad2 => &[0x428ad3],
+        0x428ad3 => &[0x428ad9],
+        0x428b3d => &[0x428b40],
+        0x428b40 => &[0x428b43],
+        0x428b43 => &[0x428d97, 0x428b49],
+        0x428b49 => &[0x428b4c],
+        0x428b4c => &[0x428d8a, 0x428b52],
+        0x428b57 => &[0x428b5a],
+        0x428b5a => &[0x428b5c],
         0x428d2c => &[0x428d2f],
         0x428d2f => &[0x428ada],
         0x428ada => &[0x428ae0],
@@ -4987,7 +5049,7 @@ fn reviewed_dispatch_paths() -> Result<()> {
     functions.extend_from_slice(START_SCRIPT_ADDITIONS);
     let entries = functions.iter().map(|f| f.start).collect();
     let mut edges = 0;
-    for pc in [0x410890, 0x40f680, 0x434480, 0x4342a0, 0x4341f0, 0x43be90, 0x428aa0, 0x427b60, 0x40f7a0, 0x4101d0, 0x410590, 0x47010c, 0x411588, 0x405aa0, 0x405c10, 0x44e960, 0x44eaa0, 0x44ebc0] {
+    for pc in [0x44ace0, 0x410890, 0x40f680, 0x434480, 0x4342a0, 0x4341f0, 0x43be90, 0x428aa0, 0x427b60, 0x40f7a0, 0x4101d0, 0x410590, 0x47010c, 0x411588, 0x405aa0, 0x405c10, 0x44e960, 0x44eaa0, 0x44ebc0] {
         let function = functions.iter().find(|f| f.start == pc).unwrap();
         let (body, blocks) = generate_function(&bytes, function, &entries)?;
         if pc == 0x410890 { assert!(body.contains("m.try_rotation_finish()")); }
@@ -5131,7 +5193,7 @@ fn main() {{
             assert!(parser.wait()?.success(), "syntax at {pc:08x}");
         }
     }
-    assert_eq!(edges, 52);
+    assert_eq!(edges, 138);
     Ok(())
 }
 
@@ -5247,7 +5309,10 @@ fn generate_function(
     for (address, block) in &blocks {
         // Inline the small list-scan and opcode-fetch successors into the
         // generated direct edges. Keep the loop and indirect dispatch intact.
-        if block.len() <= 8 && matches!(*address,
+        let graphics_routine = matches!(function.start, 0x447720 | 0x446740 | 0x401850);
+        if graphics_routine && block.len() <= 6 && hot_successors(*address).is_empty() {
+            source.push_str("#[inline]\n");
+        } else if block.len() <= 8 && matches!(*address,
             0x43be9c | 0x43bea4 | 0x43beae | 0x428b1a | 0x428b1c | 0x428b21 | 0x428b23
                 | 0x428d2f | 0x428ada..=0x428b38 | 0x427b65..=0x427b7e
                 | 0x4108b7..=0x4108c7
@@ -5255,7 +5320,36 @@ fn generate_function(
             source.push_str("#[inline(always)]\n");
         }
         source.push_str(&format!("/// Compiled block at guest {:08x}; no decoder or original instructions at runtime.\npub fn b_{address:08x}(m:&mut Machine)->Result<Flow>{{\n",address));
-        let links = hot_successors(*address);
+        // Link whole small routines and bounded windows of larger ones.
+        // Longer back edges stay in the function loop, never recursive calls.
+        // Keep hand-reviewed links and special entry paths authoritative.
+        let reviewed = hot_successors(*address);
+        let mut direct = [0u32; 2];
+        let mut used = 0;
+        if reviewed.is_empty() && block_dispatch::uses_local_flow(function.start) {
+            let last = block.last().unwrap();
+            let mut add_edge = |target: u32| {
+                if target >= *address && (blocks.len() <= 16
+                    || target / 64 == *address / 64
+                    || (matches!(function.start, 0x4470e0 | 0x446740 | 0x43b0a0 | 0x401850
+                        | 0x4448d0 | 0x4483e0 | 0x447720 | 0x447fd0 | 0x447d10 | 0x446350 | 0x445ed0 | 0x436010)
+                        && target / 256 == *address / 256))
+                    && blocks.contains_key(&target) && !direct[..used].contains(&target)
+                {
+                    direct[used] = target;
+                    used += 1;
+                }
+            };
+            if last.op_count() > 0 && last.op_kind(0) == OpKind::NearBranch32
+                && (last.mnemonic() == Mnemonic::Jmp || condition(last.mnemonic()).is_some())
+            {
+                add_edge(last.near_branch32());
+            }
+            if !matches!(last.mnemonic(), Mnemonic::Jmp | Mnemonic::Ret | Mnemonic::Call) {
+                add_edge(last.next_ip32());
+            }
+        }
+        let links = if reviewed.is_empty() { &direct[..used] } else { reviewed };
         let forward_node = function.start == 0x43be90 && *address == 0x43beae
             && sha256(executable_bytes(bytes, 0x43beae, 16)?)
                 == "8794aad7d7363a2d6bd433b109e8c033a40807b9b2f0089e03ced69d25133428";
@@ -5571,8 +5665,111 @@ fn generate_function(
             source.push_str("scalar(m)\n}\n#[cold]\n#[inline(never)]\nfn scalar(m:&mut Machine)->Result<Flow>{\n");
         }
         let mut terminated = false;
+        // Scene traversal prologue. Keep the recursive edge on the dispatcher.
+        if function.start == 0x4483e0 && *address == function.start && block.len() == 7
+            && raw.get(..25) == Some(&[0x81,0xec,0x88,0,0,0,0x53,0x56,0x8b,0xb4,0x24,
+                0x94,0,0,0,0x33,0xdb,0x3b,0xf3,0x0f,0x84,0x95,3,0,0][..]) {
+            source.push_str("if let Some(next) = m.try_scene_entry() {
+                return Ok(Flow::Jump(next));
+            }\n");
+        }
+        // Only fuse the verified two loads and pushes followed by CALL 0043AF10.
+        // Keep the scalar path for split blocks, faults and partial budgets.
+        if function.start == 0x43b0a0 && *address == 0x43b0a6 && block.len() == 5
+            && raw.get(6..21) == Some(&[0x8b,0x44,0x24,0x0c,0x8b,0x74,0x24,0x08,
+                0x50,0x56,0xe8,0x5b,0xfe,0xff,0xff][..]) {
+            source.push_str("if m.try_transform_call_args() {
+                m.tick(0x43b0b0)?;
+                return Ok(Flow::Call { target: 0x43af10, return_to: 0x43b0b5 });
+            }\n");
+        }
         let mut cursor=0;
+        // Fuse only exact reviewed prefixes. Split entries and short budgets
+        // retain the original instruction-by-instruction fault boundaries.
+        let (prefix, count): (&[u8], usize) = match *address {
+            0x447720 => (&[0x81,0xec,8,3,0,0,0x53,0x55,0x8b,0xac,0x24,0x14,3,0,0,
+                0x56,0x8b,0xb4,0x24,0x1c,3,0,0,0x57], 7),
+            0x446740 => (&[0x81,0xec,0xa4,1,0,0,0x53,0x55,0x56,0x57,0x68,0xf4,1,0,0,
+                0x6a,0,0x6a,0], 8),
+            0x401850 => (&[0xa1,0x24,0x40,0x49,0,0x81,0xec,0xbc,1,0,0,0x56,0x33,0xf6,0x3b,0xc6], 5),
+            _ => (&[], 0),
+        };
+        if count > 0 && *address == function.start && raw.starts_with(prefix)
+            && block.len() >= count && block[count-1].next_ip32() == *address + prefix.len() as u32 {
+            source.push_str(&format!("if !m.try_graphics_entry::<{address}>() {{
+"));
+            for instruction in &block[..count] {
+                let (statement, _) = lower(instruction)?;
+                source.push_str(&format!("m.tick({})?;
+{statement}
+", instruction.ip32()));
+            }
+            source.push_str("}
+");
+            cursor = count;
+        }
         while cursor<block.len() {
+            if matches!(function.start, 0x43af10 | 0x446740 | 0x447720 | 0x4470e0
+                | 0x445e10 | 0x4460e0 | 0x446000 | 0x44ace0 | 0x427b00
+                | 0x401850 | 0x4448d0 | 0x436390 | 0x43b0a0 | 0x446c20 | 0x4457a0
+                | 0x42eff0 | 0x42f070 | 0x4483e0 | 0x445ed0
+                | 0x446fe0 | 0x445c20 | 0x436010 | 0x436420 | 0x4362c0) {
+                // Consecutive integer register moves have no observable memory,
+                // flags or FPU effects. Preserve dependencies in source order.
+                let moves = block[cursor..].iter().take(8).take_while(|i| {
+                    i.mnemonic() == Mnemonic::Mov && !i.has_lock_prefix()
+                        && (0..2).all(|op| i.op_kind(op) == OpKind::Register
+                            && matches!(register(i.op_register(op)), Ok((_, _, 32))))
+                }).count();
+                if moves >= 2 {
+                    let run = &block[cursor..cursor + moves];
+                    let last = run[moves - 1].ip32();
+                    source.push_str(&format!("if m.budget.saturating_sub(m.steps) >= {moves} {{\n"));
+                    let mut written = BTreeSet::new();
+                    for i in run {
+                        let dst = register(i.op_register(0))?.0;
+                        let src = register(i.op_register(1))?.0;
+                        let value = if written.contains(&src) {
+                            format!("r{src}")
+                        } else {
+                            format!("m.regs[{src}]")
+                        };
+                        source.push_str(&format!("let r{dst} = {value};\n"));
+                        written.insert(dst);
+                    }
+                    for dst in written {
+                        source.push_str(&format!("m.regs[{dst}] = r{dst};\n"));
+                    }
+                    source.push_str(&format!("m.steps += {moves}; m.pc = {last};\n}} else {{\n"));
+                    for i in run {
+                        let (statement, _) = lower(i)?;
+                        source.push_str(&format!("m.tick({})?; {statement}\n", i.ip32()));
+                    }
+                    source.push_str("}\n");
+                    cursor += moves;
+                    continue;
+                }
+                let pushes = block[cursor..].iter().take(8).take_while(|i| {
+                    i.mnemonic() == Mnemonic::Push && match i.op_kind(0) {
+                        OpKind::Immediate32 | OpKind::Immediate8to32 => true,
+                        OpKind::Register => matches!(register(i.op_register(0)), Ok((r, _, 32)) if r != 4),
+                        _ => false,
+                    }
+                }).count();
+                if pushes >= 2 {
+                    let args = &block[cursor..cursor+pushes];
+                    let values = args.iter().map(|i| read(i,0)).collect::<Result<Vec<_>>>()?.join(",");
+                    let last = args[pushes-1].ip32();
+                    source.push_str(&format!("if !m.try_push_args([{values}],{last}) {{\n"));
+                    for i in args {
+                        let (statement, _) = lower(i)?;
+                        source.push_str(&format!("m.tick({})?;\n{statement}\n",i.ip32()));
+                    }
+                    source.push_str("}\n");
+                    cursor += pushes;
+                    continue;
+                }
+            }
             if translated && cursor == 40 { source.push_str("Ok(())\n}\nscalar_axes(m)?;\n}\n"); }
             if paired_source && cursor == 20 { source.push_str("}\n"); }
             if rotation && cursor == 35 { source.push_str("}\n"); }
@@ -5745,7 +5942,7 @@ fn generate_function(
             let scan = vertices || links.contains(address);
             if forward_node { source.push_str("let mut linked_backedge = false;\n"); }
             if scan { source.push_str("loop {\n"); }
-            if !terminated && block.len() == 1
+            if !reviewed.is_empty() && !terminated && block.len() == 1
                 && matches!(*address, 0x428ada..=0x428b38 | 0x428d2c | 0x427b60..=0x427b78)
                 && links == [block.last().unwrap().next_ip32()]
                 && blocks.contains_key(&links[0]) {
@@ -6089,7 +6286,15 @@ pub fn prepare_profile(source: &Path, destination: &Path, profile: InitProfile) 
     {
         return Err("Selected stop is not a generated control-flow boundary".into());
     }
-    block_dispatch::emit(&mut dispatch, &routes);
+    block_dispatch::emit(&mut dispatch, &routes, &selected_functions);
+    // Keep profiling metadata outside the dispatch hot path. Each PC belongs
+    // to exactly one generated module, including split and synthetic entries.
+    routes.sort_unstable_by_key(|route| route.0);
+    dispatch.push_str("pub static OWNERS: &[(u32,u32)] = &[\n");
+    for (pc, index) in routes {
+        dispatch.push_str(&format!("({pc},{}),\n", selected_functions[index].start));
+    }
+    dispatch.push_str("];\n");
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../rbo-runtime")
         .canonicalize()?;

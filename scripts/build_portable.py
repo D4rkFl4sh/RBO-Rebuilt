@@ -1,6 +1,7 @@
 """Assemble a personal portable package; original data is read-only input."""
 import argparse
 import base64
+import gzip
 import tomllib
 import hashlib
 import json
@@ -83,8 +84,20 @@ def launcher_media_bootstrap(root):
                 "}",
             ])
     if notes.is_file():
-        encoded = base64.b64encode(notes.read_bytes()).decode('ascii')
-        lines.append(f"[IO.File]::WriteAllBytes((Join-Path $store 'launcher-changelog.md'),[Convert]::FromBase64String('{encoded}'))")
+        encoded = base64.b64encode(gzip.compress(notes.read_bytes(), mtime=0)).decode('ascii')
+        lines.extend([
+            f"$notesInput=[IO.MemoryStream]::new([Convert]::FromBase64String('{encoded}'))",
+            "try{",
+            " $notesGzip=[IO.Compression.GZipStream]::new($notesInput,[IO.Compression.CompressionMode]::Decompress)",
+            " try{",
+            "  $notesOutput=[IO.MemoryStream]::new()",
+            "  try{",
+            "   $notesGzip.CopyTo($notesOutput)",
+            "   [IO.File]::WriteAllBytes((Join-Path $store 'launcher-changelog.md'),$notesOutput.ToArray())",
+            "  }finally{$notesOutput.Dispose()}",
+            " }finally{$notesGzip.Dispose()}",
+            "}finally{$notesInput.Dispose()}",
+        ])
     return '\n'.join(lines)
 
 
@@ -138,10 +151,11 @@ def portable_ui(root, include_tester_media=False):
         if ui.count(original) != 1:
             raise ValueError('Launcher changelog location changed')
         ui = ui.replace(original, replacement)
-        if len(ui.encode('utf-8-sig')) > 1048576:
-            raise ValueError('Signed launcher exceeds the tester download limit (1 MiB)')
-    return ui.replace('$timer=New-Object Windows.Forms.Timer;',
-                      archive_function + PORTABLE_LOG_RESULT + '\n$timer=New-Object Windows.Forms.Timer;')
+    ui = ui.replace('$timer=New-Object Windows.Forms.Timer;',
+                    archive_function + PORTABLE_LOG_RESULT + '\n$timer=New-Object Windows.Forms.Timer;')
+    if include_tester_media and len(ui.encode('utf-8-sig')) > 1048576:
+        raise ValueError('Signed launcher exceeds the tester download limit (1 MiB)')
+    return ui
 
 
 PORTABLE_LOG_RESULT = r"""
@@ -444,7 +458,7 @@ La validacion visual y de funcionamiento en el segundo equipo queda pendiente.
             pair=[dest/'UserData/Configuration'/('replay'+slot+'.'+ext)for ext in ['rep','sim']]
             if any(p.exists()for p in pair)and not all(p.exists()for p in pair):raise ValueError('Unpaired portable replay preserved: '+slot)
         for name,source in replay_files:usercopy(source,'Configuration/'+name)
-    package=dict(schema_version=1,product_version=version,launcher_version=launcher_version,graphics_api_version=manifest.get('graphics_api_version',0),source_build=build.relative_to(root).as_posix(),personal_copy=True,source_sha256=manifest['source_sha256'],source_data_policy=manifest['source_data_policy'],runtime_sha256=digest(exe),opening_bytes=movie['asset_bytes'],opening_sha256=movie['asset_sha256'],backend='Vulkan',available_backends=(['vulkan','d3d9','d3d11'] if manifest.get('graphics_api_version',0)>=2 else ['vulkan','d3d9']),files=files,initial_user_files=mutable,selected_development_build=selection['build'],game_executed=False,manual_acceptance='pending user')
+    package=dict(schema_version=1,product_version=version,launcher_version=launcher_version,graphics_api_version=manifest.get('graphics_api_version',0),source_build=build.relative_to(root).as_posix(),personal_copy=True,source_sha256=manifest['source_sha256'],source_data_policy=manifest['source_data_policy'],runtime_sha256=digest(exe),opening_bytes=movie['asset_bytes'],opening_sha256=movie['asset_sha256'],backend='Vulkan',available_backends=(['vulkan','d3d9','d3d11','opengl'] if manifest.get('graphics_api_version',0)>=3 else ['vulkan','d3d9','d3d11'] if manifest.get('graphics_api_version',0)>=2 else ['vulkan','d3d9']),files=files,initial_user_files=mutable,selected_development_build=selection['build'],game_executed=False,manual_acceptance='pending user')
     package['export_development_characters'] = export_characters
     if a.public_updates:
         package['update_channel'] = 'github_releases'

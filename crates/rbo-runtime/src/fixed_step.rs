@@ -18,6 +18,7 @@ pub(super) struct FixedStep {
     last_report: u64,
     // Counter ticks scaled by HZ. One complete step costs frequency units.
     credit: u64,
+    replay_deadline: Option<std::time::Instant>,
     burst: u64,
     update: bool,
     draw: bool,
@@ -252,6 +253,12 @@ impl Machine {
         }
     }
 
+    /// Time available to replay a finished offline scene before the next update.
+    pub fn offline_replay_deadline(&self) -> Option<std::time::Instant> {
+        if self.source_tick.is_some() || self.fixed_step.scene != 0 { return None; }
+        self.fixed_step.replay_deadline
+    }
+
     /// 0043253A after the original poll. Override EAX only at verified sites.
     pub fn gameplay_timer_gate(&mut self) -> crate::Result<()> {
         self.gameplay_timer_gate_with_limit(!UNLOCK_OFFLINE_APS)
@@ -341,6 +348,12 @@ impl Machine {
                     self.fixed_step.poll_unlocked(now, freq);
                 }
                 self.fixed_step.scene = scene;
+                let clock = &mut self.fixed_step;
+                clock.replay_deadline = if capped && scene == 0 && clock.draw
+                    && clock.update && clock.credit < freq {
+                    let remaining = (freq - clock.credit) as f64 / freq as f64 / HZ as f64;
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(remaining))
+                } else { None };
                 if now.saturating_sub(self.fixed_step.last_report) >= freq * 10 {
                     self.fixed_step.report("interval");
                     self.fixed_step.last_report = now;

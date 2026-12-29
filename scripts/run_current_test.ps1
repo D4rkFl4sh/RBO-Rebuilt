@@ -23,7 +23,7 @@ $build=Join-Path $root $selection.build
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $env:RBO_GAME_LANGUAGE=if($settings.game_language -ceq 'english-wip'){'english-wip'}else{'original'}
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Logs debe ser verdadero o falso.'};$enableLogs=$settings.enable_logs}
-$api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11')){throw 'API no compatible.'};$env:RBO_RENDER_API=$api
+$api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11','opengl')){throw 'API no compatible.'};$env:RBO_RENDER_API=$api
 $env:RBO_GPU_PREFERENCE=if($settings.gpu_preference -cin @('integrated','dedicated') -or
  $settings.gpu_preference -match '^[0-9a-f]{4}:[0-9a-f]{4}$'){$settings.gpu_preference}else{'automatic'}
 
@@ -56,6 +56,7 @@ $full=[IO.Path]::GetFullPath($build)
 if(-not $full.StartsWith(([IO.Path]::GetFullPath((Join-Path $root 'out'))+[IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)){throw 'Build fuera del directorio permitido.'}
 $manifest=Get-Content -LiteralPath (Join-Path $build 'build-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if($api -eq 'd3d9' -and ($manifest.graphics_api_version -lt 1 -or $nativeWide -or $windowMode -ne 'windowed')){throw 'D3D9 requiere una build compatible,Windowed y16:9 nativo desactivado.'}
+if($api -eq 'opengl' -and $manifest.graphics_api_version -lt 3){throw 'OpenGL requiere una build compatible.'}
 if($api -eq 'd3d11' -and $manifest.graphics_api_version -lt 2){throw 'Esta build todavia no incluye Direct3D 11.'}
 if($pauseFocus -and $manifest.window_focus_version -ne 1){throw 'La build seleccionada todavia no incluye pausa al perder el foco.'}
 if(($nativeWide -or $windowMode -ne 'windowed') -and $manifest.native_presentation_version -ne 1){throw 'La build seleccionada todavia no incluye los nuevos modos de pantalla.'}

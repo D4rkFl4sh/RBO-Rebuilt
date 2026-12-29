@@ -85,7 +85,7 @@ try {
     }
     $buildManifestPath=Join-Path $destination 'build-manifest.json'
     $build=Get-Content -LiteralPath $buildManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
-    if($Profile -eq 'title-frame'){$build | Add-Member -NotePropertyName native_presentation_version -NotePropertyValue 1 -Force;$build | Add-Member -NotePropertyName movie_presentation_version -NotePropertyValue 2 -Force;$build | Add-Member -NotePropertyName window_focus_version -NotePropertyValue 1 -Force;$build | Add-Member -NotePropertyName graphics_api_version -NotePropertyValue 2 -Force;$build | Add-Member -NotePropertyName portable_artifact_version -NotePropertyValue 1 -Force}
+    if($Profile -eq 'title-frame'){$build | Add-Member -NotePropertyName native_presentation_version -NotePropertyValue 1 -Force;$build | Add-Member -NotePropertyName movie_presentation_version -NotePropertyValue 2 -Force;$build | Add-Member -NotePropertyName window_focus_version -NotePropertyValue 1 -Force;$build | Add-Member -NotePropertyName graphics_api_version -NotePropertyValue 3 -Force;$build | Add-Member -NotePropertyName portable_artifact_version -NotePropertyValue 1 -Force}
     if ($SourceDataPolicy -ne 'default') {
         if ($Profile -ne 'title-frame') {throw 'Packed Stage01 policy requires the identified base title-frame build.'}
         $build | Add-Member -NotePropertyName source_data_policy -NotePropertyValue $SourceDataPolicy -Force

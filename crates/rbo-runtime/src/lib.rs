@@ -23,6 +23,7 @@ pub type Result<T> = std::result::Result<T, String>;
 pub mod character_saves;
 
 mod profiling;
+pub use profiling::FrameWork;
 
 pub mod replay_saves;
 pub mod gallery_saves;

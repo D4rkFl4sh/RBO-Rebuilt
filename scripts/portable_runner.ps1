@@ -32,7 +32,8 @@ foreach($file in $package.files){
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8|ConvertFrom-Json
 $env:RBO_GAME_LANGUAGE=if($settings.game_language -ceq 'english-wip'){'english-wip'}else{'original'}
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Configuracion de logs invalida.'};$logging=$settings.enable_logs}
-$api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11')){throw 'API no compatible.'}
+$api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11','opengl')){throw 'API no compatible.'}
+if($api -eq 'opengl' -and $package.graphics_api_version -lt 3){throw 'OpenGL requiere una build compatible.'}
 if($api -eq 'd3d11' -and $package.graphics_api_version -lt 2){throw 'Este paquete todavia no incluye Direct3D 11.'}
 if($api -eq 'd3d9' -and $package.graphics_api_version -lt 1){throw 'Este paquete todavia no incluye el selector de API.'}
 $env:RBO_RENDER_API=$api

@@ -1199,6 +1199,40 @@ impl Memory {
     pub fn read32(&self, a: u32) -> Result<u32> {
         Ok(u32::from_le_bytes(self.read_scalar(a)?))
     }
+    /// Borrow only the clean portion of one uniquely mapped 64 KiB page.
+    /// Never reuse the view across writes, releases or mapping changes.
+    #[inline]
+    pub(crate) fn clean_page(&self, address: u32) -> Option<(u32, &[u8])> {
+        let page = address as usize >> 16;
+        if !self.released.is_empty() && self.released_pages.get(page) != Some(&0) {
+            return None;
+        }
+        let region = self.regions.get(*self.page_regions.get(page)? as usize)?;
+        let start = (address & !0xffff).max(region.base);
+        let offset = (start - region.base) as usize;
+        let tail = region.bytes.get(offset..)?;
+        let length = tail.len().min(0x10000 - (start as usize & 0xffff));
+        Some((start, &tail[..length]))
+    }
+
+    #[inline]
+    pub(crate) fn page_word((base, bytes): (u32, &[u8]), address: u32) -> Option<u32> {
+        let offset = address.checked_sub(base)? as usize;
+        Some(u32::from_le_bytes(bytes.get(offset..)?.get(..4)?.try_into().ok()?))
+    }
+
+    /// FOB program and offset pointers are often in the same context page.
+    #[inline]
+    pub(crate) fn read_word_pair(&self, a: u32, b: u32) -> Result<(u32, u32)> {
+        if (a ^ b) < 0x10000 {
+            if let Some(page) = self.clean_page(a) {
+                if let (Some(first), Some(second)) = (Self::page_word(page, a), Self::page_word(page, b)) {
+                    return Ok((first, second));
+                }
+            }
+        }
+        Ok((self.read32(a)?, self.read32(b)?))
+    }
     #[inline]
     pub fn write8(&mut self, a: u32, v: u8) -> Result<()> {
         self.write(a, &[v])

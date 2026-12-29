@@ -1,9 +1,26 @@
 //! Bounded, low-rate CPU block samples. Costs are sampled block durations,
 //! not GPU time, complete frame time, or time spent in host services.
 use std::{collections::BTreeMap, time::Instant};
+#[derive(Default)]
+pub struct FrameWork {
+    pub samples: Vec<(u32, u64, bool)>,
+    pub logic_ns: Vec<u64>,
+    pub nodes: u64,
+    pub opcodes: u64,
+    pub live_slots: u64,
+    pub visible_records: u64,
+}
+
 pub(crate) struct Profiler {
+    owners: &'static [(u32,u32)],
+    owner_cache: Box<[(u32,u32)]>,
+    pub work: FrameWork,
+    pub gameplay: bool,
+    pub logic_start: Option<Instant>,
+    countdown: u32,
+    seed: u32,
     pub detailed: bool,
-    pub graphics_ns: [u64;6],
+    pub graphics_ns: [u64;21],
     random: u32,
     remaining: u32,
     since: Instant,
@@ -17,8 +34,15 @@ pub(crate) struct Profiler {
 impl Default for Profiler {
     fn default() -> Self {
         Self {
+            owners: &[],
+            owner_cache: vec![(0, 0); 4096].into_boxed_slice(),
+            work: FrameWork::default(),
+            gameplay: false,
+            logic_start: None,
+            countdown: 32,
+            seed: 0x3456abcd,
             detailed: false,
-            graphics_ns: [0;6],
+            graphics_ns: [0;21],
             random: 0xa39b71d5,
             remaining: 4096,
             since: Instant::now(),
@@ -32,17 +56,61 @@ impl Default for Profiler {
     }
 }
 impl Profiler {
-    // Only active on diagnostic frames. Measure complete linked dispatch
-    // entries, independently of the existing randomized block sampler.
+    // Cache only exact PC matches. The sorted owner table is authoritative.
+    pub fn owner(&mut self, pc: u32) -> u32 {
+        let slot = &mut self.owner_cache[(pc as usize) & 4095];
+        if slot.0 != pc {
+            let owner = self.owners.binary_search_by_key(&pc, |entry| entry.0)
+                .map(|i| self.owners[i].1).unwrap_or(pc);
+            *slot = (pc, owner);
+        }
+        slot.1
+    }
+
+    pub fn set_owners(&mut self, owners: &'static [(u32,u32)]) {
+        self.owners = owners;
+        self.owner_cache.fill((0,0));
+    }
+
     #[inline]
-    pub fn graphics_start(&self, pc:u32) -> Option<(usize,Instant)> {
-        if !self.detailed { return None; }
+    pub fn sample_function(&mut self) -> bool {
+        if !self.gameplay { return false; }
+        self.countdown -= 1;
+        if self.countdown != 0 { return false; }
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.countdown = 1 + self.seed % 511;
+        true
+    }
+
+    #[inline]
+    pub fn graphics_slot(&mut self, pc:u32) -> Option<usize> {
         let slot = match pc {
             0x410590 => 0, 0x4101d0 => 1, 0x40f7b5 => 2,
             0x410890 => 3, 0x410430 => 4, 0x44690b => 5,
-            _ => return None,
+            // Exclusive linked dispatch entry ranges, not inclusive call times.
+            0x44ace0..=0x44ae5f => 6,
+            0x430000..=0x4300ff => 7,
+            0x465f00..=0x465fff => 8,
+            0x410800..=0x4108ff => 9,
+            0x428aa0..=0x428d2f | 0x427b60..=0x427b78 => 10,
+            0x43be90..=0x43bec6 => 11,
+            // Attribute resumptions at interior PCs to the same dispatch owner.
+            _ => match self.owner(pc) {
+                0x4470e0 => 12,
+                0x43af10 => 13,
+                0x446740 => 14,
+                0x447720 => 15,
+                0x40f6c0 => 16,
+                0x43b0a0 => 17,
+                0x401850 => 18,
+                0x4448d0 => 19,
+                0x4483e0 => 20,
+                _ => return None,
+            },
         };
-        Some((slot,Instant::now()))
+        Some(slot)
     }
 
     pub fn load_boundary(&mut self, begin: bool, scene: u32) {
@@ -151,6 +219,17 @@ fn top_samples(rows:&mut Vec<(&u32,&(u64,u128))>){
     rows.sort_unstable_by_key(key);
 }
 #[cfg(test)]mod tests{
+    #[test]
+    fn owner_cache_handles_collisions_and_replaced_maps() {
+        let mut p = super::Profiler::default();
+        p.set_owners(&[(0x401008, 0x401000), (0x402008, 0x402000)]);
+        assert_eq!(p.owner(0x401008), 0x401000);
+        assert_eq!(p.owner(0x402008), 0x402000);
+        assert_eq!(p.owner(0x401008), 0x401000);
+        p.set_owners(&[]);
+        assert_eq!(p.owner(0x401008), 0x401008);
+    }
+
     #[test]
     fn grouped_products_preserve_counts() {
         let mut grouped = super::Profiler::default();

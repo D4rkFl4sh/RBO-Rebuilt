@@ -894,6 +894,9 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
     let mut execution = std::time::Duration::ZERO;
     let mut yielding = std::time::Duration::ZERO;
     let mut yields = 0u64;
+    let mut last_gameplay_yield = None;
+    let mut deferred_yields = 0;
+    let outer_game = session.manual_menu && session.objects.borrow().drive_depth == 1;
     loop {
         if session.manual_closed.get() && session.frames.borrow().is_empty() { return Ok(()); }
         if observed&&!session.focused.get(){wait_for_focus(session)?;if session.manual_closed.get()&&session.frames.borrow().is_empty(){return Ok(());}}
@@ -909,6 +912,8 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
             // callback panic must not poison the VM lock before end_callback
             // restores its saved CPU/FPU context.
             let slice_start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
+            let gameplay = profile && Phase::active();
+            if profile { machine.profile_gameplay(gameplay); }
             let detailed = profile && Phase::detailed();
             if detailed { machine.profile_graphics_entries(true); }
             let phase = profile.then(|| Phase::start(0,machine.pc));
@@ -920,6 +925,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 machine.profile_graphics_entries(false);
                 Phase::entries(machine.take_graphics_times());
             }
+            if gameplay { Phase::collect(machine.finish_profile_slice()); }
             if let Some(start) = slice_start { execution += start.elapsed(); }
             if observed {
                 if let Some(at) = machine.take_logic_timestamp() {
@@ -945,6 +951,22 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
         match suspended {
             Suspension::Yielded => {
                 let start = (boot.is_some() || load_scene.is_some()).then(std::time::Instant::now);
+                // Preserve checkpoint and focus polling on every slice. Only
+                // coalesce voluntary OS handoffs during active gameplay.
+                let playing = outer_game && if observed {
+                    Phase::active()
+                } else {
+                    session.machine.borrow().memory.read32(crate::session_metrics::SCENE).ok() == Some(0)
+                };
+                if playing {
+                    let now = std::time::Instant::now();
+                    if deferred_yields < 3 && last_gameplay_yield.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_micros(100)) {
+                        deferred_yields += 1;
+                        continue;
+                    }
+                    deferred_yields = 0;
+                    last_gameplay_yield = Some(now);
+                }
                 let phase = profile.then(|| Phase::start(1,0));
                 std::thread::yield_now();
                 if let Some(p) = phase { p.finish(); }
@@ -1000,7 +1022,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                         request if is_audio_service(request) => 5,
                         _ => 6,
                     };
-                    Phase::start(index,session.machine.borrow().pc)
+                    Phase::service(index,session.machine.borrow().pc, &pending.request)
                 });
                 let boot_call = boot.map(|_| (std::time::Instant::now(), session.machine.borrow().pc));
                 let audio_call = (observed && is_audio_service(&pending.request)).then(|| {
@@ -1641,6 +1663,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                         let api = match std::env::var("RBO_RENDER_API").as_deref() {
                             Ok("d3d9") => "Direct3D 9",
                             Ok("d3d11") => "Direct3D 11",
+                            Ok("opengl") => "OpenGL",
                             _ => "Vulkan",
                         };
                         let title = CString::new(format!("RBO-Rebuilt | {api}")).unwrap();
