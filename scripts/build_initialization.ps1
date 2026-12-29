@@ -34,6 +34,7 @@ if (-not (Test-Path -LiteralPath (Split-Path -Parent $destination))) {throw 'Out
 # User removed the fixed project-size ceiling. Check actual free space instead.
 $workspaceDrive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($projectRoot))
 if (-not $workspaceDrive.IsReady -or $workspaceDrive.AvailableFreeSpace -lt 1GB) {throw 'Insufficient free disk space for this bounded build.'}
+$previousDebugInfo=$env:CARGO_PROFILE_DEV_DEBUG
 $previousIncremental=$env:CARGO_INCREMENTAL
 $previousOptLevel=$env:CARGO_PROFILE_DEV_OPT_LEVEL
 $previousOverflowChecks=$env:CARGO_PROFILE_DEV_OVERFLOW_CHECKS
@@ -49,6 +50,8 @@ try {
     if($ReportProgress){& $ReportProgress 5 'Generating code from rbo.exe'}
     $cached=$BuildOnly -and !$IsolatedTarget -and $Profile -eq 'title-frame'
     if($cached){
+        $env:CARGO_INCREMENTAL='1'
+        $env:CARGO_PROFILE_DEV_DEBUG='0'
         $cache=Join-Path $projectRoot 'target/rbo-generated'
         $cacheLease=Open-RboBuildCache $cache
         $key=Get-RboBuildKey @($prepare,(Get-FileHash -LiteralPath $source).Hash) @(
@@ -58,8 +61,6 @@ try {
             param($path)
             & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $path
             if($LASTEXITCODE){throw 'Source identification, destination validation or generation failed.'}
-            & $cargo +1.100.0 fmt --manifest-path (Join-Path $path 'Cargo.toml')
-            if($LASTEXITCODE){throw 'Generated Rust formatting failed.'}
         }
         # Resolve the standalone graph offline before copying the lockfile.
         & $cargo +1.100.0 tree --offline --manifest-path (Join-Path $generated 'Cargo.toml') | Out-Null
@@ -90,8 +91,13 @@ try {
         if ($Profile -ne 'title-frame') {throw 'Packed Stage01 policy requires the identified base title-frame build.'}
         $build | Add-Member -NotePropertyName source_data_policy -NotePropertyValue $SourceDataPolicy -Force
     }
-    $files=@(Get-ChildItem -LiteralPath (Join-Path $destination 'src') -Recurse -File -Filter '*.rs' | Sort-Object FullName | ForEach-Object {
-        @{path=[IO.Path]::GetRelativePath($destination,$_.FullName).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+    $generatedFiles=[IO.Directory]::GetFiles((Join-Path $destination 'src'),'*.rs',[IO.SearchOption]::AllDirectories)
+    [Array]::Sort($generatedFiles,[StringComparer]::Ordinal)
+    $files=@(foreach($file in $generatedFiles){
+        $stream=[IO.File]::OpenRead($file)
+        try{$digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()}
+        finally{$stream.Dispose()}
+        @{path=[IO.Path]::GetRelativePath($destination,$file).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=$digest}
     })
     $build | Add-Member -NotePropertyName product_version -NotePropertyValue $version -Force
     $sourceCommit = $null
@@ -141,7 +147,7 @@ try {
         if (Test-Path -LiteralPath $symbols) {Copy-Item -LiteralPath $symbols -Destination (Join-Path (Split-Path -Parent $executable) 'rbo_bounded_init.pdb')}
         if ((Get-FileHash -LiteralPath $executable).Hash -ne (Get-FileHash -LiteralPath (Join-Path $compileTarget 'debug/rbo-bounded-init.exe')).Hash) {throw 'Materialized executable differs from Cargo output.'}
     }
-    $build | Add-Member -NotePropertyName compilation_storage -NotePropertyValue @{target_dir=$compileTarget;incremental=$false;isolated=[bool]$IsolatedTarget;optimized_probe=[bool]$OptimizeProbe;optimization_level=$(if($OptimizeProbe){$OptimizationLevel}else{0});overflow_checks=$true;debug_assertions=$true;artifact_copy='independent regular copy; no hard link';executable_sha256=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()} -Force
+    $build | Add-Member -NotePropertyName compilation_storage -NotePropertyValue @{target_dir=$compileTarget;incremental=[bool]$cached;isolated=[bool]$IsolatedTarget;optimized_probe=[bool]$OptimizeProbe;optimization_level=$(if($OptimizeProbe){$OptimizationLevel}else{0});overflow_checks=$true;debug_assertions=$true;artifact_copy='independent regular copy; no hard link';executable_sha256=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()} -Force
     $build | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $buildManifestPath -Encoding utf8
     if ($BuildOnly) { Write-Output "Compiled only; no game executed: $executable"; return }
     $verification=if($Profile -eq 'pac'){& $executable --backend native --data-root (Split-Path -Parent $source)}elseif($Profile -eq 'wndproc'){
@@ -180,4 +186,4 @@ try {
     $verification | Set-Content -LiteralPath (Join-Path $destination 'verification.json') -Encoding utf8
     Write-Output "Built bounded initialization: $executable"
     Write-Output 'Bounded profile verified. Game/title startup has not been reached.'
-} finally {if($sharedLease){$sharedLease.Dispose()}; if($cacheLease){$cacheLease.Dispose()}; Pop-Location; $env:CARGO_INCREMENTAL=$previousIncremental; $env:CARGO_PROFILE_DEV_OPT_LEVEL=$previousOptLevel; $env:CARGO_PROFILE_DEV_OVERFLOW_CHECKS=$previousOverflowChecks; $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=$previousDebugAssertions}
+} finally {if($sharedLease){$sharedLease.Dispose()}; if($cacheLease){$cacheLease.Dispose()}; Pop-Location; $env:CARGO_INCREMENTAL=$previousIncremental; $env:CARGO_PROFILE_DEV_DEBUG=$previousDebugInfo; $env:CARGO_PROFILE_DEV_OPT_LEVEL=$previousOptLevel; $env:CARGO_PROFILE_DEV_OVERFLOW_CHECKS=$previousOverflowChecks; $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=$previousDebugAssertions}

@@ -194,6 +194,9 @@ $pollBuild={
    $estimate='Approx. remaining: '+[TimeSpan]::FromSeconds($seconds).ToString('c')
   }else{$estimate='This step is taking longer than expected'}
  }
+ if($state.phase -match '^Downloading [a-zA-Z ]+ \((\d+)%?, ETA (\S+)\)$'){
+  $estimate='Approx. remaining: '+$Matches[2]
+ }
  $progressText.Text="$($state.percent) % | $estimate"
  $buildStatus.Text=$state.phase
  if(!$state.process.HasExited){

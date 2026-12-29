@@ -1,6 +1,6 @@
 # Local build inputs only. Retained builds always receive independent copies.
-function Expand-RboCompilerPayload([string]$Zip,[string]$Root){
- $receipt=Join-Path $Root '.compiler-extracted'
+function Expand-RboCompilerPayload([string]$Zip,[string]$Root,[string]$Part=""){
+ $receipt=Join-Path $Root ('.compiler-extracted'+$Part)
  if(Test-Path -LiteralPath $receipt -PathType Leaf){return}
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $archive=[IO.Compression.ZipFile]::OpenRead($Zip)
@@ -27,21 +27,27 @@ function Restore-RboSetupFile([string]$Zip,[string]$Relative,[string]$Destinatio
 }
 
 function Get-RboBuildKey([string[]]$Values,[string[]]$Paths){
- $records=@($Values)
- foreach($path in $Paths){
-  $item=Get-Item -LiteralPath $path
-  if($item -is [IO.DirectoryInfo]){
-   foreach($file in Get-ChildItem -LiteralPath $path -Recurse -File | Sort-Object FullName){
-    $records+=$file.FullName.Substring($item.FullName.Length)
-    $records+=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
-   }
-  }else{$records+=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
- }
+ $records=[Collections.Generic.List[string]]::new()
+ $records.AddRange($Values)
  $sha=[Security.Cryptography.SHA256]::Create()
- try{[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($records -join "`n")))).Replace('-','').ToLowerInvariant()}
- finally{$sha.Dispose()}
+ try{
+  foreach($path in $Paths){
+   $path=(Get-Item -LiteralPath $path).FullName
+   $isDir=[IO.Directory]::Exists($path)
+   if($isDir){
+    $files=[IO.Directory]::GetFiles($path,'*',[IO.SearchOption]::AllDirectories)
+    [Array]::Sort($files,[StringComparer]::Ordinal)
+   }else{$files=@($path)}
+   foreach($file in $files){
+    if($isDir){$records.Add($file.Substring($path.Length))}
+    $stream=[IO.File]::OpenRead($file)
+    try{$records.Add([BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-',''))}
+    finally{$stream.Dispose()}
+   }
+  }
+  [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($records -join [char]10)))).Replace('-','').ToLowerInvariant()
+ }finally{$sha.Dispose()}
 }
-
 function Copy-RboChangedFile([string]$Source,[string]$Destination){
  if([IO.File]::Exists($Destination) -and
     (Get-FileHash -LiteralPath $Source).Hash -ceq (Get-FileHash -LiteralPath $Destination).Hash){return}

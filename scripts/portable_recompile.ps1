@@ -20,6 +20,138 @@ function Report($percent,$phase){
  $script:buildPhase=$phase
  Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"
 }
+function Install-ReleaseCompilerKit($package){
+ $parts=@($package.compiler_download)
+ $kinds=@('metadata','generator','engine','libraries','rust','media')
+ if($package.engine_externs -and $parts.Count -ne $kinds.Count){throw 'Incomplete compiler components.'}
+ for($index=0;$index -lt $parts.Count;$index++){
+  $kind=if($package.engine_externs){$kinds[$index]}else{'kit'}
+  Install-ReleasePart $parts[$index] $kind $package.product_version $index $parts.Count
+ }
+}
+function Receive-RboPart($kit,$partial,$version,$kind,$step){
+   $tag="v$version"
+   $assetName=$kit.name
+   if($package.component_channel -cmatch '^kit-[0-9a-f]{24}$'){
+    $tag=$package.component_channel
+    $assetName=$kit.sha256+'.part'
+   }
+   $url="https://github.com/D4rkFl4sh/RBO-Rebuilt/releases/download/$tag/$assetName"
+   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+   $request=[Net.HttpWebRequest]::Create($url)
+   $request.Timeout=30000
+   $request.ReadWriteTimeout=30000
+   try{$response=$request.GetResponse()}catch{
+    if($_.Exception.GetBaseException().Response.StatusCode -eq 404){
+     throw "The $kind component is unavailable for v$version. Check that the build dependencies were published and retry Build."
+    }
+    throw
+   }
+   try{
+    $inputStream=$response.GetResponseStream()
+    $output=[IO.File]::Open($partial,[IO.FileMode]::CreateNew)
+    try{
+     $clock=[Diagnostics.Stopwatch]::StartNew()
+     $buffer=New-Object byte[] (256KB)
+     $received=0L
+     $last=-1
+     while(($n=$inputStream.Read($buffer,0,$buffer.Length)) -gt 0){
+      $received+=$n
+      if($received -gt [long]$kit.size){throw 'Compiler kit exceeds its expected size.'}
+      $output.Write($buffer,0,$n)
+      $percent=[int][Math]::Floor(100*$received/[long]$kit.size)
+      if($percent -ne $last){
+       $last=$percent
+       $eta=[TimeSpan]::FromSeconds([Math]::Ceiling($clock.Elapsed.TotalSeconds*([long]$kit.size-$received)/$received))
+       Report $step "Downloading $kind ($percent%, ETA $($eta.ToString('c')))"
+      }
+     }
+    }finally{$output.Dispose();$inputStream.Dispose()}
+   }finally{$response.Dispose()}
+   Report $step "Verifying $kind"
+   if($received -ne [long]$kit.size -or (Sha256 $partial) -cne $kit.sha256){throw 'Compiler kit verification failed.'}
+}
+function Merge-RboDelta($base,$patch,$partial,$kit){
+ $old=$null
+ $changed=$null
+ $result=$null
+ try{
+  $old=[IO.File]::OpenRead($base)
+  $changed=[IO.File]::OpenRead($patch)
+  $result=[IO.File]::Open($partial,[IO.FileMode]::CreateNew)
+  $buffer=New-Object byte[] (256KB)
+  foreach($run in $kit.delta.runs){
+   $remaining=[long]$run[1]
+   if($remaining -le 0 -or $remaining -gt ([long]$kit.size-$result.Position)){throw 'Invalid patch length.'}
+   if($run[0] -eq -1){$reader=$changed}else{$reader=$old;$reader.Position=[long]$run[0]}
+   while($remaining -gt 0){
+    $n=$reader.Read($buffer,0,[int][Math]::Min([long]$buffer.Length,$remaining))
+    if(!$n){throw 'Incomplete compiler patch.'}
+    $result.Write($buffer,0,$n)
+    $remaining-=$n
+   }
+  }
+  if($result.Position -ne $kit.size -or $changed.Position -ne $changed.Length){throw 'Patch size mismatch.'}
+ }finally{
+  if($result){$result.Dispose()}
+  if($changed){$changed.Dispose()}
+  if($old){$old.Dispose()}
+ }
+ if((Sha256 $partial) -cne $kit.sha256){throw 'Invalid reconstructed compiler component.'}
+}
+function Install-ReleasePart($kit,$kind,$version,$index,$count){
+ $step=1+[int][Math]::Floor(2*$index/$count)
+ $hash=[string]$kit.sha256
+ if($version -cnotmatch '^\d+\.\d+\.\d+$' -or $hash -cnotmatch '^[0-9a-f]{64}$' -or
+    ($kind -eq 'kit' -and $kit.name -cne "RBO-Rebuilt-kit-v$version-$($hash.Substring(0,16)).zip") -or
+    ($kind -ne 'kit' -and $kit.name -cne "RBO-Rebuilt-$kind-$hash.zip") -or
+    [long]$kit.size -le 0 -or [long]$kit.size -ge 2GB){throw 'Invalid compiler kit metadata.'}
+ $folder=Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/BuildCache/Downloads'
+ [void][IO.Directory]::CreateDirectory($folder)
+ $folder=Get-PlainFolder $folder
+ $downloadLease=Open-RboBuildCache $folder
+ $archive=Join-Path $folder $kit.name
+ $partial=$archive+'.'+[guid]::NewGuid().ToString('N')+'.partial'
+ try{
+  $cached=Get-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+  if($cached -and ($cached -isnot [IO.FileInfo] -or ($cached.Attributes -band [IO.FileAttributes]::ReparsePoint))){
+   throw 'Invalid compiler kit cache entry.'
+  }
+  if(!$cached -or $cached.Length -ne [long]$kit.size -or (Sha256 $archive) -cne $hash){
+   Report $step "Downloading $kind"
+   $applied=$false
+   $delta=$kit.delta
+   if($delta -and $delta.base -cmatch '^[0-9a-f]{64}$' -and
+      $delta.sha256 -cmatch '^[0-9a-f]{64}$' -and $delta.size -gt 0 -and $delta.size -lt $kit.size -and
+      $delta.name -ceq "RBO-Rebuilt-$kind-$($delta.sha256).delta"){
+    $base=Join-Path $folder "RBO-Rebuilt-$kind-$($delta.base).zip"
+    $patch=$partial+'.delta'
+    try{
+     if([IO.File]::Exists($base) -and (Sha256 $base) -ceq $delta.base){
+      Receive-RboPart $delta $patch $version "$kind delta" $step
+      Merge-RboDelta $base $patch $partial $kit
+      $applied=$true
+     }
+    }catch{
+     Report $step "Delta unavailable, downloading complete $kind"
+     [IO.File]::Delete($partial)
+    }finally{[IO.File]::Delete($patch)}
+   }
+   if(!$applied){Receive-RboPart $kit $partial $version $kind $step}
+   if([IO.File]::Exists($archive)){
+    [IO.File]::Replace($partial,$archive,$null)
+   }else{
+    [IO.File]::Move($partial,$archive)
+   }
+  }else{
+   Report $step "Using verified $kind from cache"
+  }
+  Report $step "Installing $kind"
+  Expand-RboCompilerPayload $archive $root $hash
+ }finally{
+  try{if([IO.File]::Exists($partial)){[IO.File]::Delete($partial)}}finally{$downloadLease.Dispose()}
+ }
+}
 function Get-PlainFolder($path){
  $item=Get-Item -LiteralPath $path
  if($item -isnot [IO.DirectoryInfo]){throw 'Choose an existing folder.'}
@@ -114,9 +246,16 @@ try {
  if($package.recompile_only -and $env:RBO_STANDALONE_SETUP -eq '1' -and
     $env:RBO_SETUP_PAYLOAD_ZIP -and
     (Join-Path (Split-Path -Parent $root) 'payload.zip') -ieq $env:RBO_SETUP_PAYLOAD_ZIP){
-  Report 1 'Preparing bundled compiler tools'
   $setupZip=$env:RBO_SETUP_PAYLOAD_ZIP
-  Expand-RboCompilerPayload $setupZip $root
+  if(!$package.compiler_download){
+   Report 1 'Preparing bundled compiler tools'
+   Expand-RboCompilerPayload $setupZip $root
+  }
+ }
+ if($package.recompile_only -and $package.compiler_download -and !$CompilerSource -and
+    $env:RBO_INSTALLER_VALIDATE -ne '1' -and
+    !(Test-Path -LiteralPath (Join-Path $root '.compiler-extracted') -PathType Leaf)){
+  Install-ReleaseCompilerKit $package
  }
  if(!$CompilerSource){$CompilerSource=Join-Path $root 'Compiler'}
  $compiler=Get-PlainFolder $CompilerSource
@@ -206,7 +345,7 @@ try {
   $cargo=Get-Command cargo.exe -ErrorAction SilentlyContinue
   if(!$cargo){$cargoPath=Join-Path $env:USERPROFILE '.cargo/bin/cargo.exe'}else{$cargoPath=$cargo.Source}
  }
- if(!(Test-Path -LiteralPath $cargoPath -PathType Leaf)){
+ if(!($bundled -and $package.engine_externs) -and !(Test-Path -LiteralPath $cargoPath -PathType Leaf)){
   throw 'Install Rust through rustup and Visual Studio Build Tools with Desktop development with C++.'
  }
  $store=Join-Path $root 'UserData'
@@ -238,6 +377,7 @@ try {
    if(!$kitPaths.Contains($file.FullName.Substring($stablePrefix.Length))){[IO.File]::Delete($file.FullName)}
   }
   $compiler=$stableCompiler
+  if(!$package.engine_externs){
   $stableVendor=Join-Path $cache 'Vendor'
   $vendorReceipt=Join-Path $stableVendor '.rbo-lock'
   $vendorKey=Sha256 (Join-Path $compiler 'Cargo.lock')
@@ -252,6 +392,7 @@ try {
   $vendorPath=$stableVendor.Replace([char]92,'/')|ConvertTo-Json -Compress
   $cargoConfig=@('[source.crates-io]','replace-with = "vendored"','[source.vendored]',"directory = $vendorPath")
   [IO.File]::WriteAllLines((Join-Path $env:CARGO_HOME 'config.toml'),$cargoConfig,[Text.UTF8Encoding]::new($false))
+  }
  }
  $install=Join-Path $work 'portable'
  Report 3 'Preparing and verifying installation files'
@@ -338,15 +479,53 @@ try {
  Report 5 'Generating code from rbo.exe'
  $key=Get-RboBuildKey @('prepare-title-frame',$package.source_sha256,$compiler) @(
   (Join-Path $compiler 'crates/rbo-recomp'),(Join-Path $compiler 'Cargo.lock'),(Join-Path $PSScriptRoot 'build_cache.ps1'))
+ $nativeEngine=$bundled -and $package.engine_externs
+ if($nativeEngine){
+  $generator=Join-Path $compiler 'generator.exe'
+  $key=Get-RboBuildKey @('native-v1',$key) @($generator)
+ }
  $generated=Get-RboGeneratedProject $cache $key {
   param($path)
   Push-Location $compiler
   try {
+   if($nativeEngine){
+    & $generator prepare-title-frame $game.FullName $path
+   }else{
    & $cargoPath @toolchain run @offline --target-dir $target --release --locked --manifest-path $sourceManifest -p rbo-recomp -- prepare-title-frame $game.FullName $path
+   }
    if($LASTEXITCODE){throw 'Could not translate the original executable.'}
   }finally{Pop-Location}
  }
  $manifest=Join-Path $generated 'Cargo.toml'
+ if($nativeEngine){
+  Report 20 'Loading precompiled engine'
+  $lib=Join-Path $root 'Tools/Engine'
+  $options=@()
+  foreach($name in 'rbo_runtime','rbo_host_win32','serde_json'){
+   $file=$package.engine_externs.$name
+   if($file -cnotmatch "^lib$name-[0-9a-f]+\.rlib$"){throw "Invalid engine dependency $name"}
+   $options+=@('--extern',"$name=$(Join-Path $lib $file)")
+  }
+  $debug=Join-Path $target 'debug'
+  [void][IO.Directory]::CreateDirectory($debug)
+  $exe=Join-Path $debug 'rbo-bounded-init.exe'
+  # The metadata and movie tools may change independently of the native code.
+  $linkKey=Get-RboBuildKey (@('engine-link-v1',$key)+@(
+   $package.compiler_download | Where-Object {$_.name -match '^RBO-Rebuilt-(engine|libraries|rust)-'} | ForEach-Object {$_.sha256}
+  )) @((Join-Path $generated 'src'),(Join-Path $generated 'build-manifest.json'))
+  $receipt=Join-Path $target 'engine-link.txt'
+  if([IO.File]::Exists($exe) -and [IO.File]::Exists($receipt) -and
+     [IO.File]::ReadAllText($receipt) -ceq ($linkKey+':'+(Sha256 $exe))){
+   Report 30 'Reusing verified local executable'
+  }else{
+   $incremental=Join-Path $target 'guest-objects'
+   $env:CARGO_MANIFEST_DIR=$generated
+   Report 30 'Compiling local game code and linking the precompiled engine'
+   & $env:RUSTC (Join-Path $generated 'src/main.rs') --crate-name rbo_bounded_init --edition=2021 @options -L "dependency=$lib" -C link-self-contained=yes -C opt-level=3 -C overflow-checks=yes -C debug-assertions=yes -C "incremental=$incremental" -o $exe
+   if($LASTEXITCODE){throw 'Native game compilation or engine linkage failed.'}
+   [IO.File]::WriteAllText($receipt,($linkKey+':'+(Sha256 $exe)))
+  }
+ }else{
  Report 20 'Preparing dependencies'
  & $cargoPath @toolchain tree --offline --manifest-path $manifest | Out-Null
  if($LASTEXITCODE){throw 'Could not prepare the Rust dependencies offline.'}
@@ -356,6 +535,7 @@ try {
  $env:CARGO_INCREMENTAL='0'
  & $cargoPath @toolchain build @offline --locked --manifest-path $manifest --target-dir $target
  if($LASTEXITCODE){throw 'Native compilation failed.'}
+ }
  Report 90 'Verifying the recompiled executable'
  $runtime=Join-Path $install 'Runtime/rbo-bounded-init.exe'
  $newCore=Install-File (Join-Path $target 'debug/rbo-bounded-init.exe') 'Runtime/rbo-bounded-init.exe' 'runtime' $null

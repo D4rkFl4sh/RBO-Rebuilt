@@ -1,5 +1,28 @@
 # Development log
 
+## Single launcher distribution
+
+- build_standalone_installer.py keeps internal packages in out/release-components and primes the developer's verified BuildCache. installer_bootstrap.ps1 uses that cache during validation. portable_recompile.ps1 fetches missing parts on Build. publish_release.py stages them in a separate public prerelease before uploading the single stable EXE. Older split installers require repackaging before publication.
+- Moved six existing 0.2.98 archives out of Release after SHA-256 verification and populated the local cache. Offline lookup checked with download and extraction stubbed. Mock publishing, three component tests and PowerShell parsing passed. No build or publication. Clean-machine download and real launch remain untested.
+
+## Release engine artifact discovery (0.2.98)
+
+- build_standalone_installer.py accepts hashed Cargo artifacts under both debug/deps and debug/build/<crate>/<hash>/out. Only files reported by Cargo are packaged. Missing dependency diagnostics now include names.
+- test_release_components.py covers both layouts and a missing dependency. All three tests passed. Replayed the selector with synthetic Cargo messages using existing local artifact paths (116 files, three required direct dependencies). No build, publish or end-to-end validation.
+
+## Precompile shared code and reuse local game objects
+
+- build_standalone_installer.py prepares the generator, WinForms helper assembly and optimized dependency libraries at release packaging. The standalone download uses six SHA-256-addressed ZIPs (metadata, generator, engine, libraries, Rust tools, media). No game code or data is included. aot.rs resolves the packaged generator's metadata beside it.
+- publish_release.py validates the components and optional binary deltas before upload. Deltas reuse byte-identical compressed ZIP records from a local predecessor. portable_recompile.ps1 verifies the base, delta and reconstruction, falling back to the full component. installer_bootstrap.ps1 handles local validation. recompile_dialog.ps1 displays per-download ETA.
+- build_cache.ps1 hashes paths in deterministic order. build_initialization.ps1 enables incremental shared dev compilation, skips formatting cached generated sources and avoids debug symbols for that path. The standalone path still generates Rust locally, invokes rustc directly with prebuilt dependencies and incremental objects, and verifies an executable cache hit. No independent machine-code backend or incremental PE linker. APS scheduling and x87 semantics unchanged.
+- test_release_components.py uses synthetic data only. Verified delta reconstruction, wrong hash rejection, stable archive naming and six-component manifest checking. Parsed scripts. No tool installation, game build, publication or runtime tests. Next validation needs a real clean and warm build, launcher timing, game verification and gameplay profiling. Incremental caches consume additional disk space.
+
+## Download compiler dependencies on Build
+
+- Standalone release packaging creates a launcher below 100 MB and a separate versioned compiler ZIP. Publish Release validates the pair and uploads both before making its draft public.
+- Build downloads the kit to the local BuildCache and verifies the byte count and SHA-256 from the launcher manifest. The build dialog displays download progress and ETA. Cached kits are verified before reuse. Legacy bundled installers keep their previous path.
+- Verified script syntax and package metadata handling without generating a build or publishing.
+
 ## Stage Select English spacing and shadow
 
 - Keep MS_G12 at 13 texels and 95 percent width. Use half-texel tracking, a 1.5-texel antialiased outline, 115 percent intensity and 100 percent soft-shadow opacity for all eight English descriptions. Keep wrapping and reserve space for the shadow inside the map.

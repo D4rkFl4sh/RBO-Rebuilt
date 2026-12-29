@@ -6295,14 +6295,21 @@ pub fn prepare_profile(source: &Path, destination: &Path, profile: InitProfile) 
         dispatch.push_str(&format!("({pc},{}),\n", selected_functions[index].start));
     }
     dispatch.push_str("];\n");
-    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
+    // Packaged generator lives beside the kit lockfile on the user's PC.
+    let generator = std::env::current_exe()?;
+    let compiler_dir = if generator.file_name().and_then(|n| n.to_str()) == Some("generator.exe") {
+        generator.with_file_name("crates").join("rbo-recomp")
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+    };
+    let runtime = compiler_dir
         .join("../rbo-runtime")
         .canonicalize()?;
     let portable_runtime = runtime
         .to_string_lossy()
         .trim_start_matches("\\\\?\\")
         .replace('\\', "/");
-    let host = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let host = compiler_dir
         .join("../rbo-host-win32")
         .canonicalize()?;
     let portable_host = host
@@ -6352,7 +6359,7 @@ pub fn prepare_profile(source: &Path, destination: &Path, profile: InitProfile) 
     )?;
     std::fs::write(destination.join("Cargo.toml"), cargo)?;
     std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        compiler_dir.join("../../Cargo.lock"),
         destination.join("Cargo.lock"),
     )?;
     std::fs::write(

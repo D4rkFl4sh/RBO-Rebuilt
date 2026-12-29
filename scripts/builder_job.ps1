@@ -41,7 +41,10 @@ try {
   $python=Join-Path $root '../tools/rbo-native/python/Scripts/python.exe'
   & $python -B (Join-Path $PSScriptRoot 'build_standalone_installer.py') --local-version $version --destination $destination
   if($LASTEXITCODE -or !(Test-Path -LiteralPath $destination -PathType Leaf)){throw 'No se pudo crear el release local.'}
-  @{success=$true;mode=$Mode;release=$destination;version=$version;game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
+  $launcherBytes=(Get-Item -LiteralPath $destination).Length
+  if($launcherBytes -ge 100000000){throw 'El launcher debe pesar menos de 100 MB.'}
+  Write-Output ("Launcher: {0:N2} MB (limite: 100 MB)" -f ($launcherBytes/1000000))
+  @{success=$true;mode=$Mode;release=$destination;version=$version;launcher_bytes=$launcherBytes;game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
   exit 0
  }
  if($Mode -eq 'updater-patch'){

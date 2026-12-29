@@ -58,13 +58,29 @@ try{
  $env:RBO_STANDALONE_SETUP='1'
  $env:RBO_INSTALLER_RELEASE='1'
  if($env:RBO_INSTALLER_VALIDATE -eq '1'){
+  $manifest=Get-Content -LiteralPath (Join-Path $payload 'portable-package.json') -Raw | ConvertFrom-Json
+  if($manifest.compiler_download){
+   foreach($kit in @($manifest.compiler_download)){
+   if($kit.name -cnotmatch '^RBO-Rebuilt-(metadata|generator|engine|libraries|rust|media)-[0-9a-f]{64}\.zip$' -and $kit.name -cnotmatch '^RBO-Rebuilt-kit-v\d+\.\d+\.\d+-[0-9a-f]{16}\.zip$'){throw 'Invalid compiler kit filename.'}
+   $localKit=Join-Path (Split-Path -Parent $env:RBO_INSTALLER_FILE) $kit.name
+   if(!(Test-Path -LiteralPath $localKit -PathType Leaf)){
+    $localKit=Join-Path (Join-Path $env:LOCALAPPDATA 'RBO-Rebuilt/BuildCache/Downloads') $kit.name
+   }
+   if((Get-Item -LiteralPath $localKit).Length -ne $kit.size -or
+      (Get-FileHash -LiteralPath $localKit -Algorithm SHA256).Hash -ine $kit.sha256){
+    throw 'Local release compiler kit verification failed.'
+   }
+   [IO.Compression.ZipFile]::ExtractToDirectory($localKit,$payload)
+   }
+  }
   $cargo=Join-Path $payload 'Tools/Rust/bin/cargo.exe'
   $rust=Join-Path $payload 'Tools/Rust/bin/rustc.exe'
   $gcc=Join-Path $payload 'Tools/Rust/lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained/x86_64-w64-mingw32-gcc.exe'
   $ffmpeg=Join-Path $payload 'Tools/ffmpeg.exe'
   $binutils=Join-Path $payload 'Tools/Binutils'
   $env:Path=$binutils+';'+(Split-Path -Parent $rust)+';'+$env:SystemRoot+'\System32'
-  foreach($tool in @($cargo,$rust,$gcc,(Join-Path $binutils 'dlltool.exe'),(Join-Path $binutils 'as.exe'))){
+  $compilerTool=if($manifest.engine_externs){$rust}else{$cargo}
+  foreach($tool in @($compilerTool,$gcc,(Join-Path $binutils 'dlltool.exe'),(Join-Path $binutils 'as.exe'))){
    & $tool --version | Out-Null
    if($LASTEXITCODE){throw 'Could not start a bundled tool.'}
   }
