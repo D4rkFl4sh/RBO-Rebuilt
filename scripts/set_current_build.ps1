@@ -15,6 +15,14 @@ foreach($leaf in @($build,(Join-Path $build 'build-manifest.json'),(Join-Path $b
  }
  if(-not $cursor){throw 'Build fuera del proyecto.'}
 }
+# Serialize selection (including verification) with retirement, not gameplay.
+$rotationLease=$null
+try {
+ $wait=[Diagnostics.Stopwatch]::StartNew()
+ while(!$rotationLease){
+  try{$rotationLease=[IO.File]::Open((Join-Path $out '.build-retention.lock'),'OpenOrCreate','ReadWrite','None')}
+  catch [IO.IOException]{if($wait.Elapsed.TotalSeconds -gt 60){throw};Start-Sleep -Milliseconds 100}
+ }
 $manifest=Get-Content -LiteralPath (Join-Path $build 'build-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $exe=Join-Path $build 'target/debug/rbo-bounded-init.exe'
 $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -54,10 +62,19 @@ try {
   [IO.File]::Replace($temporary,$selection,(Join-Path $folder 'previous-selection.json'))
  }else{[IO.File]::Move($temporary,$selection)}
  Write-Output ('Build seleccionado: '+$relative)
- if($Retain -and -not $Rollback){
-  try { & (Join-Path $PSScriptRoot 'retain_builds.ps1') -Apply } catch { Write-Warning ('Build retention deferred: '+$_.Exception.Message) }
- }
 }finally{
  if($runtimeLease){$runtimeLease.Dispose()}
  if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}
+}
+
+}finally{if($rotationLease){$rotationLease.Dispose()}}
+if($Retain -and !$Rollback){
+ try{
+  $worker=Join-Path $PSScriptRoot 'retain_builds.ps1'
+  $token=[guid]::NewGuid().ToString('N')
+  $prefix=Join-Path $folder "history-$token"
+  $shell=(Get-Process -Id $PID).Path
+  $task=Start-Process -FilePath $shell -WindowStyle Hidden -PassThru -WorkingDirectory $root -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $worker + '"'),'-Apply','-HistoryToken',$token)
+  Write-Host "RBO_HISTORY queued pid=$($task.Id) log=$prefix.log"
+ }catch{Write-Warning ('Build retention deferred: '+$_.Exception.Message)}
 }

@@ -94,8 +94,39 @@ def prepare_engine(root, rust, mingw):
     shutil.copyfile(root / "Cargo.lock", work / "Cargo.lock")
     result = subprocess.run([*cargo, "--manifest-path", str(manifest), "--message-format=json-render-diagnostics"],
                             cwd=root, env=env, stdout=subprocess.PIPE, check=True)
-    libs, direct = engine_artifacts(target, result.stdout.splitlines())
+    lines = result.stdout.splitlines()
+    libs, direct = engine_artifacts(target, lines)
+    libs.update(native_imports(lines))
     return target / "release/rbo-recomp.exe", libs, direct
+
+
+def native_imports(lines):
+    """Preserve the GNU import libraries Cargo normally supplies to rustc."""
+    required, folders = set(), set()
+    for line in lines:
+        event = json.loads(line)
+        if event["reason"] != "build-script-executed":
+            continue
+        for value in event["linked_libs"]:
+            lib = value.split("=")[-1]
+            if re.fullmatch(r"winapi_[\w.-]+", lib):
+                required.add(f"lib{lib}.a")
+        for value in event["linked_paths"]:
+            folder = Path(value.removeprefix("native="))
+            if folder.name == "lib" and folder.parent.name.startswith(
+                    ("winapi-x86_64-pc-windows-gnu-", "windows_x86_64_gnu-")):
+                folders.add(folder.resolve(strict=True))
+    files = {}
+    for folder in folders:
+        for path in folder.glob("lib*.a"):
+            if path.name not in required and not re.fullmatch(r"libwindows(?:\.\d+)+\.a", path.name):
+                continue
+            if path.is_symlink() or not path.is_file() or path.name in files:
+                raise ValueError(f"Invalid or duplicate native import: {path}")
+            files[path.name] = path
+    if not required or required - files.keys() or not any(n.startswith("libwindows.") for n in files):
+        raise ValueError(f"Incomplete Windows GNU imports: {sorted(required - files.keys())}, paths: {folders}")
+    return files
 
 
 def engine_artifacts(target, lines):
@@ -374,7 +405,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
                                                     for n in names):
                 raise ValueError("Unexpected asset or duplicate in installer payload.")
         parts.append(component(kit_path, internal, "media"))
-        manifest["component_channel"] = "kit-" + hashlib.sha256(
+        manifest["component_routes"] = 1
+        manifest["component_channel"] = "kit-" + hashlib.sha256(b"routes1:" +
             json.dumps(parts, sort_keys=True).encode()).hexdigest()[:24]
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=3,
                              strict_timestamps=False) as bundle:
@@ -389,22 +421,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
                 with input_path.open("rb") as handle:
                     shutil.copyfileobj(handle, output, length=1024*1024)
             output.write(struct.pack("<Q8s", zip_path.stat().st_size, b"RBOSET01"))
-        # Prime the developer cache even when the EXE is moved before testing.
-        cache = Path(os.environ["LOCALAPPDATA"]) / "RBO-Rebuilt/BuildCache/Downloads"
-        cache.mkdir(parents=True, exist_ok=True)
-        for part in parts:
-            cached = cache / part["name"]
-            if cached.exists():
-                with cached.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() == part["sha256"]:
-                        continue
-            with tempfile.TemporaryDirectory(dir=cache) as scratch:
-                pending = Path(scratch) / "component"
-                shutil.copyfile(store / part["name"], pending)
-                with pending.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() != part["sha256"]:
-                        raise ValueError("Local compiler cache verification failed.")
-                pending.replace(cached)
+        # Publish Dependencies reads out/release-components directly. Leave
+        # the launcher's downloads untouched so a clean install tests GitHub.
         staging.rename(destination)
     print(destination)
 

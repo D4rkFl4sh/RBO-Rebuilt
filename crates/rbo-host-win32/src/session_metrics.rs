@@ -135,6 +135,7 @@ struct Pending {
 pub(super) struct Metrics {
     gameplay:crate::gameplay_metrics::GameplayMetrics,
     camera_report:Option<Instant>,
+    pub(super) replay_cost:Option<std::time::Duration>,
     tavern_textures: TextureCosts,
     logic_last: Option<(Instant,u64)>,
     tick_last: Option<Instant>,
@@ -383,6 +384,11 @@ impl Metrics {
     pub(super) fn profiling_gameplay(&self) -> bool {
         self.enabled && !self.movie && !self.minimized && !self.paused
             && self.transition.is_none() && self.load.is_none() && self.scene == Some(Scene(0))
+    }
+    pub(super) fn observe_replay(&mut self,key:Option<(u32,u32)>,total:u64,now:Instant,cost:std::time::Duration){
+        self.replay_cost = Some(cost);
+        if !self.profiling_gameplay(){self.gameplay.reset("excluded");return;}
+        self.gameplay.observe_submission(key,now,total,Some(cost),true);
     }
     pub(super) fn observe_gameplay(&mut self,memory:&rbo_runtime::Memory,total:u64,now:Instant,present:Option<std::time::Duration>){
         if !self.profiling_gameplay(){self.gameplay.reset("excluded");return;}

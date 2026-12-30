@@ -98,6 +98,23 @@ class RetentionTests(unittest.TestCase):
   self.assertFalse(archive.exists())
   self.assertTrue(plan_path.with_name('archive-retirement.json').is_file())
   self.assertEqual(len(discover(self.root)),10)
+ def test_duplicate_personal_requires_retained_peer(self):
+  self.populate(11,selected=10)
+  old=self.root/'out/personal-00'
+  (self.root/'out/build-00').rename(old)
+  (old/'target/debug/rbo_bounded_init.pdb').unlink()
+  plan=read(prepare(self.root,deduplicate=True))
+  self.assertTrue(plan['deduplicated'])
+  self.assertIsNone(plan['archive'])
+  self.assertIn(plan['items'][0]['retained_copy'],plan['retained'])
+  exe=old/'target/debug/rbo-bounded-init.exe'
+  exe.write_bytes(b'unique')
+  os.utime(exe,ns=(0,0))
+  manifest=old/'build-manifest.json'
+  data=read(manifest)
+  data['compilation_storage']['executable_sha256']=digest(exe)
+  manifest.write_text(json.dumps(data))
+  self.assertTrue(read(prepare(self.root,deduplicate=True))['archive'])
  def test_missing_selection_aborts(self):
   self.populate(6,selected=20)
   with self.assertRaises(ValueError):prepare(self.root)

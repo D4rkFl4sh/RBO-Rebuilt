@@ -21,6 +21,7 @@ function Report($percent,$phase){
  Write-Output "RBO_BUILD_PROGRESS|$percent|$phase"
 }
 function Install-ReleaseCompilerKit($package){
+ $componentSources=@{}
  $parts=@($package.compiler_download)
  $kinds=@('metadata','generator','engine','libraries','rust','media')
  if($package.engine_externs -and $parts.Count -ne $kinds.Count){throw 'Incomplete compiler components.'}
@@ -35,6 +36,20 @@ function Receive-RboPart($kit,$partial,$version,$kind,$step){
    if($package.component_channel -cmatch '^kit-[0-9a-f]{24}$'){
     $tag=$package.component_channel
     $assetName=$kit.sha256+'.part'
+   }
+   if($package.component_routes -eq 1 -and $tag -cmatch '^kit-[0-9a-f]{24}$'){
+    if(!$componentSources.ContainsKey('loaded')){
+     Report $step 'Locating shared dependencies'
+     $info=Invoke-RestMethod -Uri "https://api.github.com/repos/D4rkFl4sh/RBO-Rebuilt/releases/tags/$tag" -UserAgent 'RBO-Rebuilt' -TimeoutSec 30
+     if($info.draft -or !$info.prerelease -or $info.tag_name -cne $tag){throw 'Invalid dependency channel.'}
+     foreach($line in ($info.body -split '\n')){
+      if($line.Trim() -cmatch '^([0-9a-f]{64}) (kit-[0-9a-f]{24})$'){
+       $componentSources[$Matches[1]]=$Matches[2]
+      }
+     }
+     $componentSources['loaded']=$true
+    }
+    if($componentSources.ContainsKey($kit.sha256)){$tag=$componentSources[$kit.sha256]}
    }
    $url="https://github.com/D4rkFl4sh/RBO-Rebuilt/releases/download/$tag/$assetName"
    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -477,13 +492,14 @@ try {
  }
  $sourceManifest=Join-Path $compiler 'Cargo.toml'
  Report 5 'Generating code from rbo.exe'
- $key=Get-RboBuildKey @('prepare-title-frame',$package.source_sha256,$compiler) @(
-  (Join-Path $compiler 'crates/rbo-recomp'),(Join-Path $compiler 'Cargo.lock'),(Join-Path $PSScriptRoot 'build_cache.ps1'))
+ $key=Get-RboBuildKey @('launcher-six-parts-v1','prepare-title-frame',$package.source_sha256,$compiler) @(
+  (Join-Path $compiler 'crates/rbo-recomp'),(Join-Path $compiler 'crates/rbo-runtime'),(Join-Path $compiler 'Cargo.lock'))
  $nativeEngine=$bundled -and $package.engine_externs
  if($nativeEngine){
   $generator=Join-Path $compiler 'generator.exe'
   $key=Get-RboBuildKey @('native-v1',$key) @($generator)
  }
+ $buffers=@{}
  $generated=Get-RboGeneratedProject $cache $key {
   param($path)
   Push-Location $compiler
@@ -495,7 +511,7 @@ try {
    }
    if($LASTEXITCODE){throw 'Could not translate the original executable.'}
   }finally{Pop-Location}
- }
+ } -SplitModules -Buffers $buffers
  $manifest=Join-Path $generated 'Cargo.toml'
  if($nativeEngine){
   Report 20 'Loading precompiled engine'
@@ -509,33 +525,74 @@ try {
   $debug=Join-Path $target 'debug'
   [void][IO.Directory]::CreateDirectory($debug)
   $exe=Join-Path $debug 'rbo-bounded-init.exe'
+  $partDir=Join-Path $target 'native-parts-v1'
+  [void][IO.Directory]::CreateDirectory($partDir)
+  if((Get-Item -LiteralPath $partDir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Invalid native library cache.'}
   # The metadata and movie tools may change independently of the native code.
-  $linkKey=Get-RboBuildKey (@('engine-link-v1',$key)+@(
+  $guestDigest=[IO.File]::ReadAllLines((Join-Path $generated '.generation-key'))[1]
+  $linkKey=Get-RboBuildKey (@('engine-link-v4-six',$guestDigest,$generated,$package.engine_externs.rbo_runtime,$package.engine_externs.rbo_host_win32,$package.engine_externs.serde_json)+@(
    $package.compiler_download | Where-Object {$_.name -match '^RBO-Rebuilt-(engine|libraries|rust)-'} | ForEach-Object {$_.sha256}
-  )) @((Join-Path $generated 'src'),(Join-Path $generated 'build-manifest.json'))
+  )) @((Join-Path $generated 'src/main.rs'),(Join-Path $generated 'build-manifest.json'))
   $receipt=Join-Path $target 'engine-link.txt'
   if([IO.File]::Exists($exe) -and [IO.File]::Exists($receipt) -and
      [IO.File]::ReadAllText($receipt) -ceq ($linkKey+':'+(Sha256 $exe))){
    Report 30 'Reusing verified local executable'
   }else{
-   $incremental=Join-Path $target 'guest-objects'
    $env:CARGO_MANIFEST_DIR=$generated
-   Report 30 'Compiling local game code and linking the precompiled engine'
-   & $env:RUSTC (Join-Path $generated 'src/main.rs') --crate-name rbo_bounded_init --edition=2021 @options -L "dependency=$lib" -C link-self-contained=yes -C opt-level=3 -C overflow-checks=yes -C debug-assertions=yes -C "incremental=$incremental" -o $exe
+   $runtimeFile=Join-Path $lib $package.engine_externs.rbo_runtime
+   $guestLib=Join-Path $debug 'libgenerated.rlib'
+   $guestReceipt=Join-Path $target 'guest-link.txt'
+   # Native renderer and host libraries are only needed by the final link.
+   $runtimeInputs=@(Get-ChildItem -LiteralPath $lib -File | Where-Object {
+    $_.Name -cmatch '^librbo_(runtime|numeric_x87|diagnostics)-[0-9a-f]+\.rlib$'
+   } | Sort-Object Name)
+   $toolKey=Get-RboBuildKey (@('parts-opt3-checks-v1',$package.engine_externs.rbo_runtime)+@(
+    $package.compiler_download | Where-Object {$_.name -match '^RBO-Rebuilt-(libraries|rust)-'} | ForEach-Object {$_.sha256}
+   )) $runtimeInputs.FullName
+   $flags=@('-L',"dependency=$lib",'-L',"native=$lib",'-C','link-self-contained=yes',
+            '-C','opt-level=3','-C','overflow-checks=yes','-C','debug-assertions=yes')
+   Report 30 'Checking six native libraries'
+   $plan=@(Get-RboPartPlan $generated $partDir $toolKey $buffers)
+   $buffers.Clear()
+   if($plan.Count -ne 6){throw 'Incomplete native module plan.'}
+   Invoke-RboPartWorkers $plan $partDir $runtimeFile $flags
+   $partOptions=@()
+   foreach($part in $plan){$partOptions+=@('--extern',"$($part.Name)=$($part.Artifact)")}
+   $flags+=@('-L',"dependency=$partDir")
+   $guestKey=Get-RboBuildKey @('dispatch-six-v1',$guestDigest,$toolKey) $plan.Receipt
+   if([IO.File]::Exists($guestLib) -and [IO.File]::Exists($guestReceipt) -and
+      [IO.File]::ReadAllText($guestReceipt) -ceq ($guestKey+':'+(Sha256 $guestLib))){
+    Report 72 'Reusing verified native dispatcher'
+   }else{
+    Report 72 'Compiling native dispatcher'
+    $incremental=Join-Path $target 'guest-library-objects'
+    & $env:RUSTC (Join-Path $generated 'src/generated.rs') --crate-name generated --crate-type rlib --edition=2021 --extern "rbo_runtime=$runtimeFile" @partOptions @flags -C "incremental=$incremental" -o $guestLib
+    if($LASTEXITCODE){throw 'Native compilation of translated game modules failed.'}
+    [IO.File]::WriteAllText($guestReceipt,($guestKey+':'+(Sha256 $guestLib)))
+   }
+   Report 80 'Linking native game library and engine'
+   $incremental=Join-Path $target 'runner-objects'
+   & $env:RUSTC (Join-Path $generated 'src/main.rs') --crate-name rbo_bounded_init --edition=2021 @options --extern "generated=$guestLib" @flags -C "incremental=$incremental" -o $exe
    if($LASTEXITCODE){throw 'Native game compilation or engine linkage failed.'}
    [IO.File]::WriteAllText($receipt,($linkKey+':'+(Sha256 $exe)))
   }
  }else{
  Report 20 'Preparing dependencies'
- & $cargoPath @toolchain tree --offline --manifest-path $manifest | Out-Null
- if($LASTEXITCODE){throw 'Could not prepare the Rust dependencies offline.'}
+ $buffers.Clear()
+ $depReceipt=Join-Path $cache 'offline-tree.key'
+ if(![IO.File]::Exists($depReceipt) -or [IO.File]::ReadAllText($depReceipt) -cne (Get-RboDependencyKey $generated $compiler)){
+  & $cargoPath @toolchain tree --offline --manifest-path $manifest | Out-Null
+  if($LASTEXITCODE){throw 'Could not prepare the Rust dependencies offline.'}
+  [IO.File]::WriteAllText($depReceipt,(Get-RboDependencyKey $generated $compiler))
+ }else{Write-Output 'RBO_CACHE dependencies=hit'}
  Report 30 'Compiling the native executable'
  $env:CARGO_PROFILE_DEV_OPT_LEVEL='3'
  $env:CARGO_PROFILE_DEV_DEBUG='0'
- $env:CARGO_INCREMENTAL='0'
- & $cargoPath @toolchain build @offline --locked --manifest-path $manifest --target-dir $target
+ $env:CARGO_INCREMENTAL='1'
+ & $cargoPath @toolchain build @offline --locked --manifest-path $manifest --target-dir $target --timings
  if($LASTEXITCODE){throw 'Native compilation failed.'}
  }
+ $buffers.Clear()
  Report 90 'Verifying the recompiled executable'
  $runtime=Join-Path $install 'Runtime/rbo-bounded-init.exe'
  $newCore=Install-File (Join-Path $target 'debug/rbo-bounded-init.exe') 'Runtime/rbo-bounded-init.exe' 'runtime' $null

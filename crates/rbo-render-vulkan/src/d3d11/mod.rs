@@ -407,16 +407,23 @@ impl Renderer {
                     {
                         end += 1;
                     }
-                    self.vertices.clear();
-                    for c in &self.commands[i..end] {
-                        if let Command::Draw { vertices, .. } = c {
-                            self.vertices.extend_from_slice(vertices);
+                    let stream: &[u8] = if end == i + 1 {
+                        let Command::Draw { vertices, .. } = &self.commands[i] else { unreachable!() };
+                        vertices
+                    } else {
+                        self.vertices.clear();
+                        self.vertices.reserve((end-i)*192);
+                        for c in &self.commands[i..end] {
+                            if let Command::Draw { vertices, .. } = c {
+                                self.vertices.extend_from_slice(vertices);
+                            }
                         }
-                    }
+                        &self.vertices
+                    };
                     self.gpu.draw(
                         &target.gpu,
                         &texture.image,
-                        &self.vertices,
+                        stream,
                         *state,
                         *logical_viewport,
                         *viewport,

@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][ValidateSet('build','portable','both','update-dev','create-portable','updater-patch','release','update-github','publish-release')][string]$Mode,
+﻿param([Parameter(Mandatory=$true)][ValidateSet('build','portable','both','update-dev','create-portable','updater-patch','release','update-github','publish-release','publish-dependencies')][string]$Mode,
  [switch]$IncludeGit,[string]$GameExecutable,[Parameter(Mandatory=$true)][string]$JobDirectory,[string]$ProductVersion,[switch]$SkipCharacterExport,[string]$BuildParent,[string]$ReleaseInstaller,[switch]$CreditCodex)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -13,18 +13,6 @@ try {
   & (Join-Path $PSScriptRoot 'publish_public_repo.ps1') -CreditCodex:$CreditCodex
   @{success=$true;mode=$Mode;repository='https://github.com/D4rkFl4sh/RBO-Rebuilt';game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
   $code=0
-  exit 0
- }
- if($Mode -eq 'publish-release'){
-  $python=Join-Path $root '../tools/rbo-native/python/Scripts/python.exe'
-  . (Join-Path $PSScriptRoot 'github_testing.ps1')
-  $gitExecutable=Find-RboChannelGit -Developer
-  $releaseArguments=@('--git',$gitExecutable)
-  $releaseNotesPath=Join-Path $job 'release-notes.md'
-  if(Test-Path -LiteralPath $releaseNotesPath -PathType Leaf){$releaseArguments+=@('--notes-file',$releaseNotesPath)}
-  & $python -B (Join-Path $PSScriptRoot 'publish_release.py') @releaseArguments $ReleaseInstaller
-  if($LASTEXITCODE){throw 'The release could not be published. See the job log.'}
-  @{success=$true;mode=$Mode;game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
   exit 0
  }
  if($Mode -eq 'release'){
@@ -44,7 +32,35 @@ try {
   $launcherBytes=(Get-Item -LiteralPath $destination).Length
   if($launcherBytes -ge 100000000){throw 'El launcher debe pesar menos de 100 MB.'}
   Write-Output ("Launcher: {0:N2} MB (limite: 100 MB)" -f ($launcherBytes/1000000))
-  @{success=$true;mode=$Mode;release=$destination;version=$version;launcher_bytes=$launcherBytes;game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
+  $ReleaseInstaller=$destination
+  Write-Output "EXE local creado en $destination. Publicando solo dependencias."
+  [IO.File]::WriteAllText((Join-Path $job 'upload.log'),'0|--:--|Preparando dependencias de GitHub'+[Environment]::NewLine)
+ }
+ if($Mode -in @('release','publish-release','publish-dependencies')){
+  $dependenciesOnly=$Mode -in @('release','publish-dependencies')
+  $python=Join-Path $root '../tools/rbo-native/python/Scripts/python.exe'
+  . (Join-Path $PSScriptRoot 'github_testing.ps1')
+  $gitExecutable=Find-RboChannelGit -Developer
+  $releaseArguments=@('--git',$gitExecutable)
+  $releaseNotesPath=Join-Path $job 'release-notes.md'
+  if($dependenciesOnly){$releaseArguments+=@('--dependencies-only','--job',$job)}
+  elseif(Test-Path -LiteralPath $releaseNotesPath -PathType Leaf){$releaseArguments+=@('--notes-file',$releaseNotesPath)}
+  & $python -B (Join-Path $PSScriptRoot 'publish_release.py') @releaseArguments $ReleaseInstaller
+  if($LASTEXITCODE -and $dependenciesOnly){
+   if(Test-Path -LiteralPath (Join-Path $job 'cancelled')){
+    @{success=$false;cancelled=$true;mode=$Mode;release=$ReleaseInstaller}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
+    exit 2
+   }
+   throw 'No se pudieron publicar las dependencias.'
+  }
+  if($LASTEXITCODE){throw 'The release could not be published. See the job log.'}
+  $published=@{success=$true;mode=$Mode;game_executed=$false;dependencies_only=$dependenciesOnly}
+  if($Mode -eq 'release'){
+   $published.release=$destination
+   $published.version=$version
+   $published.launcher_bytes=$launcherBytes
+  }
+  $published|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
   exit 0
  }
  if($Mode -eq 'updater-patch'){
@@ -93,6 +109,9 @@ try {
  $code=0
  @{success=$true;mode=$Mode;already_current=$alreadyCurrent;selection=(Get-Content -LiteralPath (Join-Path $root 'out/launcher/current-build.json') -Raw|ConvertFrom-Json);portable=$(if($Mode -notin @('build','update-dev')){Join-Path $root 'Portable'}else{$null});game_executed=$false}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
 }catch{
+ if($Mode -eq 'release' -and $ReleaseInstaller){
+  Write-Warning "El EXE sigue local en $ReleaseInstaller. Reintenta con Publish Dependencies sin volver a crear el instalador."
+ }
  Write-Error $_ -ErrorAction Continue
  @{success=$false;mode=$Mode;message=$_.Exception.Message;game_executed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
 }finally{if($lease){$lease.Dispose()}}

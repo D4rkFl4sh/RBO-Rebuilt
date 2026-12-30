@@ -285,7 +285,7 @@ impl Host for ReadOnlyFiles {
                     return Ok(Reply::failure(u32::MAX,2));
                 }
                 if let Some(error)=self.missing_assets.get(&key){return Ok(Reply::failure(u32::MAX,*error));}
-                if !self.packed_only.is_empty()&&self.packed_only.contains(&Self::relative_key(path)?){
+                if !self.packed_only.is_empty()&&self.packed_only.contains(&key){
                     eprintln!("RBO_RESOURCE packed preference: {path}");
                     return Ok(Reply::failure(u32::MAX,2));
                 }
@@ -363,8 +363,18 @@ impl Host for ReadOnlyFiles {
                     Some(f) => f,
                     None => return Ok(failure(6)),
                 };
+                let kind = file.close_kind();
+                let started = (*count >= 4096 || kind.starts_with("archive") || kind == "image_pending")
+                    .then(std::time::Instant::now);
                 let mut bytes = vec![0; *count as usize];
-                match file.read(&mut bytes) {
+                let result = file.read(&mut bytes);
+                if let Some(t) = started {
+                    let us = t.elapsed().as_micros();
+                    if us >= 1500 {
+                        rbo_diagnostics::line(format_args!("RBO_FILE_READ handle={handle:08x} kind={kind} requested={count} actual={} total_us={us}",result.as_ref().copied().unwrap_or(0)));
+                    }
+                }
+                match result {
                     Ok(n) => {
                         bytes.truncate(n);
                         let mut reply = Reply::value(1);

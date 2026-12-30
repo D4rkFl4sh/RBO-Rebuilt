@@ -5309,8 +5309,10 @@ fn generate_function(
     for (address, block) in &blocks {
         // Inline the small list-scan and opcode-fetch successors into the
         // generated direct edges. Keep the loop and indirect dispatch intact.
-        let graphics_routine = matches!(function.start, 0x447720 | 0x446740 | 0x401850);
-        if graphics_routine && block.len() <= 6 && hot_successors(*address).is_empty() {
+        let graphics_routine = matches!(function.start, 0x447720 | 0x446740 | 0x401850
+            | 0x4483e0 | 0x43af10 | 0x43b0a0 | 0x40fad0 | 0x440550 | 0x40d490 | 0x445a50 | 0x4470e0
+            | 0x448a90 | 0x411490 | 0x4121f0 | 0x411070 | 0x40fa00 | 0x43ced0);
+        if graphics_routine && block.len() <= 10 && hot_successors(*address).is_empty() {
             source.push_str("#[inline]\n");
         } else if block.len() <= 8 && matches!(*address,
             0x43be9c | 0x43bea4 | 0x43beae | 0x428b1a | 0x428b1c | 0x428b21 | 0x428b23
@@ -5329,7 +5331,14 @@ fn generate_function(
         if reviewed.is_empty() && block_dispatch::uses_local_flow(function.start) {
             let last = block.last().unwrap();
             let mut add_edge = |target: u32| {
-                if target >= *address && (blocks.len() <= 16
+                // Keep forward chains bounded, including across the old 256-byte seams.
+                let window = match function.start {
+                    0x447720 | 0x446740 => 1024,
+                    _ if graphics_routine => 512,
+                    _ => 64,
+                };
+                if target > *address && (blocks.len() <= 16
+                    || target / window == *address / window
                     || target / 64 == *address / 64
                     || (matches!(function.start, 0x4470e0 | 0x446740 | 0x43b0a0 | 0x401850
                         | 0x4448d0 | 0x4483e0 | 0x447720 | 0x447fd0 | 0x447d10 | 0x446350 | 0x445ed0 | 0x436010)
@@ -5683,6 +5692,7 @@ fn generate_function(
                 return Ok(Flow::Call { target: 0x43af10, return_to: 0x43b0b5 });
             }\n");
         }
+        let scalar_start = source.len();
         let mut cursor=0;
         // Fuse only exact reviewed prefixes. Split entries and short budgets
         // retain the original instruction-by-instruction fault boundaries.
@@ -5708,12 +5718,94 @@ fn generate_function(
 ");
             cursor = count;
         }
+        // Match both the original bytes and the decoded boundaries. A split
+        // block or changed executable keeps the ordinary instruction path.
+        if function.start == 0x447720 && *address == 0x447720 && cursor == 7
+            && block.len() == 14 && block[7].ip32() == 0x447738
+            && raw.get(24..54) == Some(&[0x8b,0x8d,0xec,7,0,0,0xc7,0x44,0x24,0x10,0,0,0,0,
+                0x0f,0xbf,0x46,0x30,0x83,0xc1,0x44,0x8b,0x44,0x81,0x10,0x83,0xf8,0xff,0x75,0x0d][..]) {
+            source.push_str("if let Some(next)=m.try_draw_record(){return Ok(Flow::Jump(next));}\n");
+        }
+        if function.start == 0x446740 && block.len() == 4 && matches!(*address,0x446758|0x446768) {
+            let first = *address == 0x446758;
+            let offset = (*address-function.start) as usize;
+            let expected:&[u8] = if first { &[0x8b,0xb4,0x24,0xc4,1,0,0,0x8b,0x46,0x50,0x50,0xe8,0xc8,0xc4,0xfc,0xff] }
+                else { &[0x8b,0x4e,0x54,0x8b,0xf8,0x51,0xe8,0xbd,0xc4,0xfc,0xff] };
+            let ret = block[3].next_ip32();
+            if raw.get(offset..offset+expected.len()) == Some(expected) && block[3].near_branch32()==0x412c30 {
+                source.push_str(&format!("if m.try_draw_argument::<{first}>() {{return Ok(Flow::Call{{target:0x412c30,return_to:{ret}}});}}\n"));
+            }
+        }
         while cursor<block.len() {
-            if matches!(function.start, 0x43af10 | 0x446740 | 0x447720 | 0x4470e0
+            let tail = block[cursor].ip32();
+            let exit = match (function.start,tail) {
+                (0x447720,0x447756 | 0x447934) => Some((776u32,true,false)),
+                (0x446740,0x446a58) => Some((420,true,false)),
+                (0x446740,0x446b0c) => Some((420,false,false)),
+                (0x4483e0,0x448783) => Some((136,false,true)),
+                _ => None,
+            };
+            if let Some((locals,zero,swap)) = exit {
+                let mut expected = if zero { vec![0x5f,0x5e,0x5d,0x33,0xc0] }
+                    else if swap { vec![0x5f,0x5d,0x5e] } else { vec![0x5f,0x5e,0x5d] };
+                expected.extend([0x5b,0x81,0xc4]);
+                expected.extend(locals.to_le_bytes());
+                expected.push(0xc3);
+                let last = tail + expected.len() as u32 - 1;
+                if block.len()-cursor == (if zero {7} else {6})
+                    && block.last().unwrap().ip32() == last
+                    && executable_bytes(bytes,u64::from(tail),expected.len())? == expected.as_slice()
+                {
+                    source.push_str(&format!("if m.try_graphics_return::<{locals},{zero},{swap}>({last}) {{ return Ok(Flow::Return(0)); }}\n"));
+                }
+            }
+            if graphics_routine || matches!(function.start, 0x43af10 | 0x446740 | 0x447720 | 0x4470e0
                 | 0x445e10 | 0x4460e0 | 0x446000 | 0x44ace0 | 0x427b00
                 | 0x401850 | 0x4448d0 | 0x436390 | 0x43b0a0 | 0x446c20 | 0x4457a0
                 | 0x42eff0 | 0x42f070 | 0x4483e0 | 0x445ed0
                 | 0x446fe0 | 0x445c20 | 0x436010 | 0x436420 | 0x4362c0) {
+                // Two independent MOV loads share a page validation. Never
+                // speculate through a store, a dependent address or a branch.
+                if graphics_routine && cursor + 1 < block.len() {
+                    let a = block[cursor];
+                    let b = block[cursor + 1];
+                    if [a,b].iter().all(|i| i.code() == iced_x86::Code::Mov_rm32_r32
+                        && i.op0_kind() == OpKind::Memory && i.segment_prefix() == Register::None)
+                        && a.memory_base() == b.memory_base()
+                        && a.memory_index() == b.memory_index()
+                        && a.memory_index_scale() == b.memory_index_scale()
+                        && a.memory_displacement32().wrapping_add(4) == b.memory_displacement32()
+                    {
+                        let addr = self::address(a)?;
+                        let ra = register(a.op1_register())?.0;
+                        let rb = register(b.op1_register())?.0;
+                        source.push_str(&format!("if !m.try_store_pair({addr},m.regs[{ra}],m.regs[{rb}],{}) {{\n",b.ip32()));
+                        for i in [a,b] {
+                            let (statement, _) = lower(i)?;
+                            source.push_str(&format!("m.tick({})?; {statement}\n",i.ip32()));
+                        }
+                        source.push_str("}\n");
+                        cursor += 2;
+                        continue;
+                    }
+                    if [a,b].iter().all(|i| i.code() == iced_x86::Code::Mov_r32_rm32
+                        && i.op1_kind() == OpKind::Memory && i.segment_prefix() == Register::None)
+                        && a.op0_register() != b.memory_base() && a.op0_register() != b.memory_index()
+                    {
+                        let ra = register(a.op0_register())?.0;
+                        let rb = register(b.op0_register())?.0;
+                        let x = self::address(a)?;
+                        let y = self::address(b)?;
+                        source.push_str(&format!("if !m.try_graphics_pair({x},{y},{ra},{rb},{}) {{\n",b.ip32()));
+                        for i in [a,b] {
+                            let (statement, _) = lower(i)?;
+                            source.push_str(&format!("m.tick({})?; {statement}\n",i.ip32()));
+                        }
+                        source.push_str("}\n");
+                        cursor += 2;
+                        continue;
+                    }
+                }
                 // Consecutive integer register moves have no observable memory,
                 // flags or FPU effects. Preserve dependencies in source order.
                 let moves = block[cursor..].iter().take(8).take_while(|i| {
@@ -5926,6 +6018,20 @@ fn generate_function(
             terminated = end;
             if end {
                 break;
+            }
+        }
+        // Check the budget once on straight-line paths. A partial slice must
+        // still stop at the exact instruction, even when a memory read faults.
+        if graphics_routine && block.len() >= 3 {
+            let body = &source[scalar_start..];
+            if !body.contains("m.try_") && !body.contains("m.steps")
+                && body.matches("m.tick(").count() == block.len()
+                && !body.contains("loop {") && !body.contains("while ")
+            {
+                let guarded = body.replace("m.tick(", "m.graphics_tick(block_fits,");
+                source.truncate(scalar_start);
+                source.push_str(&format!("let block_fits=m.budget.saturating_sub(m.steps)>={};\n",block.len()));
+                source.push_str(&guarded);
             }
         }
         if !terminated {

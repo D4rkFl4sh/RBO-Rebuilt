@@ -29,7 +29,10 @@ pub(super) fn uses_local_flow(start: u32) -> bool {
         | 0x436010 | 0x428190 | 0x428210 | 0x428270 | 0x428350
         | 0x428480 | 0x428530 | 0x4285c0 | 0x428600
         | 0x4466a0 | 0x445d40 | 0x446fe0 | 0x440a90 | 0x445c20
-        | 0x436420 | 0x4362c0)
+        | 0x411490 | 0x448a90 | 0x4121f0 | 0x40fa00 | 0x411070 | 0x43ced0 | 0x427960
+        | 0x436420 | 0x4362c0 | 0x40fad0 | 0x440550 | 0x464c70
+        | 0x445a50 | 0x40d490 | 0x428680 | 0x428710 | 0x428780
+        | 0x4287f0 | 0x428850 | 0x4288e0 | 0x428940 | 0x428960 | 0x4289e0 | 0x428a70)
 }
 
 /// Routes have unique PCs, checked by the caller while generating block bodies.
@@ -43,7 +46,17 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
         }
         local[group] = true;
         writeln!(source, "fn local_{group}(m: &mut Machine) -> Result<Flow> {{").unwrap();
-        source.push_str("let mut pc = m.pc;\nlet mut first = true;\nloop {\nlet flow = match pc {\n");
+        source.push_str("let mut pc = m.pc;\nlet mut first = true;\nloop {\nlet flow = ");
+        // Frequent direct calls enter at the symbol, while suspended calls
+        // can resume at any legal interior block. Charge the first block once.
+        let fast_entry = matches!(function.start, 0x447720 | 0x446740 | 0x4483e0
+            | 0x401850 | 0x43af10 | 0x43b0a0)
+            && routes.contains(&(function.start,group));
+        if fast_entry {
+            let start = function.start;
+            writeln!(source,"if first && pc == {start} {{ group_{group}::b_{start:08x}(m)? }} else {{").unwrap();
+        }
+        source.push_str("match pc {\n");
         for &(pc, owner) in routes {
             if owner == group {
                 writeln!(source, "{pc} => {{
@@ -52,11 +65,23 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
                 }},").unwrap();
             }
         }
-        source.push_str("_ => return Ok(Flow::Jump(pc)),\n};\nfirst = false;\nmatch flow {\nFlow::Jump(next) => pc = next,\n");
+        source.push_str("_ => return Ok(Flow::Jump(pc)),\n}");
+        if fast_entry { source.push('}'); }
+        source.push_str(";\nfirst = false;\nmatch flow {\nFlow::Jump(next) => pc = next,\n");
         // Only follow an acyclic set of reviewed call edges. A nested service,
         // unknown target or exhausted slice returns to the normal driver.
         // Leave the guest return address on the stack for any partial exit.
         let callees: &[u32] = match function.start {
+            0x411490 => &[0x410ff0],
+            0x448a90 => &[0x4483e0],
+            0x4121f0 => &[0x411070],
+            0x40fa00 => &[0x40f960],
+            0x411070 => &[0x410de0, 0x410ef0, 0x410f60],
+            0x43ced0 => &[0x442230,0x448810],
+            0x40fad0 => &[0x40f680, 0x40fa00],
+            0x440550 => &[0x41d950, 0x440330, 0x4404c0, 0x4404f0, 0x442890, 0x444dd0, 0x44aba0],
+            0x445a50 => &[0x47010c],
+            0x40d490 => &[0x410bc0],
             0x43af10 =>
                 &[0x4101b0, 0x4101d0, 0x410890, 0x40f680, 0x4109e0, 0x410ad0, 0x410b00],
             0x446740 => &[0x4101b0, 0x40f7a0, 0x40f6c0, 0x449080, 0x412c30,
@@ -100,7 +125,9 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
             0x410890 => &[0x410590],
             0x428aa0 => &[0x427b60, 0x426a20, 0x415310, 0x415380, 0x415b20,
                 0x428190, 0x428210, 0x428270, 0x4282d0, 0x428350, 0x4283a0,
-                0x428420, 0x428480, 0x428510, 0x428530, 0x4285c0, 0x428600],
+                0x428420, 0x428480, 0x428510, 0x428530, 0x4285c0, 0x428600,
+                0x428680, 0x428710, 0x428780, 0x4287f0, 0x428850,
+                0x4288e0, 0x428940, 0x428960, 0x4289e0, 0x428a70],
             _ => &[],
         };
         for &target in callees {

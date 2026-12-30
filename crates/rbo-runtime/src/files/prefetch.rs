@@ -28,15 +28,19 @@ fn worker()->Option<&'static mpsc::SyncSender<Job>> {
 pub(super) struct ResourceFile {
     file:Option<File>,pending:Option<mpsc::Receiver<Completed>>,
     window:Vec<u8>,permit:Option<Permit>,start:u64,position:u64,
+    known_end: Option<u64>,
+    physical: Option<u64>,
+    last_read_end: Option<u64>,
     packed: bool,
     abandon_prefetch: bool,
 }
 impl ResourceFile {
-    pub fn new(file:File)->Self{Self{file:Some(file),pending:None,window:Vec::new(),permit:None,start:0,position:0,packed:false,abandon_prefetch:false}}
+    pub fn new(file:File)->Self{Self{file:Some(file),pending:None,window:Vec::new(),permit:None,start:0,position:0,known_end:None,physical:None,last_read_end:None,packed:false,abandon_prefetch:false}}
 
     pub(super) fn new_archive(file: File) -> Self {
         let mut archive = Self::new(file);
         archive.packed = true;
+        archive.physical = Some(0);
         archive
     }
     pub(super) fn close_kind(&self) -> &'static str {
@@ -51,6 +55,8 @@ impl ResourceFile {
     fn complete(&mut self)->io::Result<()> {
         if let Some(rx)=self.pending.take(){
             let done=rx.recv().map_err(|_|io::Error::other("Read-ahead worker disconnected"))?;
+            // A failed speculative read may leave an unknown native cursor.
+            self.physical = if done.bytes.is_empty() { None } else { self.start.checked_add(done.bytes.len() as u64) };
             self.file=Some(done.file);self.window=done.bytes;self.permit=Some(done.permit);
             if self.window.is_empty(){self.window=Vec::new();self.permit=None;}
         }Ok(())
@@ -62,13 +68,25 @@ impl ResourceFile {
     // cursor can reuse it; any cache miss seeks before reading.
     #[cfg(feature = "online-experiment")]
     pub(super) fn restore_logical_position(&mut self, position: u64) { self.position = position; }
-    pub fn metadata(&mut self)->io::Result<std::fs::Metadata>{self.native()?.metadata()}
+    pub fn metadata(&mut self)->io::Result<std::fs::Metadata>{
+        let info = self.native()?.metadata()?;
+        self.known_end = Some(info.len());
+        Ok(info)
+    }
     // Newly opened image handles are positioned at byte zero.
     pub(super) fn new_image(file: File) -> Self {
         let mut image = Self::new(file);
         image.abandon_prefetch = true;
         image.prefetch();
         image
+    }
+    fn align(&mut self,position:u64)->io::Result<()> {
+        if self.physical != Some(position) {
+            self.physical = None;
+            self.native()?.seek(SeekFrom::Start(position))?;
+            self.physical = Some(position);
+        }
+        Ok(())
     }
     fn prefetch(&mut self) {
         // Only a small number of resource handles retain speculative windows.
@@ -101,20 +119,33 @@ impl Read for ResourceFile {
             copied
         } else {
             let position = self.position + copied as u64;
-            let file = self.native()?;
-            file.seek(SeekFrom::Start(position))?;
-            copied + file.read(&mut destination[copied..])?
+            self.align(position)?;
+            self.physical = None;
+            let read = self.native()?.read(&mut destination[copied..])?;
+            self.physical = position.checked_add(read as u64);
+            copied + read
         };
+        let sequential = self.last_read_end == Some(self.position);
         self.position+=n as u64;
+        self.last_read_end = Some(self.position);
         // A native read already leaves the handle at the next byte. Keep
         // streaming when a window is consumed in smaller texture chunks.
-        // Start read-ahead after a PAC header, including backward seeks.
-        let archive_header = self.packed && !cached && n >= 16;
-        if archive_header || ((n >= 4096 || (cached && n > 0))
+        // A PAC header is often followed by a seek. Do not pin one of the
+        // eight windows until the stream actually reads sequentially.
+        if self.packed && !cached && !sequential {
+            self.window = Vec::new();
+            self.permit = None;
+            return Ok(n);
+        }
+        let archive_stream = self.packed && !cached && sequential && n >= 16;
+        // Avoid scheduling a guaranteed EOF read that CloseHandle would wait
+        // for. The size is a hint only, never a limit on real reads.
+        if n == 0 || self.known_end.is_some_and(|end| self.position >= end) { return Ok(n); }
+        if archive_stream || ((n >= 4096 || (cached && n > 0))
             && self.position >= self.start+self.window.len() as u64) {
             self.window.clear();let position=self.position;
             // A cached read may not match the native cursor after a source seek.
-            if cached { self.native()?.seek(SeekFrom::Start(position))?; }
+            if cached { self.align(position)?; }
             self.prefetch();
         }
         Ok(n)
@@ -122,6 +153,7 @@ impl Read for ResourceFile {
 }
 impl Seek for ResourceFile {
     fn seek(&mut self,from:SeekFrom)->io::Result<u64>{
+        if matches!(from, SeekFrom::Current(0)) { return Ok(self.position); }
         // Resolve Current against the logical cursor, never speculative I/O.
         let target=match from {
             SeekFrom::Current(n)=>SeekFrom::Start(self.position.checked_add_signed(n).ok_or_else(||io::Error::from(io::ErrorKind::InvalidInput))?),
@@ -135,7 +167,17 @@ impl Seek for ResourceFile {
                 return Ok(position);
             }
         }
-        let position=self.native()?.seek(target)?;self.position=position;Ok(position)
+        self.complete()?;
+        self.physical = None;
+        let position=self.native()?.seek(target)?;
+        self.physical = Some(position);
+        self.position=position;
+        if !self.window.is_empty() && !position.checked_sub(self.start)
+            .is_some_and(|offset| offset < self.window.len() as u64) {
+            self.window = Vec::new();
+            self.permit = None;
+        }
+        Ok(position)
     }
 }
 impl Drop for ResourceFile {
@@ -154,6 +196,11 @@ impl Drop for ResourceFile {
         let data:Vec<_>=(0..WINDOW*4+37).map(|n|(n.wrapping_mul(37)>>5)as u8).collect();
         {let mut f=File::create(&path).unwrap();f.write_all(&data).unwrap();}
         let mut expected=File::open(&path).unwrap();let mut actual=ResourceFile::new(File::open(&path).unwrap());
+        assert_eq!(actual.metadata().unwrap().len(),data.len() as u64);
+        actual.seek(SeekFrom::End(-4096)).unwrap();
+        actual.read_exact(&mut [0u8;4096]).unwrap();
+        assert!(actual.pending.is_none());
+        assert_eq!(actual.stream_position().unwrap(),data.len() as u64);
         for seek in [SeekFrom::Start(0),SeekFrom::Current(27),SeekFrom::Current(-31),SeekFrom::End(-8192),SeekFrom::Start(0)]{
             assert_eq!(actual.seek(seek).unwrap(),expected.seek(seek).unwrap());
             for size in [65536,17,65536,WINDOW,8192,7]{
@@ -161,6 +208,19 @@ impl Drop for ResourceFile {
             }
             assert_eq!(actual.metadata().unwrap().len(),data.len()as u64);
         }
+        let mut packed = ResourceFile::new_archive(File::open(&path).unwrap());
+        for offset in [0, 12345, 99, 65536, 113] {
+            packed.seek(SeekFrom::Start(offset)).unwrap();
+            let mut block = [0;64];
+            packed.read_exact(&mut block).unwrap();
+            assert_eq!(block[..],data[offset as usize..offset as usize+64]);
+            assert!(packed.pending.is_none());
+        }
+        let mut block = [0;64];
+        packed.read_exact(&mut block).unwrap();
+        assert_eq!(block[..],data[177..241]);
+        packed.complete().unwrap();
+        drop(packed);
         drop(actual);drop(expected);std::fs::remove_file(path).unwrap();
     }
 }

@@ -350,7 +350,9 @@ impl Machine {
                 self.fixed_step.scene = scene;
                 let clock = &mut self.fixed_step;
                 clock.replay_deadline = if capped && scene == 0 && clock.draw
-                    && clock.update && clock.credit < freq {
+                    // A completed render-only pass is also safe to present
+                    // again until the next tick. Never borrow time from debt.
+                    && clock.credit < freq {
                     let remaining = (freq - clock.credit) as f64 / freq as f64 / HZ as f64;
                     Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(remaining))
                 } else { None };

@@ -812,6 +812,10 @@ fn rgba(t: &Texture) -> Result<Vec<u8>> {
                 }
                 continue;
             }
+            if bits == 32 && masks == [0xff,0xff00,0xff0000,0xff000000] {
+                dest.copy_from_slice(source);
+                continue;
+            }
             if bits == 32 && matches!(masks, [0xff0000, 0xff00, 0xff, 0 | 0xff000000]) {
                 for (pixel, dst) in source.chunks_exact(4).zip(dest.chunks_exact_mut(4)) {
                     let alpha = if masks[3] == 0 { 255 } else { pixel[3] };
@@ -1399,8 +1403,9 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
         }
         Request::Direct3DRenderState { state, value, .. } => {
             if let RenderPlan::Native(states) = graphics::render_state(*state, *value)? {
+                let mut renderer = renderer.borrow_mut();
                 for (k, v) in states {
-                    renderer.borrow_mut().state(k, v)?;
+                    renderer.state(k, v)?;
                 }
             }
             Reply::value(0)
@@ -1412,9 +1417,10 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             ..
         } => {
             if let TexturePlan::Sampler(states) = graphics::texture_state(*stage, *state, *value)? {
+                let mut renderer = renderer.borrow_mut();
                 for (k, v) in states {
                     if matches!(k, 5 | 6) {
-                        renderer.borrow_mut().filter(k, v == 2);
+                        renderer.filter(k, v == 2);
                     }
                 }
             }
@@ -1647,14 +1653,19 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             if presented && context.is_none() {
                 let machine = s.machine.borrow();
                 if let Some(deadline) = machine.offline_replay_deadline()
-                    .filter(|_| crate::gameplay_metrics::location(&machine.memory).is_some())
+                    .filter(|d| d.saturating_duration_since(std::time::Instant::now())
+                        > std::time::Duration::from_micros(450))
                 {
+                    let location = location.or_else(|| crate::gameplay_metrics::location(&machine.memory));
                     // Leave room for input and timer polling. A slow presentation
                     // consumes its own budget, with no dropped simulation ticks.
-                    let mut estimate = present_start.elapsed();
+                    // A full scene submission is a poor predictor of a resident blit.
+                    // Consume the last sample once, so a resize/stall cannot latch.
+                    let mut estimate = s.objects.borrow_mut().metrics.replay_cost.take()
+                        .unwrap_or_else(|| present_start.elapsed()).max(std::time::Duration::from_micros(150));
                     for _ in 0..3 {
                         let start = std::time::Instant::now();
-                        if deadline.saturating_duration_since(start)
+                        if location.is_none() || deadline.saturating_duration_since(start)
                             <= estimate + std::time::Duration::from_micros(450) { break; }
                         if !renderer.borrow_mut().replay_scene(*source, client.right as u32,
                             client.bottom as u32)? { break; }
@@ -1664,8 +1675,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                         objects.graphics.present_count += 1;
                         objects.metrics.presented(now);
                         objects.metrics.observe_logic(machine.logic_updates, now);
-                        objects.metrics.observe_gameplay(&machine.memory, machine.logic_updates,
-                            now, Some(estimate));
+                        objects.metrics.observe_replay(location, machine.logic_updates,now,estimate);
                     }
                 }
             }

@@ -27,7 +27,7 @@ pub(crate) struct Profiler {
     blocks: u64,
     samples: BTreeMap<u32, (u64, u128)>,
     dots: [u64; 2],
-    render_paths: [[u64; 3]; 9],
+    render_paths: [[u64; 3]; 11],
     startup_reported: bool,
     loading: Option<BTreeMap<u32, (u64, u128)>>,
 }
@@ -39,7 +39,7 @@ impl Default for Profiler {
             work: FrameWork::default(),
             gameplay: false,
             logic_start: None,
-            countdown: 32,
+            countdown: if std::env::var("RBO_PROFILE_FUNCTIONS").as_deref() == Ok("0") { 0 } else { 32 },
             seed: 0x3456abcd,
             detailed: false,
             graphics_ns: [0;21],
@@ -49,7 +49,7 @@ impl Default for Profiler {
             blocks: 0,
             samples: BTreeMap::new(),
             dots: [0; 2],
-            render_paths: [[0; 3]; 9],
+            render_paths: [[0; 3]; 11],
             startup_reported: false,
             loading: None,
         }
@@ -58,7 +58,7 @@ impl Default for Profiler {
 impl Profiler {
     // Cache only exact PC matches. The sorted owner table is authoritative.
     pub fn owner(&mut self, pc: u32) -> u32 {
-        let slot = &mut self.owner_cache[(pc as usize) & 4095];
+        let slot = &mut self.owner_cache[((pc ^ (pc >> 12)) as usize) & 4095];
         if slot.0 != pc {
             let owner = self.owners.binary_search_by_key(&pc, |entry| entry.0)
                 .map(|i| self.owners[i].1).unwrap_or(pc);
@@ -74,7 +74,7 @@ impl Profiler {
 
     #[inline]
     pub fn sample_function(&mut self) -> bool {
-        if !self.gameplay { return false; }
+        if !self.gameplay || self.countdown == 0 { return false; }
         self.countdown -= 1;
         if self.countdown != 0 { return false; }
         self.seed ^= self.seed << 13;
@@ -85,7 +85,7 @@ impl Profiler {
     }
 
     #[inline]
-    pub fn graphics_slot(&mut self, pc:u32) -> Option<usize> {
+    pub fn graphics_slot(&mut self, pc:u32, sampled_owner:Option<u32>) -> Option<usize> {
         let slot = match pc {
             0x410590 => 0, 0x4101d0 => 1, 0x40f7b5 => 2,
             0x410890 => 3, 0x410430 => 4, 0x44690b => 5,
@@ -97,7 +97,7 @@ impl Profiler {
             0x428aa0..=0x428d2f | 0x427b60..=0x427b78 => 10,
             0x43be90..=0x43bec6 => 11,
             // Attribute resumptions at interior PCs to the same dispatch owner.
-            _ => match self.owner(pc) {
+            _ => match sampled_owner.unwrap_or_else(|| self.owner(pc)) {
                 0x4470e0 => 12,
                 0x43af10 => 13,
                 0x446740 => 14,
@@ -200,12 +200,12 @@ impl Profiler {
             "RBO_PROFILE ordered dot expressions: attempts={} hits={}",
             self.dots[0], self.dots[1]
         ));
-        for (name, counters) in ["collect", "sort", "reciprocal", "vertex_offset_batch", "fob_opcode", "entity_walk", "truncate_call", "matrix_cache", "vertex_group"].into_iter().zip(self.render_paths) {
+        for (name, counters) in ["collect", "sort", "reciprocal", "vertex_offset_batch", "fob_opcode", "entity_walk", "truncate_call", "matrix_cache", "vertex_group", "vertex_cache", "dot_cache"].into_iter().zip(self.render_paths) {
             if counters[0] != 0 {
                 rbo_diagnostics::line(format_args!("RBO_PROFILE render_kernel name={name} attempts={} hits={} source_units={}", counters[0], counters[1], counters[2]));
             }
         }
-        self.render_paths = [[0; 3]; 9];
+        self.render_paths = [[0; 3]; 11];
         self.dots = [0; 2];
         self.samples.clear();
         self.blocks = 0;

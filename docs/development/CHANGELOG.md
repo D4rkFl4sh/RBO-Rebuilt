@@ -1,5 +1,72 @@
 # Development log
 
+## Stage 1 Area 1 opening and update timings (185025)
+
+See [measurements and 48-point review](opening-185025.md). Changed rbo-recomp/src/{aot.rs,aot/block_dispatch.rs}, rbo-runtime/src/{machine,memory,x87,profiling,graphics,files,files/prefetch}.rs, rbo-render-vulkan/src/{frontend,renderer,d3d11/mod}.rs, rbo-host-win32/src/{gameplay_metrics,vulkan_session}.rs and scripts/build_initialization.ps1. Guarded CPU paths, graphics reuse, PAC reads, metrics and opt-in compiler experiments. Static checks only (Rust parsing, PowerShell parsing, diff whitespace, independent arithmetic/slot models and dispatch graph). No build, Rust tests or gameplay verification. Timings precede edits.
+
+## Gameplay opening window – CPU dispatch and Vulkan queue reuse
+
+Scope is shared gameplay code. Stage 1 Area 1 is the benchmark. Target 300 FPS over the first ten seconds (3.33 ms/frame). Previous local capture about 152 FPS, 79 low, 119.9 APS. The older ~198 FPS run had more replays, which is a correlation, not proof of a CPU regression. The slower capture predates the six-way split.
+
+1. rbo-recomp/src/aot.rs and aot/block_dispatch.rs give 00447720 a direct first entry and bounded 1 KiB forward chains.
+2. 00446740 uses the same dispatch path and pairs independent MOVs. Its x87 instructions keep their source order.
+3. rbo-host-win32/src/gameplay_metrics.rs ranks residual samples separately in RBO_OTHER_SUMMARY, including the unlisted tail.
+4. RBO_PRESENT reports non_replay_fps and non_replay_low_1pct alongside existing RBO_METRIC and RBO_CADENCE. Compare reason=opening_10s. These counts exclude explicit blits, not identical draws.
+5. rbo-render-vulkan/src/renderer.rs validates the previous plan before packing, tracks dirty vertex commands and patches the resident mirror with one aligned upload. Copy barriers and resource identity remain mandatory.
+6. rbo-runtime/src/fixed_step.rs and rbo-host-win32/src/{session_metrics,vulkan_session}.rs allow residual offline time after render-only draws and estimate the next blit from the previous replay. No guest update or draw is discarded. Same tick credit, 120 Hz rate, debt rules, deadline reserve and replay cap.
+7. Direct first entry and expanded links for 004483E0 and 00401850. Recursive traversal stays external.
+8. Same for 0043AF10 and 0043B0A0 with existing transform shortcuts intact.
+9. Local dispatch for 0040FAD0, 00440550, 00464C70 and graphics helpers. Back edges stay iterative.
+10. Extra FOB handler links and shared clean-page read of live slots. No stale opcode cache.
+11. rbo-runtime/src/{memory,machine}.rs validate pairs together and use a straight-line instruction budget guard. Partial budgets or failed validation take scalar paths.
+12. rbo-runtime/src/profiling.rs mixes high PC bits into the exact-key owner cache. RBO_PROFILE_FUNCTIONS=0 disables function sampling for comparison.
+13. rbo-runtime/src/files/prefetch.rs skips speculative EOF work after known size and answers logical cursor queries without waiting. No additional deferred close. Native close latency remains possible.
+14. Vulkan skips redundant default viewport/scissor commands and avoids querying uniform alignment on reused plans.
+15. Existing local partition declarations place 00447720 and 00446740 in separate libraries. Extended inline eligibility for small graphics blocks across library boundaries. No change to partition membership policy.
+
+Static checks only. Parsed eleven Rust files with tree-sitter, checked call lists for cycles and modelled 5000 dirty streams against full packing. Added Rust tests for pairs, replay accounting and EOF. No compilation, execution of Rust tests or game benchmark. Validate FPS, APS, visual output and hitch timings after a user build.
+
+## Parallel launcher compilation and dependency-only release preparation
+
+- build_cache.ps1 and portable_recompile.ps1 share the six size-balanced Cargo partitions with development. The bundled precompiled engine path uses native rustc workers with private incremental directories in BuildCache/cargo-target/native-parts-v1. Worker count is limited by logical processors and free memory, with a two-worker fallback. SHA-256 receipts cover source membership, module content, engine/runtime and tool inputs. RBO_LIBRARY logs worker count, cache status and compile_ms. The dispatcher links all six externs and the runner receives their dependency directory. The fallback Cargo path caches offline resolution and requests timings. The installation transaction, independent backup recovery, x87, native optimization level and 120 APS clock remain unchanged.
+- rbo_builder.ps1 and builder_job.ps1 run dependency-only publishing after local packaging and size verification. The upload phase supports progress, ETA and Stop. The EXE remains local on failure or cancellation. Retry with Publish Dependencies. Publish Release and repo updates remain separate. build_standalone_installer.py no longer seeds the local launcher Downloads cache. The publisher uses out/release-components.
+- test_build_cache.ps1 passed under PowerShell 5.1 and 7 with mock workers, cache hits, single partition invalidation and tool changes. Six offline test_release_components.py tests passed. Temporary mock jobs verified successful, failed and cancelled dependency-only paths without network. Real source fixture produced identical six disk and memory keys across 2,831 groups. The repopulated six downloads were moved to a separate local backup for the cold test. No tools installed, native compilation, publication or game execution. Real GNU linkage, download timings and gameplay still require testing with a newly packaged installer.
+
+## Development compilation and deferred rollback history
+
+- set_current_build.ps1 serializes selection with retain_builds.ps1 and queues one hidden worker after activation. RBO_HISTORY points to out/launcher/history-*.log. A busy or failed worker can defer cleanup. Check history_ms separately from Builder latency. prepare_build_retention.py uses duplicate-plan.json only for personal EXEs with identical retained peers and no symbols. The worker pins and checks those copies before retirement. Normal archives and ten-build rollback remain.
+- build_cache.ps1 and build_initialization.ps1 split the development guest into six size-balanced Cargo libraries, leaving group bodies, clock, x87 and the standalone installer path alone. First use refreshes generated sources. Cargo manages compatible intermediates under target/native-objects per profile. A truly cold comparison must also isolate this directory, in addition to target/debug, rbo-generated and the shared target. --timings records crate costs in cargo-timing.html when available. No initial prebuilt cache is distributed.
+- test_build_retention.py passed 11 cases. Separate synthetic Windows worker check retained ten of eleven fixtures without a duplicate ZIP. test_build_cache.ps1 passed in PowerShell 5.1 and 7 (partition checks on 7). Temporary mapping check reconstructed the original dispatcher across 2,831 modules. No compilation, publication, gameplay measurement, installations or system configuration changes. Cold <120 s and warm <10 s are unverified goals.
+
+## Repeat development builds and history checks
+
+- prepare_build_retention.py skips generated subtrees, verifies candidates in parallel and stores short-lived personal archives without compression if a 1 GiB reserve remains. Ten builds, selection pinning, archive verification and rollback checks remain. set_current_build.ps1 logs history_ms.
+- build_cache.ps1 and build_initialization.ps1 reuse verified module bytes and hashes under the cache lease, copy independent snapshots in up to four batches and log snapshot_ms within prepare_ms. Offline dependency preparation uses manifests, locks and Cargo configuration. Cargo still builds locked and offline.
+- Extended test_build_cache.ps1. Synthetic tests passed on PowerShell 5.1 and 7 (parallel snapshots and dependency tests on 7). All ten test_build_retention.py cases passed. A temporary snapshot verified 2,833 hashes, 2,832 reused. Guest hashing and snapshot took 1.50 s excluding independent audit. The 5-10 s total target remains unverified. No build, game execution, publishing, tool installation or configuration changes.
+
+## Incremental native title-frame compilation
+
+- Builder and launcher isolate translated modules in a generated Rust library. The first use refreshes the old cache. Later runs verify the generated sources and image, preserve unchanged library timestamps across runner changes and recover the prior project after interrupted replacement.
+- Development uses Cargo dependency tracking and independent build snapshots. RBO_BUILD_TIMING records preparation and compilation in milliseconds. The packaged engine caches the library and executable separately with SHA-256 checks and independent incremental object directories. A new installer is required to ship these scripts.
+- scripts/test_build_cache.ps1 passed with synthetic inputs on PowerShell 5.1 and 7 (reuse, runner-only change, corruption, missing file and generation failure). No native build, publication, timing benchmark or gameplay test. No changes to x87 or the 120 APS clock.
+
+## Shared dependency uploads and Builder cancellation
+
+- build_standalone_installer.py versions the routing format. publish_release.py checks remote SHA-256 and size, resumes confirmed draft assets and uploads missing bytes. New prereleases reference earlier public kit tags in their description. Keep those tags and descriptions available while referenced. Older installers still need all their assets under their own tag.
+- portable_recompile.ps1 reads the public route list once when a download is needed, restricts tags to kit identifiers and retains local hash checks. The public GitHub API must be reachable.
+- rbo_builder.ps1 and builder_job.ps1 show byte progress and ETA in Publish Dependencies. Detener requests cancellation between upload chunks before finalization. Confirmed assets remain in the draft. Restart Builder for these controls.
+- Six offline tests in test_release_components.py passed, including mocked reuse, draft resumption and stopping. Checked PowerShell parsing, Builder validation, simulated download routing and the existing installer manifest. No new build or live publish by this change. UI and live transfer still require validation.
+
+## Restore Windows GNU import libraries for standalone builds
+
+- build_standalone_installer.py collects required WinAPI archives and versioned windows-targets imports from Cargo build-script events. portable_recompile.ps1 adds a native search path and invalidates the previous link receipt.
+- test_release_components.py covers missing imports and selective inclusion. Four tests passed. Reconstructed Cargo events from existing build script outputs matched all 15 unique missing imports in job d4cb12cde4544444a58577e453edece5. PowerShell parsed. No build or publication. The revised installer and dependency channel still require a real linkage test.
+
+## Builder dependency-only publishing
+
+- rbo_builder.ps1, builder_job.ps1 and publish_release.py add Publish Dependencies for an existing installer. It checks the manifest channel and components, then uses the dependency prerelease only. Update Github Repo remains source-only.
+- Parsed both scripts and checked v0.2.985 locally. Mock routing selected six components without invoking stable publication. No UI run, build or upload.
+
 ## Single launcher distribution
 
 - build_standalone_installer.py keeps internal packages in out/release-components and primes the developer's verified BuildCache. installer_bootstrap.ps1 uses that cache during validation. portable_recompile.ps1 fetches missing parts on Build. publish_release.py stages them in a separate public prerelease before uploading the single stable EXE. Older split installers require repackaging before publication.

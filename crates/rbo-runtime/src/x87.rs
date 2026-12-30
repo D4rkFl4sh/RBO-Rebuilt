@@ -392,11 +392,21 @@ impl X87State {
         *self = candidate;
         Ok(())
     }
+    #[inline]
     pub fn compare32_pop(&mut self, value: u32) -> Result<()> {
         self.compare32(value, 1)
     }
     pub fn compare32(&mut self, value: u32, pops: usize) -> Result<()> {
         self.wait()?;
+        let exponent = (value >> 23) & 255;
+        if (1..=254).contains(&exponent) || value & 0x7fff_ffff == 0 {
+            let sign = u128::from(value >> 31) << 79;
+            let bits = if exponent == 0 { sign } else {
+                sign | (u128::from(exponent + 16256) << 64)
+                    | (u128::from((value & 0x7f_ffff) | 0x80_0000) << 40)
+            };
+            return self.compare_bits(bits,pops);
+        }
         let mut operand = Self::default();
         operand.control=self.control;
         operand.fld32(value)?;
@@ -408,11 +418,24 @@ impl X87State {
         let source = self.stack.len().checked_sub(index + 1).ok_or("Empty x87 compare register")?;
         self.compare_bits(self.stack[source].bits, pops)
     }
+    // Canonical finite x87 magnitudes sort lexicographically. Preserve all
+    // 64 significand bits, the equality of signed zeros and unordered handling.
+    #[inline]
+    fn ordered80(a:u128,b:u128) -> Option<std::cmp::Ordering> {
+        const SIGN:u128 = 1 << 79;
+        let normal = |bits:u128| bits >> 80 == 0 && (bits & (SIGN-1) == 0 ||
+            ((1..0x7fff).contains(&((bits >> 64) & 0x7fff)) && bits & (1 << 63) != 0));
+        if normal(a) && normal(b) {
+            let key = |bits:u128| if bits & SIGN == 0 { SIGN + bits } else { SIGN - (bits & (SIGN-1)) };
+            Some(key(a).cmp(&key(b)))
+        } else {
+            X87DoubleExtended::from_bits(a).partial_cmp(&X87DoubleExtended::from_bits(b))
+        }
+    }
     fn compare_bits(&mut self, operand: u128, pops: usize) -> Result<()> {
         if pops > self.stack.len() { return Err("Empty x87 compare pop".into()); }
-        let a = X87DoubleExtended::from_bits(self.top_bits()?);
-        let b = X87DoubleExtended::from_bits(operand);
-        let condition = match a.partial_cmp(&b) {
+        let lhs = self.top_bits()?;
+        let condition = match Self::ordered80(lhs,operand) {
             Some(std::cmp::Ordering::Less) => 0x100,
             Some(std::cmp::Ordering::Equal) => 0x4000,
             Some(std::cmp::Ordering::Greater) => 0,
@@ -490,6 +513,7 @@ impl X87State {
             _ => Round::TowardZero,
         }
     }
+    #[inline]
     pub fn wait(&self) -> Result<()> {
         if self.status & 0x3f & !self.control != 0 {
             Err("Pending unmasked x87 exception".into())
@@ -509,22 +533,25 @@ impl X87State {
         self.status = (self.status & !0x3800) | ((top & 7) << 11);
     }
     /// Exact signed integer load. PC does not round FILD.
+    #[inline]
     pub fn fild32(&mut self, value: i32) -> Result<()> {
         self.fild64(i64::from(value))
     }
     /// All signed 64-bit integers fit the explicit 64-bit x87 significand.
     /// Preserve the i32-only rational-history contract for later FIDIV32.
+    #[inline]
     pub fn fild64(&mut self, value: i64) -> Result<()> {
         self.wait()?;
         if self.stack.len() == 8 {
             return Err("x87 stack overflow not implemented".into());
         }
-        let n = u128::from(value.unsigned_abs());
+        let n = value.unsigned_abs();
         let bits = if n == 0 {
             0
         } else {
-            let e = 127 - n.leading_zeros();
-            ((value < 0) as u128) << 79 | u128::from(16383 + e) << 64 | (n << (63 - e))
+            // Normalize in one native word; the full x87 significand fits u64.
+            let shift = n.leading_zeros();
+            ((value < 0) as u128) << 79 | u128::from(16383 + 63 - shift) << 64 | u128::from(n << shift)
         };
         self.stack.push(Slot {
             bits,
@@ -600,6 +627,7 @@ impl X87State {
         Ok(())
     }
     /// Store rounding is independent of PC; RC controls reduction to binary32.
+    #[inline]
     pub fn fstp32(&mut self) -> Result<u32> {
         self.store32(true)
     }
@@ -681,9 +709,11 @@ impl X87State {
             result.value as u64
         })
     }
+    #[inline]
     pub fn fst32(&mut self) -> Result<u32> {
         self.store32(false)
     }
+    #[inline]
     fn store32(&mut self, pop: bool) -> Result<u32> {
         self.wait()?;
         let bits=self.top_bits()?;
@@ -701,6 +731,12 @@ impl X87State {
         if bits>>80==0 && (16257..=16510).contains(&exponent) && significand>>63==1 {
             let mut e=exponent-16256;let mut high=(significand>>40)as u32;
             let remainder=significand&((1u64<<40)-1);let negative=bits>>79!=0;
+            // Exact normal narrowing has no rounding/exception work for any RC.
+            if remainder == 0 {
+                self.status &= !0x200;
+                if pop { self.stack.pop(); self.set_top((self.status >> 11 & 7) + 1); }
+                return Ok(((negative as u32)<<31)|(e<<23)|(high&0x7fffff));
+            }
             let increment=match self.control>>10&3 {
                 0=>remainder>(1u64<<39)||(remainder==(1u64<<39)&&high&1!=0),
                 1=>negative&&remainder!=0,2=>!negative&&remainder!=0,_=>false,
@@ -715,6 +751,7 @@ impl X87State {
         }
         self.store32_general(pop)
     }
+    #[cold]
     fn store32_general(&mut self, pop: bool) -> Result<u32> {
         self.wait()?;
         let bits = self.top_bits()?;
@@ -778,6 +815,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn exact_order_matches_extended_comparison() {
+        let mut values = vec![0u128, 1 << 79, 1, (0x7fff_u128<<64)|(1<<63)];
+        for e in [1u128, 16257, 16383, 16510, 32766] {
+            for sign in [0, 1u128<<79] {
+                for mantissa in [1u128<<63,(1u128<<63)+1,u64::MAX as u128] {
+                    values.push(sign|(e<<64)|mantissa);
+                }
+            }
+        }
+        for &a in &values { for &b in &values {
+            assert_eq!(X87State::ordered80(a,b),X87DoubleExtended::from_bits(a).partial_cmp(&X87DoubleExtended::from_bits(b)));
+        }}
+    }
     #[test]
     fn register_arithmetic_exchange_compare_and_pop_preserve_stack_layout() {
         let mut f=X87State::default();

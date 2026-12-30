@@ -9,7 +9,9 @@
     [ValidateSet('default','base_stage01_packed','base_stage01_and_stage_select_packed','base_stage01_stage02_and_stage_select_packed','base_stage_scripts_and_stage_select_packed')][string]$SourceDataPolicy='default',
     [string]$ProductVersion,
     [switch]$BuildOnly,
-    [scriptblock]$ReportProgress
+    [scriptblock]$ReportProgress,
+    [switch]$GuestThinLto,
+    [ValidateSet('off','train','use')][string]$GuestPgo='off'
 )
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
@@ -47,6 +49,7 @@ $cacheLease=$null
 Push-Location $projectRoot
 try {
     $prepare=switch($Profile){'pac'{'prepare-pac'} 'wndproc'{'prepare-wndproc'} 'window'{'prepare-window'} 'timers'{'prepare-timers'} 'lifecycle'{'prepare-lifecycle'} 'seed'{'prepare-seed'} 'pre-engine'{'prepare-pre-engine'} 'engine-prefix'{'prepare-engine-prefix'} 'system-data'{'prepare-system-data'} 'engine-system'{'prepare-engine-system'} 'engine-config'{'prepare-engine-config'} 'visual-prefix'{'prepare-visual-prefix'} 'image-decode'{'prepare-image-decode'} 'texture-upload'{'prepare-texture-upload'} 'uv-vertices'{'prepare-uv-vertices'} 'uv-draw'{'prepare-uv-draw'} 'uv-calibration'{'prepare-uv-calibration'} 'uv-readback'{'prepare-uv-readback'} 'game-tables'{'prepare-game-tables'} 'font-tables'{'prepare-font-tables'} 'audio-bootstrap'{'prepare-audio-bootstrap'} 'area-records'{'prepare-area-records'} 'scene-tables'{'prepare-scene-tables'} 'system-messages'{'prepare-system-messages'} 'pre-scene'{'prepare-pre-scene'} 'intro-init'{'prepare-intro-init'} 'intro-frame'{'prepare-intro-frame'} 'title-frame'{'prepare-title-frame'} 'device-arrays'{'prepare-device-arrays'} 'conditions'{'prepare-condition-fragments'} 'input-callback'{'prepare-input-callback'} 'resource-lookup'{'prepare-resource-lookup'} 'resource-read'{'prepare-resource-read'} 'audio-thread'{'prepare-audio-thread'} default{'prepare-init'}}
+    $phaseClock=[Diagnostics.Stopwatch]::StartNew()
     if($ReportProgress){& $ReportProgress 5 'Generating code from rbo.exe'}
     $cached=$BuildOnly -and !$IsolatedTarget -and $Profile -eq 'title-frame'
     if($cached){
@@ -54,20 +57,28 @@ try {
         $env:CARGO_PROFILE_DEV_DEBUG='0'
         $cache=Join-Path $projectRoot 'target/rbo-generated'
         $cacheLease=Open-RboBuildCache $cache
-        $key=Get-RboBuildKey @($prepare,(Get-FileHash -LiteralPath $source).Hash) @(
-            (Join-Path $projectRoot 'crates/rbo-recomp'),(Join-Path $projectRoot 'Cargo.lock'),
-            (Join-Path $projectRoot 'rust-toolchain.toml'),(Join-Path $PSScriptRoot 'build_cache.ps1'))
+        $key=Get-RboBuildKey @('dev-six-parts-v1',$prepare,(Get-FileHash -LiteralPath $source).Hash) @(
+            (Join-Path $projectRoot 'crates/rbo-recomp'),(Join-Path $projectRoot 'crates/rbo-runtime'),(Join-Path $projectRoot 'Cargo.lock'),
+            (Join-Path $projectRoot 'rust-toolchain.toml'))
+        $buffers=@{}
         $generated=Get-RboGeneratedProject $cache $key {
             param($path)
             & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $path
             if($LASTEXITCODE){throw 'Source identification, destination validation or generation failed.'}
-        }
-        # Resolve the standalone graph offline before copying the lockfile.
-        & $cargo +1.100.0 tree --offline --manifest-path (Join-Path $generated 'Cargo.toml') | Out-Null
-        if($LASTEXITCODE){throw 'Dependencies are not available in the external Cargo cache.'}
-        [void][IO.Directory]::CreateDirectory($destination)
-        foreach($entry in 'src','image','Cargo.toml','Cargo.lock','build-manifest.json'){
-            Copy-Item -LiteralPath (Join-Path $generated $entry) -Destination $destination -Recurse
+        } -Buffers $buffers -SplitModules
+        $depReceipt=Join-Path $cache 'offline-tree.key'
+        if(![IO.File]::Exists($depReceipt) -or [IO.File]::ReadAllText($depReceipt) -cne (Get-RboDependencyKey $generated $projectRoot)){
+            & $cargo +1.100.0 tree --offline --manifest-path (Join-Path $generated 'Cargo.toml') | Out-Null
+            if($LASTEXITCODE){throw 'Dependencies are not available in the external Cargo cache.'}
+            [IO.File]::WriteAllText($depReceipt,(Get-RboDependencyKey $generated $projectRoot))
+            Write-Host 'RBO_CACHE dependencies=refresh'
+        }else{Write-Host 'RBO_CACHE dependencies=hit'}
+        $copyClock=[Diagnostics.Stopwatch]::StartNew()
+        $snapshotHashes=Copy-RboSnapshot $generated $destination $buffers
+        $buffers.Clear()
+        Write-Host ("RBO_BUILD_TIMING snapshot_ms={0}" -f $copyClock.ElapsedMilliseconds)
+        foreach($entry in 'Cargo.toml','Cargo.lock','build-manifest.json'){
+            [IO.File]::Copy((Join-Path $generated $entry),(Join-Path $destination $entry))
         }
     }else{
         & $cargo +1.100.0 run --locked -p rbo-recomp -- $prepare $source $destination
@@ -94,9 +105,12 @@ try {
     $generatedFiles=[IO.Directory]::GetFiles((Join-Path $destination 'src'),'*.rs',[IO.SearchOption]::AllDirectories)
     [Array]::Sort($generatedFiles,[StringComparer]::Ordinal)
     $files=@(foreach($file in $generatedFiles){
-        $stream=[IO.File]::OpenRead($file)
-        try{$digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()}
-        finally{$stream.Dispose()}
+        if($cached){
+            $digest=$snapshotHashes[$file]
+            if(!$digest){throw "Missing snapshot digest: $file"}
+        }else{
+            $digest=(Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
+        }
         @{path=[IO.Path]::GetRelativePath($destination,$file).Replace([IO.Path]::DirectorySeparatorChar,[char]'/');sha256=$digest}
     })
     $build | Add-Member -NotePropertyName product_version -NotePropertyValue $version -Force
@@ -128,6 +142,27 @@ try {
     # Cargo checks package/features/compiler compatibility inside this shared
     # target. Each experiment still owns a separate immutable executable copy.
     $targetName=if($OptimizeProbe){"target/aot-shared-rust-1.100.0-opt$OptimizationLevel"}else{'target/aot-shared-rust-1.100.0'}
+    # Opt-in experiments only. Never contaminate the normal incremental cache.
+    $tuningArgs = @()
+    $profileFlags = $null
+    if($GuestThinLto -or $GuestPgo -ne 'off'){
+        if(!$BuildOnly -or !$OptimizeProbe){throw 'Guest tuning requires an optimized BuildOnly job.'}
+        $targetName += "-pgo-$GuestPgo-lto-$GuestThinLto"
+        $tuningArgs += @('--target','x86_64-pc-windows-msvc')
+        if($GuestPgo -ne 'off'){
+            $profileDir = Join-Path $projectRoot 'target/guest-pgo'
+            $data = Join-Path $profileDir 'gameplay.profdata'
+            if($GuestPgo -eq 'train'){
+                $raw = Join-Path $profileDir 'raw'
+                [void][IO.Directory]::CreateDirectory($raw)
+                $profileFlags = "-Cprofile-generate=$raw"
+            }else{
+                if(![IO.File]::Exists($data)){throw 'Missing target/guest-pgo/gameplay.profdata'}
+                $targetName += '-' + (Get-FileHash -LiteralPath $data -Algorithm SHA256).Hash.Substring(0,16)
+                $profileFlags = "-Cprofile-use=$data"
+            }
+        }
+    }
     $compileTarget=if($IsolatedTarget){Join-Path $destination 'target'}else{Join-Path $projectRoot $targetName}
     if($OptimizeProbe){$env:CARGO_PROFILE_DEV_OPT_LEVEL=[string]$OptimizationLevel}
     if (-not $IsolatedTarget) {
@@ -136,18 +171,61 @@ try {
         # builder must not replace the shared executable before we copy it.
         $sharedLease=[IO.File]::Open((Join-Path $compileTarget '.rbo-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     }
+    Write-Host ("RBO_BUILD_TIMING prepare_ms={0}" -f $phaseClock.ElapsedMilliseconds)
+    $phaseClock.Restart()
     if($ReportProgress){& $ReportProgress 30 'Compiling the native executable'}
-    & $cargo +1.100.0 build --locked --offline --manifest-path $manifest --target-dir $compileTarget
+    # Cargo 1.100 keeps fingerprints, native dependencies and incremental
+    # objects together. Never inject hand-picked rlibs into another graph.
+    $oldBuildDir=$env:CARGO_BUILD_BUILD_DIR
+    $timingArgs=@()
+    try{
+        if($cached){
+            $objects=Join-Path $projectRoot ("target/native-objects/"+[IO.Path]::GetFileName($compileTarget))
+            $env:CARGO_BUILD_BUILD_DIR=$objects
+            $timingStart=[DateTime]::UtcNow.AddSeconds(-1)
+            $timingArgs=@('--timings')
+            Write-Host "RBO_CACHE native_objects=$objects"
+        }
+        $oldEncoded = $env:CARGO_ENCODED_RUSTFLAGS
+        $oldLto = $env:CARGO_PROFILE_DEV_LTO
+        $oldInc = $env:CARGO_INCREMENTAL
+        try {
+            if($profileFlags){
+                $flags = if($oldEncoded){@($oldEncoded)}elseif($env:RUSTFLAGS){@($env:RUSTFLAGS -split '\s+')}else{@()}
+                $env:CARGO_ENCODED_RUSTFLAGS = (@($flags)+@($profileFlags)) -join [char]31
+            }
+            if($GuestThinLto){$env:CARGO_PROFILE_DEV_LTO='thin'}
+            if($tuningArgs.Count){$env:CARGO_INCREMENTAL='0'}
+            & $cargo +1.100.0 build --locked --offline --manifest-path $manifest --target-dir $compileTarget @timingArgs @tuningArgs
+        } finally {
+            $env:CARGO_ENCODED_RUSTFLAGS=$oldEncoded
+            $env:CARGO_PROFILE_DEV_LTO=$oldLto
+            $env:CARGO_INCREMENTAL=$oldInc
+        }
+    }finally{$env:CARGO_BUILD_BUILD_DIR=$oldBuildDir}
     if ($LASTEXITCODE -ne 0) {throw 'Native compilation of generated initialization failed.'}
-    $executable=Join-Path $destination 'target/debug/rbo-bounded-init.exe'
-    if (-not $IsolatedTarget) {
-        New-Item -ItemType Directory -Path (Split-Path -Parent $executable) -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $compileTarget 'debug/rbo-bounded-init.exe') -Destination $executable
-        $symbols=Join-Path $compileTarget 'debug/rbo_bounded_init.pdb'
-        if (Test-Path -LiteralPath $symbols) {Copy-Item -LiteralPath $symbols -Destination (Join-Path (Split-Path -Parent $executable) 'rbo_bounded_init.pdb')}
-        if ((Get-FileHash -LiteralPath $executable).Hash -ne (Get-FileHash -LiteralPath (Join-Path $compileTarget 'debug/rbo-bounded-init.exe')).Hash) {throw 'Materialized executable differs from Cargo output.'}
+    Write-Host ("RBO_BUILD_TIMING compile_ms={0}" -f $phaseClock.ElapsedMilliseconds)
+    if($cached){
+        $report=@("$compileTarget/cargo-timings/cargo-timing.html","$objects/cargo-timings/cargo-timing.html") |
+            Where-Object {[IO.File]::Exists($_) -and [IO.File]::GetLastWriteTimeUtc($_) -ge $timingStart} |
+            Sort-Object {[IO.File]::GetLastWriteTimeUtc($_)} -Descending | Select-Object -First 1
+        if($report){
+            [IO.File]::Copy($report,"$destination/cargo-timing.html")
+            Write-Host "RBO_LIBRARY_TIMINGS $destination/cargo-timing.html"
+        }
     }
-    $build | Add-Member -NotePropertyName compilation_storage -NotePropertyValue @{target_dir=$compileTarget;incremental=[bool]$cached;isolated=[bool]$IsolatedTarget;optimized_probe=[bool]$OptimizeProbe;optimization_level=$(if($OptimizeProbe){$OptimizationLevel}else{0});overflow_checks=$true;debug_assertions=$true;artifact_copy='independent regular copy; no hard link';executable_sha256=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()} -Force
+    $artifactRoot = if($tuningArgs.Count){Join-Path $compileTarget 'x86_64-pc-windows-msvc'}else{$compileTarget}
+    $executable=Join-Path $destination 'target/debug/rbo-bounded-init.exe'
+    if (!$IsolatedTarget -or $tuningArgs.Count) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $executable) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $artifactRoot 'debug/rbo-bounded-init.exe') -Destination $executable
+        $symbols=Join-Path $artifactRoot 'debug/rbo_bounded_init.pdb'
+        if (!$cached -and (Test-Path -LiteralPath $symbols)) {Copy-Item -LiteralPath $symbols -Destination (Join-Path (Split-Path -Parent $executable) 'rbo_bounded_init.pdb')}
+        $exeDigest=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()
+        if ($exeDigest -ne (Get-FileHash -LiteralPath (Join-Path $artifactRoot 'debug/rbo-bounded-init.exe')).Hash) {throw 'Materialized executable differs from Cargo output.'}
+    }
+    if($IsolatedTarget){$exeDigest=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()}
+    $build | Add-Member -NotePropertyName compilation_storage -NotePropertyValue @{target_dir=$compileTarget;incremental=($cached -and !$tuningArgs.Count);pgo=$GuestPgo;thin_lto=[bool]$GuestThinLto;isolated=[bool]$IsolatedTarget;optimized_probe=[bool]$OptimizeProbe;optimization_level=$(if($OptimizeProbe){$OptimizationLevel}else{0});overflow_checks=$true;debug_assertions=$true;artifact_copy='independent regular copy; no hard link';executable_sha256=$exeDigest} -Force
     $build | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $buildManifestPath -Encoding utf8
     if ($BuildOnly) { Write-Output "Compiled only; no game executed: $executable"; return }
     $verification=if($Profile -eq 'pac'){& $executable --backend native --data-root (Split-Path -Parent $source)}elseif($Profile -eq 'wndproc'){

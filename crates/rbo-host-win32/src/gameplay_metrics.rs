@@ -42,12 +42,20 @@ struct Breakdown {
 }
 
 impl Breakdown {
-    fn merge(&mut self, frame: &Self) {
+    fn merge(&mut self, frame: &Self, residual: &mut [u64;11]) {
         for (&pc, &(count, ns, other)) in &frame.functions {
             let entry = self.functions.entry(pc).or_default();
             entry.0 += count;
             entry.1 += ns;
             entry.2 += other;
+            if other != 0 {
+                let slot = match pc {
+                    0x411490=>0,0x464c70=>1,0x448a90=>2,0x40fad0=>3,
+                    0x4121f0=>4,0x440550=>5,0x40fa00=>6,0x411070=>7,
+                    0x43ced0=>8,0x427960=>9,_=>10,
+                };
+                residual[slot] += other;
+            }
         }
         for (&pc, &(count, ns)) in &frame.services {
             let entry = self.services.entry(pc).or_default();
@@ -66,7 +74,16 @@ impl Breakdown {
         let other_ms = other_ns as f64 * 1e-6 / costs.detailed_frames.max(1) as f64;
         let mut rows: Vec<_> = self.functions.iter().collect();
         rows.sort_unstable_by_key(|&(&pc,&(_,ns,_))| (std::cmp::Reverse(ns),pc));
+        let mut residual = rows.iter().copied().filter(|(_,v)| v.2 != 0).collect::<Vec<_>>();
+        residual.sort_unstable_by_key(|&(&pc,&(_,_,ns))| (std::cmp::Reverse(ns),pc));
         let other_total = self.functions.values().map(|v| v.2).sum::<u64>().max(1);
+        if !residual.is_empty() {
+            let top = residual.iter().take(10).map(|(pc,v)| format!("{pc:08x}:{}",v.2))
+                .collect::<Vec<_>>().join(",");
+            let tail = residual.iter().skip(10).map(|(_,v)| v.2).sum::<u64>();
+            rbo_diagnostics::line(format_args!(
+                "RBO_OTHER_SUMMARY stage={stage} area={area} other_guest_ms={other_ms:.5} sampled_ns={other_total} top_ns={top} tail_ns={tail}"));
+        }
         for (rank, (&pc,&(samples,ns,other))) in rows.into_iter().take(30).enumerate() {
             rbo_diagnostics::line(format_args!(
                 "RBO_FUNCTION stage={stage} area={area} rank={} function={pc:08x} samples={samples} sampled_ns={ns} avg_dispatch_ns={} other_sample_ns={other} other_pct={:.3} estimated_other_ms={:.6} mean_stride=256",
@@ -124,8 +141,12 @@ impl Phase {
     pub(super) fn service(index: usize, pc: u32, request: &rbo_runtime::Request) -> Self {
         use rbo_runtime::Request;
         let mut phase = Self::start(index, pc);
-        if index == 6 {
+        if matches!(index,4 | 6) {
             phase.4 = match request {
+                Request::ReadFile { .. } => "read",
+                Request::OpenRead { .. } => "open",
+                Request::SeekFile { .. } => "seek",
+                Request::FileSize { .. } => "size",
                 Request::PerformanceCounter { .. } => "counter",
                 Request::TimeGetTime => "time",
                 Request::TickCount => "tick",
@@ -157,7 +178,7 @@ impl Phase {
     pub(super) fn finish(self) {
         if self.0 != EPOCH.get() { return; }
         let ns = self.3.elapsed().as_nanos() as u64;
-        if ACTIVE.get() && matches!(self.1, 2 | 6) {
+        if ACTIVE.get() && matches!(self.1, 2 | 4 | 6) {
             WORK.with_borrow_mut(|frame| {
                 if self.1 == 2 { frame.draws += 1; }
                 else {
@@ -367,6 +388,11 @@ struct Rate {
     updates: u64,
     elapsed: Duration,
     max_gap: Duration,
+    replays: u64,
+    non_replay_low: crate::low_rate::LowRate,
+    // Compare the same residual owners in each opening window, independent
+    // of changes in the overall top 30. Raw ns are sampled, not wall time.
+    residual_ns: [u64;11],
     update_bins: [u64; 4],
     bin_time: [Duration; 4],
 }
@@ -385,7 +411,18 @@ impl Rate {
         if self.elapsed.is_zero() {
             return;
         }
+        let seconds = self.elapsed.as_secs_f64();
+        rbo_diagnostics::line(format_args!(
+            "RBO_PRESENT {kind} stage={} area={} reason={reason} frames={} replayed={} non_replay_fps={:.3} replay_fps={:.3} render_only={} updates={} non_replay_low_1pct={:.3}",
+            key.0,key.1,self.frames,self.replays,(self.frames-self.replays) as f64/seconds,
+            self.replays as f64/seconds,self.update_bins[0].saturating_sub(self.replays),self.updates,self.non_replay_low.mean().unwrap_or(0.)));
         self.costs.report(key,kind);
+        if self.residual_ns.iter().any(|&v| v > 0) {
+            let [a,b,c,d,e,f,g,h,i,j,tail] = self.residual_ns;
+            rbo_diagnostics::line(format_args!(
+                "RBO_OTHER_WINDOW stage={} area={} reason={reason} pc411490_ns={a} pc464c70_ns={b} pc448a90_ns={c} pc40fad0_ns={d} pc4121f0_ns={e} pc440550_ns={f} pc40fa00_ns={g} pc411070_ns={h} pc43ced0_ns={i} pc427960_ns={j} tail_ns={tail} unit=sampled_dispatch",
+                key.0,key.1));
+        }
         let m = &self.main;
         if m.frames > 0 {
             let n = m.frames as f64;
@@ -395,7 +432,6 @@ impl Rate {
                 key.0,key.1,m.frames,m.wall.as_secs_f64()*1000./n,m.ticks as f64/10000./n,
                 m.cycles as f64/n,m.present_frames,m.present.as_secs_f64()*1000./k,m.outside.as_secs_f64()*1000./k));
         }
-        let seconds = self.elapsed.as_secs_f64();
         let [zero, one, two, more] = self.update_bins;
         // A tick can leave the pixels unchanged, and a render-only frame
         // can animate the HUD. Keep this distinct from command equality.
@@ -412,6 +448,7 @@ pub(super) struct GameplayMetrics {
     stamp: Option<ThreadStamp>,
     last: Option<((u32, u32), Instant, u64)>,
     tick_last: Option<((u32,u32), Instant)>,
+    non_replay_last: Option<Instant>,
     opening_done: bool,
     window: Rate,
     totals: BTreeMap<(u32, u32), Rate>,
@@ -438,6 +475,7 @@ impl GameplayMetrics {
     }
     pub(super) fn reset(&mut self, reason: &str) {
         self.tick_last = None;
+        self.non_replay_last = None;
         if let Some((key, _, _)) = self.last.take() {
             self.window.report(key, "gameplay_area", reason);
         }
@@ -453,6 +491,9 @@ impl GameplayMetrics {
         self.observe_timed(key, now, updates, None);
     }
     pub(super) fn observe_timed(&mut self, key: Option<(u32, u32)>, now: Instant, updates: u64, present: Option<Duration>) {
+        self.observe_submission(key,now,updates,present,false);
+    }
+    pub(super) fn observe_submission(&mut self,key:Option<(u32,u32)>,now:Instant,updates:u64,present:Option<Duration>,replay:bool) {
         let mut costs = Costs::boundary();
         let frame = WORK.with(|work| work.take());
         let Some(key) = key.filter(|&(s, a)| (1..=9).contains(&s) && (1..=64).contains(&a)) else {
@@ -472,6 +513,11 @@ impl GameplayMetrics {
             if a.id != b.id { return None; }
             Some((b.cycles.checked_sub(a.cycles)?, b.ticks.checked_sub(a.ticks)?))
         });
+        // Include time spent on intervening blits in the next scene interval.
+        // Never stitch samples across a pause, area change or counter reset.
+        let scene_gap = if replay { None } else {
+            self.non_replay_last.replace(now).map(|at| now.saturating_duration_since(at))
+        };
         if let Some((_, previous, count)) = self.last.replace((key, now, updates)) {
             let elapsed = now.saturating_duration_since(previous);
             if let Some(delta) = updates.checked_sub(count) {
@@ -493,7 +539,7 @@ impl GameplayMetrics {
                                 "RBO_WORK stage={} area={} total_updates={updates} updates={delta} logic_ns={:?} walked_nodes={} live_slot_visits={} visible_records={} fob_opcodes={} indexed_draws={} service_pc={service_pc:08x} service_ns={service_ns} sampled_function={hot_pc:08x} sampled_ns={hot_ns}",
                                 key.0,key.1,frame.logic,frame.nodes,frame.live_slots,frame.visible_records,frame.opcodes,frame.draws));
                         }
-                        self.breakdown.entry(key).or_default().merge(&frame);
+                        self.breakdown.entry(key).or_default().merge(&frame,&mut self.window.residual_ns);
                         self.window.costs.merge(costs);
                         self.totals.entry(key).or_default().costs.merge(costs);
                         if elapsed >= Duration::from_millis(16) {
@@ -515,8 +561,11 @@ impl GameplayMetrics {
                                     "RBO_OTHER stage={stage} area={area} total_updates={updates} detailed={} sampled_other_ns={total} top1={p1:08x}:{t1} top2={p2:08x}:{t2} top3={p3:08x}:{t3}",
                                     costs.detailed_frames));
                                 rbo_diagnostics::line(format_args!(
-                                    "RBO_HITCH stage={stage} area={area} total_updates={updates} updates={delta} elapsed_us={} present_us={} guest_us={} peak_entry={:08x}",
-                                    elapsed.as_micros(),dt.as_micros(),costs.ns[0]/1000,costs.peak.1));
+                                    "RBO_HITCH stage={stage} area={area} total_updates={updates} updates={delta} elapsed_us={} present_us={} guest_us={} peak_entry={:08x} file_us={} texture_us={} close_us={}",
+                                    elapsed.as_micros(),dt.as_micros(),costs.ns[0]/1000,costs.peak.1,
+                                    costs.ns[4]/1000,costs.ns[3]/1000,
+                                    frame.services.iter().filter(|((_,name),_)| *name=="close")
+                                        .map(|(_,(_,ns))| *ns).sum::<u64>()/1000));
                             }
                             costs.report(key,"slow_frame");
                         }
@@ -524,6 +573,13 @@ impl GameplayMetrics {
                     if let Some((cycles,ticks)) = cost {
                         self.window.main.add(cycles,ticks,elapsed,present);
                         self.totals.entry(key).or_default().main.add(cycles,ticks,elapsed,present);
+                    }
+                    if replay {
+                        self.window.replays += 1;
+                        self.totals.entry(key).or_default().replays += 1;
+                    } else if let Some(gap) = scene_gap {
+                        self.window.non_replay_low.add(gap,1);
+                        self.totals.entry(key).or_default().non_replay_low.add(gap,1);
                     }
                     self.window.record(elapsed, delta);
                     self.totals.entry(key).or_default().record(elapsed, delta);
@@ -559,6 +615,20 @@ impl GameplayMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_is_not_a_second_scene_interval() {
+        let mut m = GameplayMetrics::default();
+        let start = Instant::now();
+        let key = Some((1,1));
+        m.observe_timed(key,start,0,None);
+        m.observe_submission(key,start+Duration::from_millis(2),0,None,true);
+        m.observe_timed(key,start+Duration::from_millis(8),1,None);
+        assert_eq!((m.window.frames,m.window.replays,m.window.updates),(2,1,1));
+        assert_eq!(m.window.non_replay_low.mean(),Some(125.0));
+        m.reset("test");
+        assert!(m.non_replay_last.is_none());
+    }
+
     #[test]
     fn costs_partition_frames_and_keep_entries_inside_guest_time() {
         let mut m = GameplayMetrics::default();

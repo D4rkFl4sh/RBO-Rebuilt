@@ -1,5 +1,6 @@
 """Prepare verified lossless archives; deletion is handled by the guarded PS tool."""
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import argparse,datetime,hashlib,json,os,zipfile
 
 def digest(path):
@@ -44,34 +45,49 @@ def build_record(root, build, verify=False):
 def is_link(path):
  return path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & 1024
 
-def discover(root):
+def _candidates(root):
  if is_link(root/'out'):
   raise ValueError('Linked output root')
  stack=[root/'out'];builds=[]
  while stack:
   folder=stack.pop()
+  # Generated trees contain thousands of files and never contain builds.
+  snapshot = (folder/'build-manifest.json').is_file()
   with os.scandir(folder)as it:
    for x in it:
     if x.is_dir(follow_symlinks=False):
-     if x.name in ['target','build-history']:continue
+     if x.name in ['target','build-history'] or (snapshot and x.name in ('src','image')):continue
      if getattr(x.stat(follow_symlinks=False),'st_file_attributes',0)&1024:continue
      stack.append(Path(x.path))
     elif x.name=='build-manifest.json':
      if getattr(x.stat(follow_symlinks=False),'st_file_attributes',0)&1024:continue
      build=Path(x.path).parent;exe=build/'target/debug/rbo-bounded-init.exe'
      try:
-      if build_record(root,build):builds.append((exe.stat().st_mtime_ns,build))
+      if regular(root,exe):builds.append((exe.stat().st_mtime_ns,build))
      except (OSError, ValueError, TypeError, AttributeError):
       continue
  return [p for _,p in sorted(builds,key=lambda v:(v[0],str(v[1])),reverse=True)]
+def discover(root, verify=False):
+ def valid(build):
+  try:
+   record=build_record(root,build)
+  except (OSError, ValueError, TypeError, AttributeError):
+   return False
+  # A read failure during verification must abort rotation, never drop a
+  # candidate silently. A mismatching digest remains ineligible for rollback.
+  return bool(record) and (not verify or digest(build/'target/debug/rbo-bounded-init.exe') == record['executable_sha256'])
+ candidates=_candidates(root)
+ # Keep ordering deterministic and recheck the bytes even on rollback.
+ with ThreadPoolExecutor(max_workers=4) as pool:
+  return [p for p,ok in zip(candidates,pool.map(valid,candidates)) if ok]
+
 def rotation(root, allow_recovery=False):
  root=root.resolve()
  selected=root/read(root/'out/launcher/current-build.json')['build']
- candidates=discover(root)
- selected_valid=selected in candidates and build_record(root,selected,True)
+ builds=discover(root,verify=True)
+ selected_valid=selected in builds
  if not selected_valid and not allow_recovery:
   raise ValueError('Selected runtime missing or corrupt')
- builds=[p for p in candidates if (p == selected and selected_valid) or build_record(root,p,True)]
  if not selected_valid:
   return builds[:KEEP], []
  pinned=[selected]
@@ -87,7 +103,7 @@ def rotation(root, allow_recovery=False):
  kept=pinned+[p for p in builds if p not in pinned][:KEEP-len(pinned)]
  return kept,[p for p in builds if p not in kept]
 
-def prepare(root,keep=KEEP):
+def prepare(root,keep=KEEP,deduplicate=False):
  if keep!=KEEP:raise ValueError('Policy requires ten retained builds')
  root=root.resolve()
  retained,retired=rotation(root)
@@ -106,7 +122,31 @@ def prepare(root,keep=KEEP):
     if getattr(parent.stat(follow_symlinks=False),'st_file_attributes',0)&1024:raise ValueError('Linked artifact')
    st=f.stat();items.append(dict(path=f.relative_to(root).as_posix(),bytes=st.st_size,sha256=digest(f),mtime_ns=st.st_mtime_ns,category='C',reason='Identical content retained in verified archive'))
  archive=folder/'artifacts.zip';seen={}
- with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True,strict_timestamps=False)as z:
+ # Personal archives are verified then pruned in the same rotation.
+ # Avoid compression only when there is room for a full temporary copy.
+ import shutil
+ temporary=all(b.name.startswith('personal-') for b in retired)
+ # Only for ephemeral personal archives. Keep the normal ZIP contract for
+ # manual archives, mixed rotations, symbols and non-identical binaries.
+ references={}
+ if temporary and deduplicate and all(Path(v['path']).name=='rbo-bounded-init.exe' for v in items):
+  for build in retained:
+   record=build_record(root,build)
+   if record:
+    references.setdefault(record['executable_sha256'],record['build'])
+ if references and all(v['sha256'] in references for v in items):
+  for v in items:
+   v['retained_copy']=references[v['sha256']]
+   v['reason']='Duplicate of retained executable'
+  result=dict(root=str(root),keep=KEEP,retained=[b.relative_to(root).as_posix() for b in retained],
+              retired=[b.relative_to(root).as_posix() for b in retired],items=items,
+              archive=None,archive_bytes=0,verified=True,deduplicated=True)
+  plan=folder/'duplicate-plan.json'
+  plan.write_text(json.dumps(result,indent=2)+'\n')
+  return plan
+ store=temporary and shutil.disk_usage(folder).free > sum(i['bytes'] for i in items)+(1<<30)
+ with zipfile.ZipFile(archive,'x',zipfile.ZIP_STORED if store else zipfile.ZIP_DEFLATED,
+                      compresslevel=None if store else 3,allowZip64=True,strict_timestamps=False)as z:
   for v in items:
    h=v['sha256']
    if h not in seen:z.write(root/v['path'],'objects/'+h);seen[h]=v
@@ -166,6 +206,7 @@ def prune_personal_archives(root):
 def main():
  p=argparse.ArgumentParser()
  p.add_argument('--keep',type=int,default=KEEP)
+ p.add_argument('--deduplicate',action='store_true')
  mode=p.add_mutually_exclusive_group()
  mode.add_argument('--dry-run',action='store_true')
  mode.add_argument('--list',action='store_true')
@@ -184,7 +225,7 @@ def main():
    print(json.dumps(dict(retained=[str(b.relative_to(root)) for b in kept],
                          archived_candidates=[build_record(root,b) for b in retired])))
   return
- plan=prepare(root,a.keep)
+ plan=prepare(root,a.keep,a.deduplicate)
  if plan:print(str(plan))
 if __name__=='__main__':
  try:main()

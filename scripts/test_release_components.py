@@ -9,11 +9,76 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import hashlib
+import publish_release as publisher
 
-from build_standalone_installer import component, ComponentZip, engine_artifacts
+from build_standalone_installer import component, ComponentZip, engine_artifacts, native_imports
 
 
 class Parts(unittest.TestCase):
+    def test_share_and_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            channel = "kit-" + "c"*24
+            prior = "kit-" + "a"*24
+            assets, kit = [], []
+            for data in (b"shared", b"resumed", b"new"):
+                sha = hashlib.sha256(data).hexdigest()
+                path = root / f"component-{sha}.zip"
+                path.write_bytes(data)
+                kit.append((path, len(data)))
+                assets.append(dict(name=sha+".part", size=len(data), state="uploaded", digest="sha256:"+sha))
+            old = dict(tag_name=prior, prerelease=True, draft=False, assets=assets[:1])
+            draft = dict(tag_name=channel, prerelease=True, draft=True, assets=assets[1:2], id=34)
+            def request(token, method, url, expected, **kwargs):
+                if method == "GET":
+                    return [draft, old]
+                if method == "POST":
+                    self.assertIn("/34/assets?", url)
+                    self.assertEqual(b"".join(kwargs["asset"]), b"new")
+                    return assets[2]
+                self.assertEqual(method, "PATCH")
+                self.assertIn(assets[0]["name"][:-5]+" "+prior, kwargs["payload"]["body"])
+                return dict(prerelease=True, draft=False)
+            with patch.object(publisher, "github_request", side_effect=request) as api:
+                progress = publisher.UploadStatus(root)
+                publisher.publish_components("fake", channel, kit, shared=True, status=progress)
+                self.assertEqual(api.call_count, 3)
+                self.assertEqual(progress.sent, 3)
+                self.assertEqual(progress.total, 3)
+                self.assertIn("99|", (root/"upload.log").read_text())
+
+    def test_stop_between_chunks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root/"sample"
+            path.write_bytes(bytes(300000))
+            progress = publisher.UploadStatus(root)
+            progress.total = path.stat().st_size
+            blocks = progress.chunks(path)
+            self.assertEqual(len(next(blocks)), 131072)
+            (root/"stop.request").touch()
+            with self.assertRaises(InterruptedError):
+                next(blocks)
+            self.assertTrue((root/"cancelled").exists())
+
+    def test_native_imports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            paths = [Path(temp) / crate / "lib" for crate in
+                     ("winapi-x86_64-pc-windows-gnu-0.4.0", "windows_x86_64_gnu-0.52.6")]
+            for path in paths:
+                path.mkdir(parents=True)
+            (paths[0] / "libwinapi_unused.a").touch()
+            (paths[1] / "libwindows.0.52.0.a").touch()
+            lines = [json.dumps(dict(reason="build-script-executed",
+                                     linked_paths=["native=" + str(path) for path in paths],
+                                     linked_libs=["dylib=winapi_dxgi"]))]
+            with self.assertRaisesRegex(ValueError, "libwinapi_dxgi"):
+                native_imports(lines)
+            (paths[0] / "libwinapi_dxgi.a").touch()
+            self.assertEqual(set(native_imports(lines)), {"libwindows.0.52.0.a", "libwinapi_dxgi.a"})
+
     def test_engine_artifact_layouts(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder)

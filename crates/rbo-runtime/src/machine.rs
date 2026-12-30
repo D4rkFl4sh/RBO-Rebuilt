@@ -215,6 +215,10 @@ struct TransformResult<K, const N: usize> {
     values: [u32; N],
 }
 
+// Exact bits only. The index selects a candidate, never authorizes a hit.
+type VertexResult = TransformResult<([u32;15],[u32;3],[i32;2],i32,u32,u32),4>;
+type DotResult = TransformResult<([[u32;2];4],usize),1>;
+
 type MatrixResult<const N: usize, const T: usize> =
     TransformResult<([u32; 32], [[[u8; 2]; T]; N]), N>;
 
@@ -228,11 +232,12 @@ impl<K: PartialEq, const N: usize> TransformResult<K, N> {
         compute: impl FnOnce(&mut crate::x87::X87State) -> Option<[u32; N]>,
     ) -> Option<[u32; N]> {
         debug_assert!(fpu.is_empty());
-        profiler.render_attempt(7);
+        let path = match N { 4 => 9, 1 => 10, _ => 7 };
+        profiler.render_attempt(path);
         let incoming = fpu.status;
         if let Some(entry) = slot {
             if entry.control == fpu.control && entry.incoming == incoming && entry.operands == operands {
-                profiler.render_hit(7, N as u32);
+                profiler.render_hit(path, N as u32);
                 fpu.status = entry.outgoing;
                 return Some(entry.values);
             }
@@ -264,6 +269,9 @@ pub struct Machine {
     imports: ImportLookup,
     profiler:crate::profiling::Profiler,
     matrix_result: Option<MatrixResult<16, 4>>,
+    vertex_results: Box<[Option<VertexResult>]>,
+    dot_results: Box<[Option<DotResult>]>,
+    affine_results: [Option<MatrixResult<9,3>>;2],
     // Host scratch only, shared by the three checked 16-bit row converters.
     texture_row: Option<Box<[u8;8192]>>,
     rotations: rotation::RotationCache,
@@ -361,6 +369,9 @@ impl Machine {
             imports: ImportLookup::new(imports),
             profiler:Default::default(),
             matrix_result: None,
+            vertex_results: std::iter::repeat_with(|| None).take(512).collect(),
+            dot_results: std::iter::repeat_with(|| None).take(64).collect(),
+            affine_results: [None,None],
             texture_row: None,
             rotations: Default::default(),
             services: vec![],
@@ -389,6 +400,33 @@ impl Machine {
         Ok(machine)
     }
     #[inline]
+    pub fn try_store_pair(&mut self, x:u32, a:u32, b:u32, last:u32) -> bool {
+        if self.budget.saturating_sub(self.steps) < 2 || (x & 0xfff) > 0xff8 { return false; }
+        let Ok(dst) = self.memory.writable_bytes(x,8) else { return false };
+        dst[..4].copy_from_slice(&a.to_le_bytes());
+        dst[4..].copy_from_slice(&b.to_le_bytes());
+        self.steps += 2;
+        self.pc = last;
+        true
+    }
+    #[inline]
+    pub fn try_graphics_pair(&mut self, x:u32, y:u32, a:usize, b:usize, last:u32) -> bool {
+        if self.budget.saturating_sub(self.steps) < 2 { return false; }
+        let Some((first,second)) = self.memory.page_pair(x,y) else { return false };
+        self.regs[a] = first;
+        self.regs[b] = second;
+        self.steps += 2;
+        self.pc = last;
+        true
+    }
+    #[inline]
+    pub fn graphics_tick(&mut self, fits: bool, pc: u32) -> Result<()> {
+        if !fits || pc == 0x4123c0 { return self.tick(pc); }
+        self.pc = pc;
+        self.steps += 1;
+        Ok(())
+    }
+    #[inline]
     pub fn tick(&mut self, pc: u32) -> Result<()> {
         self.pc = pc;
         self.steps += 1;
@@ -405,6 +443,7 @@ impl Machine {
     }
     pub fn visual_event(&mut self,pc:u32)->Result<()>{self.visual.event(pc,&self.regs,&self.memory)}
     pub fn visual_constant(&self,pc:u32,value:u32)->u32{self.visual.constant(pc,value,&self.memory)}
+    #[inline]
     pub fn visual_comparison(&self,pc:u32,value:u32)->u32{
         if !self.visual.wide{return value;}
         self.visual.comparison(pc,value,self.memory.read32(0xd7d0c8).ok())
@@ -516,12 +555,83 @@ impl Machine {
         true
     }
 
+    // 00447738..54: resolve the signed record index after the saved registers.
+    // A lookup overlapping the local zero store must execute in scalar order.
+    #[inline]
+    pub fn try_draw_record(&mut self) -> Option<u32> {
+        if self.budget.saturating_sub(self.steps) < 7 { return None; }
+        let zero = self.regs[4].checked_add(16)?;
+        let field = self.regs[6].wrapping_add(48);
+        let disjoint = |p:u32,len:u32| p.checked_add(len).is_some_and(|end|
+            end <= zero || zero.checked_add(4).is_some_and(|z| z <= p));
+        if !disjoint(field,2) { return None; }
+        let base = self.memory.read32(self.regs[5].wrapping_add(2028)).ok()?.wrapping_add(68);
+        let index = self.memory.read16(field).ok()? as i16 as i32 as u32;
+        let slot = base.wrapping_add(16).wrapping_add(index.wrapping_mul(4));
+        if !disjoint(slot,4) { return None; }
+        let record = self.memory.read32(slot).ok()?;
+        self.memory.write32(zero,0).ok()?;
+        self.regs[1] = base;
+        self.regs[0] = record;
+        self.sub(record,u32::MAX,32);
+        self.pc = 0x447754;
+        self.steps += 7;
+        Some(if record == u32::MAX { 0x447756 } else { 0x447763 })
+    }
+
+    // Both argument paths stop at the CALL. The dispatcher owns the return
+    // address and may suspend before entering 00412C30.
+    #[inline]
+    pub fn try_draw_argument<const FIRST:bool>(&mut self) -> bool {
+        if self.budget.saturating_sub(self.steps) < 4 { return false; }
+        let src = if FIRST {
+            let Ok(p) = self.memory.read32(self.regs[4].wrapping_add(452)) else { return false };
+            p
+        } else { self.regs[6] };
+        let Ok(arg) = self.memory.read32(src.wrapping_add(if FIRST {80} else {84})) else { return false };
+        if self.push32(arg).is_err() { return false; }
+        if FIRST {
+            self.regs[6]=src;
+            self.regs[0]=arg;
+            self.pc=0x446763;
+        } else {
+            self.regs[1]=arg;
+            self.regs[7]=self.regs[0];
+            self.pc=0x44676e;
+        }
+        self.steps+=4;
+        true
+    }
+
+    // Verified POP/POP/POP/[XOR EAX,EAX]/POP/ADD ESP/RET tails.
+    // A failed aggregate read falls through to the exact scalar fault point.
+    #[inline]
+    pub fn try_graphics_return<const LOCALS:u32,const ZERO:bool,const SWAP:bool>(&mut self, last:u32) -> bool {
+        let ticks = if ZERO { 7 } else { 6 };
+        if self.budget.saturating_sub(self.steps) < ticks { return false; }
+        let sp = self.regs[4];
+        let Ok(words) = self.memory.read(sp,16) else { return false };
+        let at = |i:usize| u32::from_le_bytes(words[i..i+4].try_into().unwrap());
+        self.regs[7] = at(0);
+        self.regs[if SWAP {5} else {6}] = at(4);
+        self.regs[if SWAP {6} else {5}] = at(8);
+        self.regs[3] = at(12);
+        // ADD replaces all status bits written by XOR, including parity.
+        if ZERO { self.regs[0] = 0; }
+        self.regs[4] = self.add(sp.wrapping_add(16),LOCALS,32);
+        self.steps += ticks;
+        self.pc = last;
+        true
+    }
+
+    #[inline]
     pub fn push32(&mut self, v: u32) -> Result<()> {
         let sp = self.regs[4].wrapping_sub(4);
         self.memory.write32(sp, v)?;
         self.regs[4] = sp;
         Ok(())
     }
+    #[inline]
     pub fn pop32(&mut self) -> Result<u32> {
         let v = self.memory.read32(self.regs[4])?;
         self.regs[4] = self.regs[4].wrapping_add(4);
@@ -746,7 +856,10 @@ impl Machine {
                 return Some(0x45cad8);
             }
         }
-        let n=bytes.chunks_exact(4).take_while(|v|*v==[255,255,255,255]).count()as u32;
+        // Four empty slots at a time, then the exact first nonempty lane.
+        let prefix = bytes.chunks_exact(16).take_while(|v| *v == [255;16]).count()*16;
+        let n = (prefix/4 + bytes[prefix..].chunks_exact(4)
+            .take_while(|v| *v == [255;4]).count()) as u32;
         if n<4{return None;}
         let steps=self.steps.checked_add(u64::from(n)*8)?;if steps>self.budget{return None;}
         self.steps=steps;self.pc=last_pc;self.regs[pointer]=base;self.regs[value]=count;self.regs[index]=start+n;
@@ -1551,7 +1664,7 @@ impl Machine {
             || [self.slice_stop, self.slice_checkpoint].into_iter().any(|pc| pc > head && pc <= branch) {
             return None;
         }
-        let (program_slot, offset_slot) = self.memory.read_word_pair(0xab6b64, 0xab2244).ok()?;
+        let (program_slot, offset_slot) = self.memory.page_pair(0xab6b64, 0xab2244)?;
         let (program, offset) = self.memory.read_word_pair(program_slot, offset_slot).ok()?;
         let opcode = u32::from(self.memory.read16(program.wrapping_add(offset)).ok()?);
         if STACK {
@@ -1743,21 +1856,28 @@ impl Machine {
         for (i,out) in result[..n].iter_mut().enumerate() {
             let b = &input[32*i..];
             let (x,y,z) = (word(b,0),word(b,1),word(b,2));
-            // Exact operand order from the digest-checked body, including
-            // the two single-precision stores before perspective division.
-            let rows = [
-                [[m[4],y],[m[8],z],[x,m[0]]],
-                [[m[5],y],[m[1],x],[m[9],z]],
-                [[m[6],y],[m[2],x],[m[10],z]],
-            ];
-            let [u,v,d] = fpu.try_vertex_transform32(&rows,m[14],threshold)?;
-            let clipped = fpu.status & 0x4000 != 0;
-            let depth = if clipped { clamp } else { d };
-            if depth & 0x7f800000 == 0x7f800000 { return None; }
-            fpu.fld32(depth).ok()?;
-            let [px,py] = fpu.try_project_translated32(origin,[u,v],scale,[m[12],m[13]],m[14])?;
+            let hash = (x ^ y.rotate_left(11) ^ z.rotate_left(22) ^ m[12].rotate_left(5))
+                .wrapping_mul(0x9e37_79b1);
+            let [px,py,d,clip] = TransformResult::evaluate(
+                &mut self.vertex_results[(hash >> 23) as usize], &mut fpu,
+                (m,[x,y,z],origin,scale,threshold,clamp), &mut self.profiler, |fpu| {
+                    // Exact operand order from the digest-checked body, including
+                    // the two single-precision stores before perspective division.
+                    let rows = [
+                        [[m[4],y],[m[8],z],[x,m[0]]],
+                        [[m[5],y],[m[1],x],[m[9],z]],
+                        [[m[6],y],[m[2],x],[m[10],z]],
+                    ];
+                    let [u,v,d] = fpu.try_vertex_transform32(&rows,m[14],threshold)?;
+                    let clipped = fpu.status & 0x4000 != 0;
+                    let depth = if clipped { clamp } else { d };
+                    if depth & 0x7f800000 == 0x7f800000 { return None; }
+                    fpu.fld32(depth).ok()?;
+                    let [px,py] = fpu.try_project_translated32(origin,[u,v],scale,[m[12],m[13]],m[14])?;
+                    Some([px,py,d,u32::from(clipped)])
+                })?;
             *out = [px,py,d];
-            steps += 77 + u64::from(clipped);
+            steps += 77 + u64::from(clip);
         }
         let output = self.memory.writable_bytes(dst,span).ok()?;
         for (v,words) in output.chunks_mut(32).zip(result) {
@@ -2149,7 +2269,9 @@ impl Machine {
         };
         // A failed calculation leaves the FPU intact. On success the checked
         // mutable span makes the remaining stores infallible.
-        let Some(values) = self.fpu.try_matrix_product_rows32::<9, 3>(&inputs, plan) else {
+        let Some(values) = TransformResult::evaluate(
+            &mut self.affine_results[0], &mut self.fpu, (inputs, *plan.indices()),
+            &mut self.profiler, |fpu| fpu.try_matrix_product_rows32::<9, 3>(&inputs,plan)) else {
             return Ok(None);
         };
         for (i, value) in values.into_iter().enumerate() {
@@ -2179,7 +2301,9 @@ impl Machine {
         let Ok(output) = self.memory.writable_bytes(SCRATCH, 44) else {
             return Ok(false);
         };
-        let Some(values) = self.fpu.try_matrix_product_rows32::<9, 3>(&input, plan) else {
+        let Some(values) = TransformResult::evaluate(
+            &mut self.affine_results[1], &mut self.fpu, (input, *plan.indices()),
+            &mut self.profiler, |fpu| fpu.try_matrix_product_rows32::<9, 3>(&input,plan)) else {
             return Ok(false);
         };
         for (i, value) in values.into_iter().enumerate() {
@@ -2297,15 +2421,26 @@ impl Machine {
             || self.steps.checked_add(pcs.len()as u64).is_none_or(|s|s>self.budget)
             || !self.fpu.is_empty(){return Ok(false);}
         let mut values=[[0u32;2];4];
-        for(i,pair)in terms.iter().enumerate(){for(j,address)in pair.iter().enumerate(){
-            values[i][j]=match address{Some(a)=>match self.memory.read32(*a){Ok(v)=>v,Err(_)=>return Ok(false)},None=>0x3f800000};
-        }}
+        for (i,pair) in terms.iter().enumerate() {
+            if let [Some(x),Some(y)] = *pair {
+                if let Some((a,b)) = self.memory.page_pair(x,y) {
+                    values[i] = [a,b];
+                    continue;
+                }
+            }
+            for (j,address) in pair.iter().enumerate() {
+                values[i][j]=match address{Some(a)=>match self.memory.read32(*a){Ok(v)=>v,Err(_)=>return Ok(false)},None=>0x3f800000};
+            }
+        }
         // Physically checked after the input reads so an alias still sees the
         // original word. A failed preflight has no effects before scalar fallback.
         let Ok(destination_bytes) = self.memory.writable_bytes(destination, 4) else {
             return Ok(false);
         };
-        let Some(value) = self.fpu.try_sum_products32(&values[..terms.len()]) else {
+        let index = (pcs[0] ^ values[0][0].rotate_right(16)) as usize & 63;
+        let Some([value]) = TransformResult::evaluate(
+            &mut self.dot_results[index], &mut self.fpu, (values,terms.len()), &mut self.profiler,
+            |fpu| fpu.try_sum_products32(&values[..terms.len()]).map(|v| [v])) else {
             return Ok(false);
         };
         destination_bytes.copy_from_slice(&value.to_le_bytes());
@@ -2313,10 +2448,10 @@ impl Machine {
         self.pc = *pcs.last().unwrap();
         Ok(true)
     }
+    #[inline]
     pub fn fst32(&mut self, destination: u32) -> Result<()> {
-        self.memory.validate_write(destination, 4)?;
-        let value = self.fpu.fst32()?;
-        self.memory.write32(destination, value)
+        let fpu = &mut self.fpu;
+        self.memory.store_x87_word(destination, || fpu.fst32())
     }
     pub fn fmul32(&mut self, address: u32) -> Result<()> {
         let value=self.memory.read32(address)?;
@@ -2328,10 +2463,10 @@ impl Machine {
         }
         self.fpu.multiply32(value).map_err(|error|format!("{error}; operand address={address:08x}, bits={value:08x}"))
     }
+    #[inline]
     pub fn fstp32(&mut self, destination: u32) -> Result<()> {
-        self.memory.validate_write(destination, 4)?;
-        let value = self.fpu.fstp32()?;
-        self.memory.write32(destination, value)
+        let fpu = &mut self.fpu;
+        self.memory.store_x87_word(destination, || fpu.fstp32())
     }
     pub fn fst64(&mut self, destination: u32, pop: bool) -> Result<()> {
         self.memory.validate_write(destination,8)?;
@@ -2820,8 +2955,9 @@ impl Machine {
             }
             let pc=self.pc;let sample=self.profiler.start();
             let sampled = self.profiler.sample_function();
+            let sampled_owner = sampled.then(|| self.profiler.owner(pc));
             let slot = if self.profiler.detailed || sampled {
-                self.profiler.graphics_slot(pc)
+                self.profiler.graphics_slot(pc,sampled_owner)
             } else { None };
             // Share a timestamp when block and function sampling coincide.
             let timer = if sampled || slot.is_some() {
@@ -2833,8 +2969,7 @@ impl Machine {
                 if self.profiler.detailed {
                     if let Some(i) = slot { self.profiler.graphics_ns[i] += ns; }
                 }
-                if sampled {
-                    let owner = self.profiler.owner(pc);
+                if let Some(owner) = sampled_owner {
                     self.profiler.work.samples.push((owner, ns, slot.is_none()));
                 }
             }
@@ -4312,6 +4447,63 @@ mod render_sort_tests {
         memory.map(BASE, 4096, Permission::ReadWrite, "sort fixture", &[]).unwrap();
         memory.map(SCRATCH, 12, Permission::ReadWrite, "sort scratch", &[]).unwrap();
         Machine::from_image(memory, vec![], b"", false).unwrap()
+    }
+
+    #[test]
+    fn record_lookup_preserves_signed_index_and_alias_fallback() {
+        let mut m = fixture();
+        m.regs[4] = BASE+256;
+        m.regs[5] = BASE;
+        m.regs[6] = BASE+64;
+        m.budget = m.steps+14;
+        m.memory.write32(BASE+2028,BASE+1024).unwrap();
+        m.memory.write16(BASE+112,0xffff).unwrap();
+        m.memory.write32(BASE+1024+68+12,u32::MAX).unwrap();
+        m.memory.write32(BASE+272,99).unwrap();
+        assert_eq!(m.try_draw_record(),Some(0x447756));
+        assert_eq!(m.memory.read32(BASE+272).unwrap(),0);
+        assert_eq!(m.regs[1],BASE+1024+68);
+        m.memory.write32(BASE+2028,BASE+272-68-12).unwrap();
+        let before=(m.regs,m.flags,m.steps,m.pc);
+        assert_eq!(m.try_draw_record(),None);
+        assert_eq!((m.regs,m.flags,m.steps,m.pc),before);
+    }
+
+    #[test]
+    fn graphics_return_and_store_respect_short_budgets() {
+        let mut m = fixture();
+        m.regs[4]=BASE;
+        m.budget=m.steps+1;
+        assert!(!m.try_store_pair(BASE,1,2,3));
+        assert_eq!(m.memory.read32(BASE).unwrap(),0);
+        m.budget=m.steps+4;
+        assert!(m.try_store_pair(BASE,1,2,3));
+        assert!(m.try_store_pair(BASE+8,3,4,5));
+        let before=(m.regs,m.flags,m.pc,m.steps);
+        assert!(!m.try_graphics_return::<776,true,false>(0x447762));
+        assert_eq!((m.regs,m.flags,m.pc,m.steps),before);
+        m.budget+=7;
+        assert!(m.try_graphics_return::<776,true,false>(0x447762));
+        assert_eq!([m.regs[7],m.regs[6],m.regs[5],m.regs[3]],[1,2,3,4]);
+        assert_eq!(m.regs[4],BASE+16+776);
+        assert_eq!(m.steps,m.budget);
+    }
+
+    #[test]
+    fn graphics_pair_preserves_partial_budget_and_fault_boundaries() {
+        let mut m = fixture();
+        m.memory.write32(BASE, 21).unwrap();
+        m.memory.write32(BASE+4, 42).unwrap();
+        let before = (m.steps,m.pc,m.regs,m.flags);
+        m.budget = m.steps + 1;
+        assert!(!m.try_graphics_pair(BASE, BASE+4, 2, 1, 0x446779));
+        m.budget += 1;
+        assert!(!m.try_graphics_pair(BASE, BASE+4095, 2, 1, 0x446779));
+        assert_eq!(before,(m.steps,m.pc,m.regs,m.flags));
+        assert!(m.try_graphics_pair(BASE, BASE+4, 2, 1, 0x446779));
+        assert_eq!((m.regs[2],m.regs[1],m.pc,m.steps,m.flags),(21,42,0x446779,before.0+2,before.3));
+        assert!(m.graphics_tick(false,0x44677c).is_err());
+        assert_eq!(m.pc,0x44677c);
     }
 
     fn prepare(machine: &mut Machine, records: &[[u32; 3]]) {

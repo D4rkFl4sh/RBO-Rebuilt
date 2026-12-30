@@ -1124,6 +1124,21 @@ impl Memory {
         }
         Ok(())
     }
+    // Check the destination before rounding/popping. A failed FPU operation
+    // must not dirty a snapshot page or invalidate a texture.
+    #[inline]
+    pub(crate) fn store_x87_word(&mut self, address:u32, convert:impl FnOnce()->Result<u32>) -> Result<()> {
+        let (i,o) = self.locate(address,4)?;
+        if self.regions[i].permission != Permission::ReadWrite {
+            return Err(format!("Write to read-only guest region {}", self.regions[i].name));
+        }
+        let value = convert()?;
+        self.invalidate_texture_write(address);
+        let region = &mut self.regions[i];
+        region.mark_snapshot_dirty(o,4);
+        region.bytes[o..o+4].copy_from_slice(&value.to_le_bytes());
+        Ok(())
+    }
     // Expose fixed-width source stores to the caller's optimizer. All range,
     // quarantine and permission checks remain in locate()/this same body.
     #[inline]
@@ -1221,16 +1236,17 @@ impl Memory {
         Some(u32::from_le_bytes(bytes.get(offset..)?.get(..4)?.try_into().ok()?))
     }
 
+    #[inline]
+    pub(crate) fn page_pair(&self, a:u32, b:u32) -> Option<(u32,u32)> {
+        if (a ^ b) >= 0x10000 { return None; }
+        let page = self.clean_page(a)?;
+        Some((Self::page_word(page,a)?, Self::page_word(page,b)?))
+    }
+
     /// FOB program and offset pointers are often in the same context page.
     #[inline]
     pub(crate) fn read_word_pair(&self, a: u32, b: u32) -> Result<(u32, u32)> {
-        if (a ^ b) < 0x10000 {
-            if let Some(page) = self.clean_page(a) {
-                if let (Some(first), Some(second)) = (Self::page_word(page, a), Self::page_word(page, b)) {
-                    return Ok((first, second));
-                }
-            }
-        }
+        if let Some(pair) = self.page_pair(a,b) { return Ok(pair); }
         Ok((self.read32(a)?, self.read32(b)?))
     }
     #[inline]

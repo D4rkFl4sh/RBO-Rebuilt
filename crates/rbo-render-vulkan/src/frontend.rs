@@ -11,13 +11,16 @@ pub(crate) struct GeometryKey {
     pub projection: Option<u32>,
     pub scale: Option<u32>,
     pub textured: bool,
+    pub viewport: [u32;6],
 }
 pub(crate) struct Geometry<V> {
     pub key: GeometryKey,
     pub input: [u8; 128],
     pub len: usize,
     pub vertices: V,
-    pub cover: bool,
+    pub logical: [f32;4],
+    pub physical: [u32;6],
+    pub scissor: [u32;4],
 }
 
 pub(crate) fn stencil_key(state: &[u32; 64]) -> [u32; 5] {
@@ -218,7 +221,7 @@ macro_rules! impl_frontend {
             // lookup before those commands only on the regular canvas.
             let slot = self.commands.len();
             let key = crate::frontend::GeometryKey {
-                presentation: self.presentation, source: target.source,
+                presentation: self.presentation, source: target.source, viewport: self.viewport,
                 camera: self.camera.map(f32::to_bits), player,
                 projection: background_projection.map(f32::to_bits),
                 scale: world_scale.map(f32::to_bits), textured: self.bound.is_some(),
@@ -227,8 +230,19 @@ macro_rules! impl_frontend {
                 && (!self.presentation.applies(target.source) || self.frame_prepared.contains(&self.current));
             let hit = self.geometry.get(slot).and_then(Option::as_ref).filter(|v|
                 cacheable && v.key == key && v.len == bytes.len() && &v.input[..v.len] == bytes);
-            let cached = hit.map(|v| (v.vertices.clone(), v.cover));
-            if cached.is_none() {
+            // Geometry plus clipping is pure for this key. A hit is possible
+            // only after margins have been prepared or where none apply.
+            if let Some(v) = hit {
+                let texture = self.bound.and_then(|id| self.textures.get(&id))
+                    .cloned().unwrap_or_else(|| self.white.clone());
+                self.commands.push(Command::Draw {
+                    target,texture,vertices:v.vertices.clone(),state:self.state,
+                    viewport:v.physical,logical_viewport:v.logical,scissor:v.scissor,
+                    linear:self.linear,textured:self.bound.is_some(),
+                });
+                return Ok(());
+            }
+            {
                 for vertex in bytes.chunks_exact(32) {
                     for i in [0, 1, 2, 3, 6, 7] {
                         let value = f32::from_le_bytes(vertex[i * 4..i * 4 + 4].try_into().unwrap());
@@ -239,9 +253,7 @@ macro_rules! impl_frontend {
                 }
             }
             self.prepare_world_margins(target.source)?;
-            let (vertices, cover) = if let Some(cached) = cached {
-                cached
-            } else {
+            let (vertices, cover) = {
                 let mut vertices = VertexBytes::new();
                 if bytes.len() == 128 {
                     for index in [0, 1, 2, 2, 1, 3] {
@@ -304,14 +316,6 @@ macro_rules! impl_frontend {
                     );
                 }
                 let cover = full_overlay && black;
-                if cacheable {
-                    let mut input = [0;128];
-                    input[..bytes.len()].copy_from_slice(bytes);
-                    if self.geometry.len() <= slot { self.geometry.resize_with(slot+1, || None); }
-                    self.geometry[slot] = Some(crate::frontend::Geometry {
-                        key, input, len: bytes.len(), vertices: vertices.clone(), cover,
-                    });
-                }
                 (vertices, cover)
             };
             let (logical_viewport, viewport) =
@@ -336,6 +340,15 @@ macro_rules! impl_frontend {
                 },
                 player,
             );
+            if cacheable {
+                let mut input = [0;128];
+                input[..bytes.len()].copy_from_slice(bytes);
+                if self.geometry.len() <= slot { self.geometry.resize_with(slot+1, || None); }
+                self.geometry[slot] = Some(crate::frontend::Geometry {
+                    key, input, len: bytes.len(), vertices: vertices.clone(),
+                    logical:logical_viewport, physical:viewport, scissor,
+                });
+            }
             self.commands.push(Command::Draw {
                 target,
                 texture,

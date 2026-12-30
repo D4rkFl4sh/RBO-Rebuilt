@@ -1,15 +1,29 @@
 //! Group: explicitly reviewed DX7->DX9 initialization contracts. This is not a
 //! blanket enum cast or a general renderer. Unknown values fail before APIs.
 use crate::Result;
+// Reviewed DX7 states expand to at most two ordered native changes.
+#[derive(Debug)]
+pub struct StateChanges((u32,u32),Option<(u32,u32)>);
+impl IntoIterator for StateChanges {
+    type Item = (u32,u32);
+    type IntoIter = std::iter::Chain<std::iter::Once<Self::Item>,std::option::IntoIter<Self::Item>>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter { std::iter::once(self.0).chain(self.1) }
+}
+impl PartialEq<Vec<(u32,u32)>> for StateChanges {
+    fn eq(&self, other:&Vec<(u32,u32)>) -> bool {
+        std::iter::once(self.0).chain(self.1).eq(other.iter().copied())
+    }
+}
 pub enum RenderPlan {
     Perspective,
-    Native(Vec<(u32, u32)>),
+    Native(StateChanges),
 }
 pub fn render_state(state: u32, value: u32) -> Result<RenderPlan> {
     match (state, value) {
         (4, 1) => Ok(RenderPlan::Perspective),
         // BOTHSRCALPHA sets BOTH factors, not just obsolete source factor12.
-        (19, 12) => Ok(RenderPlan::Native(vec![(19, 5), (20, 6)])),
+        (19, 12) => Ok(RenderPlan::Native(StateChanges((19, 5),Some((20, 6))))),
         // All seven source410DE0 branches, including the ZERO/ONE mask mode.
         // Preserve each factor: SRC={ZERO,SRCALPHA,INVDESTCOLOR},
         // DEST={ZERO,ONE,INVSRCCOLOR,INVSRCALPHA}; no replacement blend mode.
@@ -39,13 +53,13 @@ pub fn render_state(state: u32, value: u32) -> Result<RenderPlan> {
         | (55, 1 | 5)
         | (56, 1..=8)
         | (57, 1 | 0xff)
-        | (58 | 59, u32::MAX) => Ok(RenderPlan::Native(vec![(state, value)])),
+        | (58 | 59, u32::MAX) => Ok(RenderPlan::Native(StateChanges((state, value),None))),
         _ => Err(format!("Unverified graphics render state{state}={value}")),
     }
 }
 pub enum TexturePlan {
     Stage(u32, u32),
-    Sampler(Vec<(u32, u32)>),
+    Sampler(StateChanges),
 }
 pub fn texture_state(stage: u32, state: u32, value: u32) -> Result<TexturePlan> {
     if stage != 0 {
@@ -53,9 +67,9 @@ pub fn texture_state(stage: u32, state: u32, value: u32) -> Result<TexturePlan> 
     }
     match (state, value) {
         (1, 4) | (2, 2) | (3, 0) | (4, 4) | (5, 2) | (6, 0) => Ok(TexturePlan::Stage(state, value)),
-        (12, 3) => Ok(TexturePlan::Sampler(vec![(1, 3), (2, 3)])), // ADDRESS -> U and V.
-        (16, filter @ (1 | 2)) => Ok(TexturePlan::Sampler(vec![(5, filter)])), // source410EF0 POINT/LINEAR MAG.
-        (17, filter @ (1 | 2)) => Ok(TexturePlan::Sampler(vec![(6, filter)])), // source410EF0 POINT/LINEAR MIN.
+        (12, 3) => Ok(TexturePlan::Sampler(StateChanges((1, 3),Some((2, 3))))), // ADDRESS -> U and V.
+        (16, filter @ (1 | 2)) => Ok(TexturePlan::Sampler(StateChanges((5, filter),None))), // source410EF0 POINT/LINEAR MAG.
+        (17, filter @ (1 | 2)) => Ok(TexturePlan::Sampler(StateChanges((6, filter),None))), // source410EF0 POINT/LINEAR MIN.
         _ => Err(format!("Unverified graphics texture state{state}={value}")),
     }
 }

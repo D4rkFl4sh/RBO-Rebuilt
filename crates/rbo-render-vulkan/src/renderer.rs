@@ -58,10 +58,11 @@ fn compatible_draws(a:&Command,b:&Command)->bool {
 // larger chunks to keep the comparison cheap on multi-megabyte streams.
 fn changed_upload(old: &[u8], new: &[u8]) -> std::ops::Range<usize> {
     if old.len() != new.len() { return 0..new.len(); }
-    if old == new { return 0..0; }
+    // Callers already ruled out equal buffers.
     const CHUNK: usize = 64;
     let start = old.chunks(CHUNK).zip(new.chunks(CHUNK))
         .take_while(|(a,b)| a == b).count() * CHUNK;
+    if start >= new.len() { return 0..0; }
     let tail = old[start..].rchunks(CHUNK).zip(new[start..].rchunks(CHUNK))
         .take_while(|(a,b)| a == b).count() * CHUNK;
     start..new.len()-tail
@@ -69,16 +70,32 @@ fn changed_upload(old: &[u8], new: &[u8]) -> std::ops::Range<usize> {
 
 // Resource identity is the generation: a retained Arc prevents both in-place
 // replacement and address reuse. Always encode clears/copies from the live list.
-fn reusable_plan(old: &[Command], live: &[Command]) -> Option<bool> {
+#[derive(Default)]
+struct VertexDelta {
+    bytes: usize,
+    first: usize,
+    end: usize,
+    offset: usize,
+}
+
+fn reusable_plan(old: &[Command], live: &[Command], delta: &mut VertexDelta) -> Option<bool> {
     if old.len() != live.len() || old.is_empty() { return None; }
     let mut identical = true;
-    for (a,b) in old.iter().zip(live) {
+    for (index,(a,b)) in old.iter().zip(live).enumerate() {
         match (a,b) {
             (Command::Draw { vertices: x, logical_viewport: vx, .. },
              Command::Draw { vertices: y, logical_viewport: vy, .. })
                 if x.len() == y.len() && compatible_draws(a,b)
                     && vx.map(f32::to_bits) == vy.map(f32::to_bits) => {
-                identical &= x[..] == y[..];
+                if x[..] != y[..] {
+                    if identical {
+                        delta.first = index;
+                        delta.offset = delta.bytes;
+                        identical = false;
+                    }
+                    delta.end = index + 1;
+                }
+                delta.bytes += y.len();
             }
             (Command::Clear(t,m,c), Command::Clear(u,n,d))
                 if Arc::ptr_eq(t,u) && m == n && c == d => {}
@@ -318,7 +335,10 @@ impl Renderer {
         } else {
             wgpu::Maintain::Poll
         };
-        self.device.poll(maintain);
+        if self.device.poll(maintain).is_queue_empty() {
+            // Already completed indices need no future WaitForSubmissionIndex.
+            self.submissions.clear();
+        }
     }
     fn submit_uploads(&mut self,bytes:usize){
         self.upload_bytes+=bytes;
@@ -631,8 +651,12 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 pass.set_viewport(v[0],v[1],v[2],v[3],0.,1.);pass.set_bind_group(0,group,&[]);pass.draw(0..3,0..1);
             }
             let (v,c)=output;
-            pass.set_viewport(v[0],v[1],v[2],v[3],0.,1.);
-            pass.set_scissor_rect(c[0],c[1],c[2],c[3]);
+            if bezel_bind.is_some() || v != [0.,0.,width as f32,height as f32] {
+                pass.set_viewport(v[0],v[1],v[2],v[3],0.,1.);
+            }
+            if c != [0,0,width,height] {
+                pass.set_scissor_rect(c[0],c[1],c[2],c[3]);
+            }
             pass.set_bind_group(0, bind, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -1151,8 +1175,13 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
     }
 
     pub fn release_texture(&mut self, id: u32) {
-        self.invalidate_plan();
-        if let Some(old)=self.textures.remove(&id){let pointer=Arc::as_ptr(&old)as usize;self.texture_bindings.retain(|key,_|key.0!=pointer);}
+        if let Some(old) = self.textures.remove(&id) {
+            if self.previous_queue.iter().any(|c| matches!(c,Command::Draw{texture,..} if Arc::ptr_eq(texture,&old))) {
+                self.invalidate_plan();
+            }
+            let pointer = Arc::as_ptr(&old) as usize;
+            self.texture_bindings.retain(|key,_|key.0!=pointer);
+        }
         if self.bound == Some(id) {
             self.bound = None;
         }
@@ -1286,30 +1315,35 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         }
         // One vertex/uniform upload per submission. Dynamic uniform offsets keep
         // every draw's state intact while bind groups and render passes are reused.
-        let stride = self
-            .device
-            .limits()
-            .min_uniform_buffer_offset_alignment
-            .max(32) as usize;
         let FrameScratch{mut vertices,mut uniforms,mut batches,mut pipelines,mut bindings}=std::mem::take(&mut self.scratch);
         // Taking the prior list invalidates it on every early error.
         let mut previous = std::mem::take(&mut self.previous_queue);
-        let cacheable = self.scene == Some(0) && commands.capacity() <= 16384
-            && !commands.iter().any(|c| matches!(c, Command::Copy {..}));
-        let sampled = cacheable && self.queue_area.is_some();
+        let candidate = self.scene == Some(0) && commands.len() <= 16384 && commands.capacity() <= 32768;
+        // A matching plan already proved absence of copies. Only a miss needs
+        // the separate retention check; never retain imported pixel content.
+        let sampled = candidate && self.queue_area.is_some();
         let compare_start = sampled.then(std::time::Instant::now);
-        let plan = if cacheable { reusable_plan(&previous, &commands) } else { None };
-        if let Some(start) = compare_start { self.queue_cost_ns[0] += start.elapsed().as_nanos(); }
-        let preparation_start = sampled.then(std::time::Instant::now);
+        let mut delta = VertexDelta::default();
+        let plan = if candidate { reusable_plan(&previous, &commands, &mut delta) } else { None };
+        let cacheable = candidate && (plan.is_some() ||
+            !commands.iter().any(|c| matches!(c, Command::Copy {..})));
+        if let Some(start) = compare_start.filter(|_| cacheable) { self.queue_cost_ns[0] += start.elapsed().as_nanos(); }
+        let preparation_start = (cacheable && sampled).then(std::time::Instant::now);
         vertices.clear();
         uniforms.clear();
         if cacheable {
             self.plan_counts[match plan { None => 0, Some(false) => 1, Some(true) => 2 }] += 1;
         }
         if plan.is_none() {
+            let stride = self.device.limits().min_uniform_buffer_offset_alignment.max(32) as usize;
             batches.clear();
             pipelines.clear();
             bindings.clear();
+            if cacheable {
+                batches.reserve(commands.len());
+                bindings.reserve(commands.len());
+                vertices.reserve(commands.len() * 192);
+            }
             // Keep frame preparation on the submission thread. Pack vertices
             // during the same pass that assigns uniforms and checks adjacent draws.
             let mut vertex_end = 0;
@@ -1382,9 +1416,27 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 }
             }
         } else if plan == Some(false) {
-            // Same ranges, pipeline and bindings. Only the packed vertices changed.
-            for c in &commands {
-                if let Command::Draw { vertices: v, .. } = c { vertices.extend_from_slice(v); }
+            // Mutate the mirror only AFTER every resource and batch has matched.
+            // Keep a single aligned queue write even for disjoint dirty draws.
+            if let Some((buffer,_)) = self.frame_vertices.as_ref()
+                .filter(|_| self.uploaded_vertices.len() == delta.bytes)
+            {
+                let mut offset = delta.offset;
+                for c in &commands[delta.first..delta.end] {
+                    if let Command::Draw { vertices: v, .. } = c {
+                        let end = offset + v.len();
+                        // Compare against the packed cache rather than walking
+                        // the much larger previous command list twice.
+                        let dst = &mut self.uploaded_vertices[offset..end];
+                        if *dst != v[..] { dst.copy_from_slice(v); }
+                        offset = end;
+                    }
+                }
+                self.queue.write_buffer(buffer, delta.offset as u64, &self.uploaded_vertices[delta.offset..offset]);
+            } else {
+                for c in &commands {
+                    if let Command::Draw { vertices: v, .. } = c { vertices.extend_from_slice(v); }
+                }
             }
         }
         // Queue writes execute after earlier submissions and before this draw.
@@ -1439,15 +1491,14 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         let vb=self.frame_vertices.as_ref().map(|v|&v.0);
         let ub=self.frame_uniforms.as_ref().map(|v|&v.0);
         if plan.is_none() {
-            for (index,c) in commands.iter().enumerate() {
-                if let Command::Draw {
-                    texture, linear, ..
-                } = c
-                {
-                    if batches[index].is_none() {
-                        bindings.push(None);
-                        continue;
-                    }
+            bindings.resize_with(commands.len(), || None);
+            let mut index = 0;
+            while index < commands.len() {
+                let Some(batch) = batches[index].as_ref() else {
+                    index += 1;
+                    continue;
+                };
+                if let Command::Draw { texture, linear, .. } = &commands[index] {
                     let sampler = linear[0] as usize + 2 * linear[1] as usize;
                     let key = (Arc::as_ptr(texture) as usize, sampler);
                     let bind = self.texture_bindings
@@ -1479,10 +1530,9 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                             })))
                         })
                         .1.clone();
-                    bindings.push(Some(bind));
-                } else {
-                    bindings.push(None);
+                    bindings[index] = Some(bind);
                 }
+                index = batch.command_end;
             }
         }
         if let Some(start) = preparation_start {
