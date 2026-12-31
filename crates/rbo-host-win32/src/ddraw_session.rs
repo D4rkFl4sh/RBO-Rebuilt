@@ -3,6 +3,7 @@
 //! No game drawing/presentation or exclusive display-mode changes supported.
 #[path = "vulkan_session.rs"]
 mod vulkan_session;
+pub(super) fn warm_graphics() { vulkan_session::warm_texture_tables(); }
 #[path = "d3d9_adapter.rs"]
 mod d3d9_adapter;
 #[path = "d3d_callbacks.rs"]
@@ -479,6 +480,7 @@ pub(super) fn invoke(session: &Session, request: &Request) -> Result<Reply> {
                 u32,
             ) -> i32;
             let set: SetCooperative = unsafe { std::mem::transmute(method(native, 20)) };
+            rbo_diagnostics::line(format_args!("RBO_X87_COOPERATIVE flags={flags:08x} fpu_f64={}", rbo_runtime::x87::compare_f64_enabled()));
             // Own live window, DDSCL_NORMAL only: no exclusive display changes.
             Ok(Reply::value(unsafe { set(native as _, hwnd, flags) } as u32))
         }

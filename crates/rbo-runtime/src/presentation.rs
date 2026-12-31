@@ -15,6 +15,9 @@ pub struct VisualState {
     pub wide: bool,
     panel: Option<u8>,
     anchors: HashMap<u32, Metadata>,
+    // Queue nodes are repeatedly overwritten during recovery. Only spill
+    // distinct colliding nodes. The current tag is observable immediately.
+    queued: Vec<Option<(u32, Metadata, Option<QueueTag>)>>,
     pub camera: [f32; 2],
     cull_reserve: f32,
     landscape_edges: Option<(u8, bool)>,
@@ -31,6 +34,18 @@ pub struct Metadata {
     pub world_scale:Option<f32>,
     /// One-based stage number and whether the missing edge is on the right.
     pub landscape_edges: Option<(u8, bool)>,
+}
+// Only values captured at emission, never borrowed guest memory.
+#[derive(Clone, Copy, PartialEq)]
+struct QueueTag {
+    head: u32,
+    origin: Option<u32>,
+    caller: Option<u32>,
+    panel: Option<u8>,
+    classic: bool,
+    directional: bool,
+    edges: Option<(u8,bool)>,
+    scale: Option<u32>,
 }
 impl VisualState {
     /// Emission of each player HUD is delimited by the reviewed source loop
@@ -88,13 +103,18 @@ impl VisualState {
                     ),
                     None => (memory.read32(sp + 4)?, sp.checked_add(12).and_then(|p| memory.read32(p).ok())),
                 };
-                let layer = head
-                    .checked_sub(0x76a850)
-                    .filter(|n| n % 12 == 0 && *n < 256 * 12)
-                    .map(|n| n / 12);
+
                 //402D00 queues labels/delimiters through40D430 after saving
                 //ESI/EDI. Its source caller is at SP+32, not the direct SP+12.
                 let helper_caller=if origin==Some(0x402e25) {regs[4].checked_add(32).and_then(|p|memory.read32(p).ok())}else{None};
+                let signature = QueueTag { head, origin, caller:helper_caller, panel:self.panel,
+                    classic:self.classic_actor_visibility, directional:self.directional_edge,
+                    edges:self.landscape_edges, scale:self.world_scale.map(f32::to_bits) };
+                if let Some(Some((address, _, Some(last)))) = self.queued.get(Self::bucket(vertices)) {
+                    if *address == vertices && *last == signature { return Ok(()); }
+                }
+                let layer = head.checked_sub(0x76a850)
+                    .filter(|n| n % 12 == 0 && *n < 256 * 12).map(|n| n / 12);
                 let tag = self.panel.or_else(|| match (origin,helper_caller) {
                     (Some(0x46b6c1),_) => Some(8),
                     (Some(0x45e1ac),_) => Some(9),
@@ -113,11 +133,8 @@ impl VisualState {
                 // Hor+ does not translate scenery or entities relative to
                 // their source view. Only explicit interface anchors need tags.
                 let background_projection=None;
-                if tag.is_some() || self.world_scale.is_some() || self.landscape_edges.is_some() {
-                    self.anchors.insert(vertices, Metadata{anchor:tag,background_projection,world_scale:self.world_scale,landscape_edges:self.landscape_edges});
-                } else {
-                    self.anchors.remove(&vertices);
-                }
+                self.queue_metadata(vertices, Metadata{anchor:tag,background_projection,
+                    world_scale:self.world_scale,landscape_edges:self.landscape_edges}, Some(signature));
             }
             _ => {}
         }
@@ -142,8 +159,30 @@ impl VisualState {
     pub fn anchor(&self, vertices: u32) -> Option<u8> {
         self.metadata(vertices).anchor
     }
+    #[inline]
+    fn bucket(vertices: u32) -> usize {
+        (vertices.wrapping_mul(0x9e37_79b1) >> 21) as usize
+    }
+    fn queue_metadata(&mut self, vertices: u32, data: Metadata, signature: Option<QueueTag>) {
+        if self.queued.is_empty() { self.queued.resize(2048, None); }
+        let slot = &mut self.queued[Self::bucket(vertices)];
+        if let Some((old, previous, _)) = slot.replace((vertices, data, signature)) {
+            if old != vertices {
+                if previous.anchor.is_some() || previous.world_scale.is_some()
+                    || previous.landscape_edges.is_some() || previous.background_projection.is_some() {
+                    self.anchors.insert(old, previous);
+                } else {
+                    self.anchors.remove(&old);
+                }
+            }
+        }
+    }
     pub fn metadata(&self,vertices:u32)->Metadata {
-        if self.wide {self.anchors.get(&vertices).copied().unwrap_or_default()}else{Metadata::default()}
+        if !self.wide { return Metadata::default(); }
+        if let Some(Some((address, data, _))) = self.queued.get(Self::bucket(vertices)) {
+            if *address == vertices { return *data; }
+        }
+        self.anchors.get(&vertices).copied().unwrap_or_default()
     }
     /// Only horizontal rejection of transformed visual quads is widened. The
     /// other uses of 0/640 (including42F32E/42F8D8) remain literal source logic.
@@ -234,6 +273,22 @@ fn landscape_room(room: Option<(u32, u32)>) -> Option<(u8, bool)> {
 mod tests {
     use super::*;
     use crate::Permission;
+    #[test]
+    fn queue_collision_cannot_restore_a_stale_hud_anchor() {
+        let mut visual = VisualState { wide:true, ..Default::default() };
+        let a = 0x2080;
+        let b = (a+1..a+65536).find(|&x| VisualState::bucket(x) == VisualState::bucket(a)).unwrap();
+        let tagged = Metadata { anchor:Some(15), ..Default::default() };
+        visual.queue_metadata(a, tagged, None);
+        visual.queue_metadata(b, tagged, None);
+        assert_eq!(visual.anchor(a), Some(15));
+        visual.queue_metadata(a, Metadata::default(), None);
+        assert_eq!(visual.anchor(a), None);
+        visual.queue_metadata(b, tagged, None);
+        assert_eq!(visual.anchor(a), None);
+        assert_eq!(visual.anchor(b), Some(15));
+    }
+
     #[test]
     fn bridge_and_forest_extensions_follow_the_visible_room_edge() {
         let mut memory = Memory::default();

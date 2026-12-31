@@ -181,6 +181,11 @@ mod platform {
         ) {
             self.thread_audio = audio;
         }
+        pub(crate) fn warm_stage_one(&self) {
+            if let Some(files) = &self.files {
+                if let Ok(mut registry) = files.try_lock() { registry.warm_stage_one(); }
+            }
+        }
         pub(crate) fn channel_volume_percent(&self, music: bool) -> u8 {
             let channel = if music { self.music_volume } else { self.sfx_volume };
             crate::master_volume::combined_percent(self.master_volume, channel)

@@ -3,7 +3,11 @@
 use std::{collections::BTreeMap, time::Instant};
 #[derive(Default)]
 pub struct FrameWork {
-    pub samples: Vec<(u32, u64, bool)>,
+    pub enemy_count: Option<u32>,
+    pub residual_slots: Vec<(u32,u32,u64)>,
+    pub scene_entries: u64,
+    pub dispatch_children: Vec<(u32, u64)>,
+    pub samples: Vec<(u32, u64, bool, bool)>,
     pub logic_ns: Vec<u64>,
     pub nodes: u64,
     pub opcodes: u64,
@@ -18,6 +22,7 @@ pub(crate) struct Profiler {
     pub gameplay: bool,
     pub logic_start: Option<Instant>,
     countdown: u32,
+    pub(crate) draw_seed: u32,
     seed: u32,
     pub detailed: bool,
     pub graphics_ns: [u64;21],
@@ -27,7 +32,7 @@ pub(crate) struct Profiler {
     blocks: u64,
     samples: BTreeMap<u32, (u64, u128)>,
     dots: [u64; 2],
-    render_paths: [[u64; 3]; 11],
+    render_paths: [[u64; 3]; 16],
     startup_reported: bool,
     loading: Option<BTreeMap<u32, (u64, u128)>>,
 }
@@ -40,6 +45,7 @@ impl Default for Profiler {
             gameplay: false,
             logic_start: None,
             countdown: if std::env::var("RBO_PROFILE_FUNCTIONS").as_deref() == Ok("0") { 0 } else { 32 },
+            draw_seed: 0x87bde321,
             seed: 0x3456abcd,
             detailed: false,
             graphics_ns: [0;21],
@@ -49,7 +55,7 @@ impl Default for Profiler {
             blocks: 0,
             samples: BTreeMap::new(),
             dots: [0; 2],
-            render_paths: [[0; 3]; 11],
+            render_paths: [[0; 3]; 16],
             startup_reported: false,
             loading: None,
         }
@@ -200,12 +206,12 @@ impl Profiler {
             "RBO_PROFILE ordered dot expressions: attempts={} hits={}",
             self.dots[0], self.dots[1]
         ));
-        for (name, counters) in ["collect", "sort", "reciprocal", "vertex_offset_batch", "fob_opcode", "entity_walk", "truncate_call", "matrix_cache", "vertex_group", "vertex_cache", "dot_cache"].into_iter().zip(self.render_paths) {
+        for (name, counters) in ["collect", "sort", "reciprocal", "vertex_offset_batch", "fob_opcode", "entity_walk", "truncate_call", "matrix_cache", "vertex_group", "vertex_cache", "dot_cache", "record_447720", "child_4483e0", "actor_446740", "entity_quad", "offset_quad"].into_iter().zip(self.render_paths) {
             if counters[0] != 0 {
                 rbo_diagnostics::line(format_args!("RBO_PROFILE render_kernel name={name} attempts={} hits={} source_units={}", counters[0], counters[1], counters[2]));
             }
         }
-        self.render_paths = [[0; 3]; 11];
+        self.render_paths = [[0; 3]; 16];
         self.dots = [0; 2];
         self.samples.clear();
         self.blocks = 0;

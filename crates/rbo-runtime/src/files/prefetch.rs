@@ -4,20 +4,24 @@ use std::{fs::File,io::{self,Read,Seek,SeekFrom},sync::{mpsc,OnceLock,atomic::{A
 const WINDOW:usize=256*1024;
 static WINDOWS:AtomicUsize=AtomicUsize::new(0);
 static PREFETCH_BYTES:AtomicU64=AtomicU64::new(0);
+static WAIT_NS:AtomicU64=AtomicU64::new(0);
+static BULK_ENDS:AtomicU64=AtomicU64::new(0);
 static HIT_BYTES:AtomicU64=AtomicU64::new(0);
-pub(super) fn log_stats(){rbo_diagnostics::line(format_args!("RBO_RESOURCE read_ahead_bytes={} cache_hit_bytes={} retained_window_limit_bytes={} active_windows={}",PREFETCH_BYTES.load(Ordering::Relaxed),HIT_BYTES.load(Ordering::Relaxed),WINDOW*8,WINDOWS.load(Ordering::Relaxed)));}
+pub(super) fn log_stats(){
+    rbo_diagnostics::line(format_args!("RBO_PAC wait_ns={} skipped_bulk_tails={}",WAIT_NS.load(Ordering::Relaxed),BULK_ENDS.load(Ordering::Relaxed)));
+    rbo_diagnostics::line(format_args!("RBO_RESOURCE read_ahead_bytes={} cache_hit_bytes={} retained_window_limit_bytes={} active_windows={}",PREFETCH_BYTES.load(Ordering::Relaxed),HIT_BYTES.load(Ordering::Relaxed),WINDOW*2*8,WINDOWS.load(Ordering::Relaxed)));}
 struct Permit;
 impl Permit{fn acquire()->Option<Self>{let mut n=WINDOWS.load(Ordering::Acquire);loop{if n>=8{return None}match WINDOWS.compare_exchange_weak(n,n+1,Ordering::AcqRel,Ordering::Acquire){Ok(_)=>return Some(Self),Err(actual)=>n=actual}}}}
 impl Drop for Permit{fn drop(&mut self){WINDOWS.fetch_sub(1,Ordering::AcqRel);}}
 struct Completed{file:File,bytes:Vec<u8>,permit:Permit}
-struct Job{file:File,bytes:Vec<u8>,permit:Permit,reply:mpsc::SyncSender<Completed>}
+struct Job{file:File,limit:usize,bytes:Vec<u8>,permit:Permit,reply:mpsc::SyncSender<Completed>}
 fn worker()->Option<&'static mpsc::SyncSender<Job>> {
     static WORKER:OnceLock<Option<mpsc::SyncSender<Job>>>=OnceLock::new();
     WORKER.get_or_init(||{
         let(tx,rx)=mpsc::sync_channel::<Job>(2);
         std::thread::Builder::new().name("rbo-resource-read-ahead".into()).spawn(move||{
             while let Ok(mut job)=rx.recv(){
-                let mut bytes=job.bytes;bytes.resize(WINDOW,0);
+                let mut bytes=job.bytes;bytes.resize(job.limit,0);
                 match job.file.read(&mut bytes){Ok(n)=>bytes.truncate(n),Err(_)=>bytes.clear()}
                 PREFETCH_BYTES.fetch_add(bytes.len()as u64,Ordering::Relaxed);
                 let _=job.reply.send(Completed{file:job.file,bytes,permit:job.permit});
@@ -25,6 +29,29 @@ fn worker()->Option<&'static mpsc::SyncSender<Job>> {
         }).ok().map(|_|tx)
     }).as_ref()
 }
+pub(super) fn prepare_worker() {
+    let _ = worker();
+    let _ = close_worker();
+}
+
+// Only immutable archives. Never wait for queue capacity or move guest state.
+fn close_worker() -> Option<&'static mpsc::SyncSender<File>> {
+    static CLOSE: OnceLock<Option<mpsc::SyncSender<File>>> = OnceLock::new();
+    CLOSE.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<File>(8);
+        std::thread::Builder::new().name("rbo-archive-close".into()).spawn(move || {
+            while let Ok(file) = rx.recv() {
+                let start = std::time::Instant::now();
+                drop(file);
+                let elapsed = start.elapsed().as_micros();
+                if elapsed >= 2000 {
+                    rbo_diagnostics::line(format_args!("RBO_ARCHIVE_CLOSE worker_us={elapsed}"));
+                }
+            }
+        }).ok().map(|_| tx)
+    }).as_ref()
+}
+
 pub(super) struct ResourceFile {
     file:Option<File>,pending:Option<mpsc::Receiver<Completed>>,
     window:Vec<u8>,permit:Option<Permit>,start:u64,position:u64,
@@ -43,6 +70,14 @@ impl ResourceFile {
         archive.physical = Some(0);
         archive
     }
+    pub(super) fn release(mut self) {
+        if self.packed && self.pending.is_none() {
+            if let (Some(tx), Some(file)) = (close_worker(), self.file.take()) {
+                // On disconnect or overflow, dropping the error closes inline.
+                drop(tx.try_send(file));
+            }
+        }
+    }
     pub(super) fn close_kind(&self) -> &'static str {
         match (self.packed, self.pending.is_some()) {
             (true, true) => "archive_pending",
@@ -54,7 +89,9 @@ impl ResourceFile {
 
     fn complete(&mut self)->io::Result<()> {
         if let Some(rx)=self.pending.take(){
+            let start = std::time::Instant::now();
             let done=rx.recv().map_err(|_|io::Error::other("Read-ahead worker disconnected"))?;
+            WAIT_NS.fetch_add(start.elapsed().as_nanos() as u64,Ordering::Relaxed);
             // A failed speculative read may leave an unknown native cursor.
             self.physical = if done.bytes.is_empty() { None } else { self.start.checked_add(done.bytes.len() as u64) };
             self.file=Some(done.file);self.window=done.bytes;self.permit=Some(done.permit);
@@ -77,7 +114,7 @@ impl ResourceFile {
     pub(super) fn new_image(file: File) -> Self {
         let mut image = Self::new(file);
         image.abandon_prefetch = true;
-        image.prefetch();
+        image.prefetch_bytes(WINDOW * 2);
         image
     }
     fn align(&mut self,position:u64)->io::Result<()> {
@@ -88,7 +125,16 @@ impl ResourceFile {
         }
         Ok(())
     }
-    fn prefetch(&mut self) {
+    pub(super) fn warm_header(&mut self) {
+        // Warm only the initial directory. Subsequent reads retain the
+        // normal 256 KiB window, sharing the existing eight permits.
+        if self.packed && self.position == 0 && self.physical == Some(0)
+            && self.pending.is_none() && self.window.is_empty() {
+            self.prefetch_bytes(64*1024);
+        }
+    }
+    fn prefetch(&mut self) { self.prefetch_bytes(WINDOW); }
+    fn prefetch_bytes(&mut self, limit: usize) {
         // Only a small number of resource handles retain speculative windows.
         // One worker + two queued jobs bound outstanding I/O and queue memory.
         let Some(tx)=worker()else{return};
@@ -96,9 +142,14 @@ impl ResourceFile {
         let Some(file)=self.file.take()else{return};
         let bytes=std::mem::take(&mut self.window);
         let(reply,rx)=mpsc::sync_channel(1);
-        match tx.try_send(Job{file,bytes,permit,reply}){
+        match tx.try_send(Job{file,limit,bytes,permit,reply}){
             Ok(())=>{self.start=self.position;self.pending=Some(rx);},
-            Err(mpsc::TrySendError::Full(job)|mpsc::TrySendError::Disconnected(job))=>{self.file=Some(job.file);self.window=job.bytes;self.permit=Some(job.permit);}
+            Err(mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) => {
+                // A rejected job has no cached bytes. Release its slot immediately
+                // so an image opening on the next frame can start prefetching.
+                self.file = Some(job.file);
+                self.window = Vec::new();
+            }
         }
     }
 }
@@ -131,16 +182,30 @@ impl Read for ResourceFile {
         // A native read already leaves the handle at the next byte. Keep
         // streaming when a window is consumed in smaller texture chunks.
         // A PAC header is often followed by a seek. Do not pin one of the
-        // eight windows until the stream actually reads sequentially.
-        if self.packed && !cached && !sequential {
+        // eight windows for small probes. Large payloads can start immediately.
+        // A completed stream cannot benefit from keeping a speculative slot.
+        // A later backwards seek reads the same bytes from the native file.
+        if n == 0 || self.known_end.is_some_and(|end| self.position >= end) {
             self.window = Vec::new();
             self.permit = None;
             return Ok(n);
         }
-        let archive_stream = self.packed && !cached && sequential && n >= 16;
-        // Avoid scheduling a guaranteed EOF read that CloseHandle would wait
-        // for. The size is a hint only, never a limit on real reads.
-        if n == 0 || self.known_end.is_some_and(|end| self.position >= end) { return Ok(n); }
+        // Large atlas payloads normally end with CloseHandle or an unrelated seek.
+        // Keep the native cursor at the first unread byte instead of queuing a tail.
+        static BULK: OnceLock<bool> = OnceLock::new();
+        if self.packed && n >= 1024 * 1024 && *BULK.get_or_init(||
+            std::env::var("RBO_PAC_BULK").as_deref() != Ok("0")) {
+            self.window = Vec::new();
+            self.permit = None;
+            BULK_ENDS.fetch_add(1,Ordering::Relaxed);
+            return Ok(n);
+        }
+        if self.packed && !cached && !sequential && n < 65536 {
+            self.window = Vec::new();
+            self.permit = None;
+            return Ok(n);
+        }
+        let archive_stream = self.packed && !cached && (sequential || n >= 65536) && n >= 16;
         if archive_stream || ((n >= 4096 || (cached && n > 0))
             && self.position >= self.start+self.window.len() as u64) {
             self.window.clear();let position=self.position;
@@ -208,6 +273,16 @@ impl Drop for ResourceFile {
             }
             assert_eq!(actual.metadata().unwrap().len(),data.len()as u64);
         }
+        let mut warm = ResourceFile::new_archive(File::open(&path).unwrap());
+        warm.warm_header();
+        let mut prefix = vec![0; 16384+23];
+        warm.read_exact(&mut prefix).unwrap();
+        assert_eq!(prefix, data[..prefix.len()]);
+        warm.seek(SeekFrom::Start(11)).unwrap();
+        warm.read_exact(&mut prefix[..100]).unwrap();
+        assert_eq!(prefix[..100], data[11..111]);
+        warm.complete().unwrap();
+        drop(warm);
         let mut packed = ResourceFile::new_archive(File::open(&path).unwrap());
         for offset in [0, 12345, 99, 65536, 113] {
             packed.seek(SeekFrom::Start(offset)).unwrap();
@@ -219,6 +294,13 @@ impl Drop for ResourceFile {
         let mut block = [0;64];
         packed.read_exact(&mut block).unwrap();
         assert_eq!(block[..],data[177..241]);
+        packed.complete().unwrap();
+        packed.seek(SeekFrom::Start(0)).unwrap();
+        let mut bulk = vec![0; 1024*1024];
+        packed.read_exact(&mut bulk).unwrap();
+        assert_eq!(bulk,data[..bulk.len()]);
+        packed.read_exact(&mut block[..37]).unwrap();
+        assert_eq!(block[..37],data[bulk.len()..]);
         packed.complete().unwrap();
         drop(packed);
         drop(actual);drop(expected);std::fs::remove_file(path).unwrap();

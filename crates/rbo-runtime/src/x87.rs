@@ -10,9 +10,270 @@ use rustc_apfloat::{
 pub use rbo_numeric_x87::{Binary, MatrixPlan};
 
 #[derive(Clone, Copy, Default)]
+struct Impact {
+    propagated: u64,
+    rejoined: u64,
+    divergent: u64,
+    interrupted: u64,
+    chain_f32_diff: u64,
+    narrowed_diff: u64,
+    stores: u64,
+    store_diff: u64,
+    comparisons: u64,
+    condition_diff: u64,
+    integers: u64,
+    integer_diff: u64,
+}
+
+fn record_impact(update: impl FnOnce(&mut Impact)) {
+    let mut impact = IMPACT.get();
+    update(&mut impact);
+    IMPACT.set(impact);
+}
+
+fn narrow(bits: u128, round: Round) -> u32 {
+    let value: rustc_apfloat::StatusAnd<Single> =
+        X87DoubleExtended::from_bits(bits).convert_r(round, &mut false);
+    value.value.to_bits() as u32
+}
+
+thread_local! {
+    static IMPACT: std::cell::Cell<Impact> = std::cell::Cell::new(Impact::default());
+    static F64_COMPARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static F64_COUNTS: std::cell::Cell<(u64, u64, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
+}
+
+pub fn compare_f64_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RBO_FPU_F64").as_deref()
+        == Some(std::ffi::OsStr::new("1")))
+}
+
+pub(crate) fn compare_f64_active() -> bool {
+    F64_COMPARE.get()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Hybrid {
+    #[default]
+    Off,
+    Fast,
+    Verify,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Products {
+    exact: u64,
+    fallback: u64,
+    mismatches: u64,
+}
+
+thread_local! {
+    static HYBRID: std::cell::Cell<Hybrid> = const { std::cell::Cell::new(Hybrid::Off) };
+    static PRODUCTS: std::cell::Cell<Products> = std::cell::Cell::new(Products::default());
+}
+
+fn hybrid_mode() -> Hybrid {
+    static MODE: std::sync::OnceLock<Hybrid> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RBO_FPU_HYBRID").as_deref() {
+        Ok("1") => Hybrid::Fast,
+        Ok("verify") => Hybrid::Verify,
+        _ => Hybrid::Off,
+    })
+}
+
+// Two normal single-precision significands need at most 48 bits. Their
+// product is always normal in binary64. Neither rounding nor C1 is needed.
+fn exact_product(a: u128, b: u128, control: u16) -> Option<u128> {
+    fn operand(bits: u128) -> Option<f64> {
+        let exponent = (bits >> 64) & 0x7fff;
+        if bits >> 80 != 0 || !(16257..=16510).contains(&exponent)
+            || bits & (1 << 63) == 0 || bits & ((1 << 40) - 1) != 0 {
+            return None;
+        }
+        let fraction = ((bits as u64) << 1) >> 12;
+        let sign = ((bits >> 79) as u64) << 63;
+        Some(f64::from_bits(sign | (((exponent as u64) - 15360) << 52) | fraction))
+    }
+    if control != 0x037f { return None; }
+    let product = (operand(a)? * operand(b)?).to_bits() as u128;
+    let exponent = ((product >> 52) & 2047) + 15360;
+    Some(((product >> 63) << 79) | (exponent << 64) | (1 << 63)
+        | ((product & ((1 << 52) - 1)) << 11))
+}
+
+#[inline]
+fn graphics_binary(a: u128, b: u128, control: u16, op: Binary) -> Result<(u128, u16)> {
+    if matches!(op, Binary::Multiply) {
+        let mode = HYBRID.get();
+        if mode != Hybrid::Off {
+            let mut counts = PRODUCTS.get();
+            if let Some(product) = exact_product(a, b, control) {
+                counts.exact += 1;
+                if mode == Hybrid::Verify {
+                    let reference = rbo_numeric_x87::binary80(a, b, control, op)?;
+                    if reference.0 != product || reference.1 & 0x23f != 0 {
+                        counts.mismatches += 1;
+                    }
+                    PRODUCTS.set(counts);
+                    return Ok(reference);
+                }
+                PRODUCTS.set(counts);
+                return Ok((product, 0));
+            }
+            counts.fallback += 1;
+            PRODUCTS.set(counts);
+        }
+    }
+    Ok(rbo_numeric_x87::binary80(a, b, control, op)?)
+}
+
+pub fn report_f64_totals() {
+    let counts = PRODUCTS.get();
+    if counts.exact + counts.fallback > 0 {
+        rbo_diagnostics::line(format_args!(
+            "RBO_HYBRID parent=00447720 verify={} exact={} fallback={} mismatches={}",
+            hybrid_mode() == Hybrid::Verify, counts.exact, counts.fallback, counts.mismatches));
+    }
+    if !compare_f64_enabled() { return; }
+    let (matched, different, skipped) = F64_COUNTS.get();
+    let i = IMPACT.get();
+    rbo_diagnostics::line(format_args!(
+        "RBO_FPU_F64_CHAIN parent=00447720 propagated={} rejoined={} divergent={} interrupted={} f32_survive={}",
+        i.propagated, i.rejoined, i.divergent, i.interrupted, i.chain_f32_diff));
+    rbo_diagnostics::line(format_args!(
+        "RBO_FPU_F64_IMPACT parent=00447720 f32_survive={} f32_absorbed={} direct_stores={} store_diff={} comparisons={} condition_diff={} integers={} integer_diff={}",
+        i.narrowed_diff, different - i.narrowed_diff, i.stores, i.store_diff,
+        i.comparisons, i.condition_diff, i.integers, i.integer_diff));
+    rbo_diagnostics::line(format_args!(
+        "RBO_FPU_F64_SUMMARY parent=00447720 matched={matched} different={different} skipped={skipped}"));
+}
+
+pub fn compare_f64_scope<T>(control: u16, run: impl FnOnce() -> T) -> T {
+    if !compare_f64_enabled() {
+        let mode = hybrid_mode();
+        if mode == Hybrid::Off { return run(); }
+        struct RestoreHybrid(Hybrid);
+        impl Drop for RestoreHybrid {
+            fn drop(&mut self) { HYBRID.set(self.0); }
+        }
+        let _restore = RestoreHybrid(HYBRID.replace(mode));
+        return run();
+    }
+    thread_local! {
+        static ENTRY_CONTROL: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
+    }
+    if ENTRY_CONTROL.replace(Some(control)) != Some(control) {
+        rbo_diagnostics::line(format_args!("RBO_FPU_F64_ENTRY parent=00447720 cw={control:04x}"));
+    }
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { F64_COMPARE.set(self.0); }
+    }
+    let _restore = Restore(F64_COMPARE.replace(true));
+    run()
+}
+
+// Carry the alternate result through register dependencies only. The actual
+// guest always consumes the original extended operands, including after stores.
+fn compare_binary(left: Slot, right: Slot, control: u16, op: Binary, expected: u128) -> f64 {
+    if !F64_COMPARE.get() { return f64::NAN; }
+    let chained = !left.shadow.is_nan() || !right.shadow.is_nan();
+    let a = left.candidate().unwrap_or(left.bits);
+    let b = right.candidate().unwrap_or(right.bits);
+    let convert = |bits| {
+        let rounded: rustc_apfloat::StatusAnd<Double> = X87DoubleExtended::from_bits(bits)
+            .convert_r(Round::NearestTiesToEven, &mut false);
+        (rounded.status == Status::OK)
+            .then(|| f64::from_bits(rounded.value.to_bits() as u64))
+            .filter(|v| v.is_finite())
+    };
+    let candidate = (|| {
+        // Directed rounding and reserved precision use the existing x87 path.
+        if control & 0x0c00 != 0 || control & 0x0300 == 0x0100 { return None; }
+        let (a, b) = (convert(a)?, convert(b)?);
+        let value = match op {
+            Binary::Add => a + b,
+            Binary::Subtract => a - b,
+            Binary::Multiply => a * b,
+            Binary::Divide => a / b,
+            Binary::Atan2 => return None,
+        };
+        let value = if control & 0x0300 == 0 { (value as f32) as f64 } else { value };
+        if !value.is_finite() { return None; }
+        let extended: rustc_apfloat::StatusAnd<X87DoubleExtended> =
+            Double::from_bits(value.to_bits() as u128).convert_r(Round::NearestTiesToEven, &mut false);
+        Some((extended.value.to_bits(), value))
+    })();
+    if chained {
+        record_impact(|i| {
+            i.propagated += 1;
+            match candidate {
+                None => i.interrupted += 1,
+                Some((bits, _)) if bits == expected => i.rejoined += 1,
+                Some((bits, _)) => {
+                    i.divergent += 1;
+                    i.chain_f32_diff += u64::from(narrow(bits, Round::NearestTiesToEven)
+                        != narrow(expected, Round::NearestTiesToEven));
+                }
+            }
+        });
+    }
+    let (mut matched, mut different, mut skipped) = F64_COUNTS.get();
+    match candidate {
+        Some((bits, _)) if bits == expected => matched += 1,
+        Some((bits, _)) => {
+            different += 1;
+            if narrow(bits, Round::NearestTiesToEven) != narrow(expected, Round::NearestTiesToEven) {
+                record_impact(|i| i.narrowed_diff += 1);
+            }
+            if different <= 8 {
+                rbo_diagnostics::line(format_args!(
+                    "RBO_FPU_F64_DIFF parent=00447720 cw={control:04x} lhs={a:020x} rhs={b:020x} x87={expected:020x} candidate={bits:020x}"));
+            }
+        }
+        None => skipped += 1,
+    }
+    F64_COUNTS.set((matched, different, skipped));
+    let total = matched + different + skipped;
+    if total == 1 || total % 4096 == 0 {
+        rbo_diagnostics::line(format_args!(
+            "RBO_FPU_F64 parent=00447720 cw={control:04x} matched={matched} different={different} skipped={skipped}"));
+    }
+    // Only a divergent result carries a candidate to its direct consumers.
+    match candidate {
+        Some((bits, value)) if bits != expected => value,
+        _ => f64::NAN,
+    }
+}
+
+
+#[derive(Clone, Copy, Default)]
 struct Slot {
+    // NaN marks an untracked result. The guest hash excludes diagnostics.
+    shadow: f64,
     bits: u128,
     integer: Option<i32>,
+}
+impl Slot {
+    fn exact(bits: u128) -> Self {
+        Self { bits, integer: None, shadow: f64::NAN }
+    }
+
+    fn memory32(value: u32) -> Self {
+        let double = Double::from_bits((f32::from_bits(value) as f64).to_bits() as u128);
+        let wide: rustc_apfloat::StatusAnd<X87DoubleExtended> =
+            double.convert_r(Round::NearestTiesToEven, &mut false);
+        Self::exact(wide.value.to_bits())
+    }
+
+    fn candidate(&self) -> Option<u128> {
+        if self.shadow.is_nan() || !compare_f64_active() { return None; }
+        let extended: rustc_apfloat::StatusAnd<X87DoubleExtended> =
+            Double::from_bits(self.shadow.to_bits() as u128)
+                .convert_r(Round::NearestTiesToEven, &mut false);
+        Some(extended.value.to_bits())
+    }
 }
 /// Inline storage avoids an allocation on temporary operands and thread captures.
 /// Slice access keeps the previous checked indexing/empty-stack behavior.
@@ -72,13 +333,30 @@ impl X87State {
         };
         self.status = (self.status & !conditions) | (status & conditions);
         self.exceptions(status & 0x3f)?;
+        let shadow = if compare_f64_active() {
+            use rbo_numeric_x87::Operation;
+            let top = *self.stack.last().unwrap();
+            match operation {
+                Operation::Multiply32(v) => compare_binary(top, Slot::memory32(v), self.control, Binary::Multiply, bits),
+                Operation::Divide32(v) => compare_binary(top, Slot::memory32(v), self.control, Binary::Divide, bits),
+                Operation::ReverseDivide32(v) => compare_binary(Slot::memory32(v), top, self.control, Binary::Divide, bits),
+                _ => {
+                    if !top.shadow.is_nan() {
+                        record_impact(|i| { i.propagated += 1; i.interrupted += 1; });
+                    }
+                    f64::NAN
+                }
+            }
+        } else { f64::NAN };
         let slot = self.stack.last_mut().unwrap();
         slot.bits = bits;
+        slot.shadow = shadow;
         slot.integer = None;
         if matches!(operation, rbo_numeric_x87::Operation::Tan) {
             // FPTAN pushes 1 without executing FILD: preserve the rounding C1
             // just reported by the transcendental operation.
             self.stack.push(Slot {
+                shadow: f64::NAN,
                 bits: 0x3fff8000000000000000,
                 integer: Some(1),
             });
@@ -96,7 +374,7 @@ impl X87State {
             if self.stack.len()==8 {return Err("x87 stack overflow not implemented".into());}
             let (bits,status)=rbo_numeric_x87::calculate(0,self.control,rbo_numeric_x87::Operation::Load32(value))?;
             self.exceptions(status&0x3f)?;
-            self.stack.push(Slot{bits,integer:None});
+            self.stack.push(Slot{bits,integer:None,shadow:f64::NAN});
             self.set_top((self.status>>11&7).wrapping_sub(1));self.status&=!0x200;
             return Ok(());
         }
@@ -107,7 +385,7 @@ impl X87State {
         // shifting the significand. No arithmetic or intermediate host float.
         let sign=u128::from(value>>31)<<79;
         let bits=if exponent==0{sign}else{sign|(u128::from(exponent+16256)<<64)|(u128::from((value&0x7fffff)|0x800000)<<40)};
-        self.stack.push(Slot { bits, integer: None });
+        self.stack.push(Slot { bits, integer: None, shadow: f64::NAN });
         self.set_top((self.status >> 11 & 7).wrapping_sub(1));
         self.status &= !0x200;
         Ok(())
@@ -226,6 +504,7 @@ impl X87State {
     pub fn change_sign(&mut self) -> Result<()> {
         self.wait()?;
         let slot = self.stack.last_mut().ok_or("Empty x87 stack")?;
+        slot.shadow = -slot.shadow;
         slot.bits ^= 1u128 << 79;
         slot.integer = None;
         self.status &= !0x200;
@@ -241,16 +520,19 @@ impl X87State {
         let src = len.checked_sub(source + 1).ok_or("Empty x87 source register")?;
         let (mut a, mut b) = (self.stack[dst].bits, self.stack[src].bits);
         if reverse { std::mem::swap(&mut a, &mut b); }
-        let (bits, status) = rbo_numeric_x87::binary80(a, b, self.control, operation)?;
+        let (bits, status) = graphics_binary(a, b, self.control, operation)?;
+        let (left, right) = if reverse { (src, dst) } else { (dst, src) };
+        let shadow = compare_binary(self.stack[left], self.stack[right], self.control, operation, bits);
         self.status = (self.status & !0x200) | (status & 0x200);
         self.exceptions(status & 0x3f)?;
-        self.stack[dst] = Slot { bits, integer: None };
+        self.stack[dst] = Slot { bits, integer: None, shadow };
         if pop { self.stack.pop(); self.set_top((self.status >> 11 & 7) + 1); }
         Ok(())
     }
     pub fn absolute(&mut self) -> Result<()> {
         self.wait()?;
         let slot = self.stack.last_mut().ok_or("Empty x87 stack")?;
+        slot.shadow = slot.shadow.abs();
         slot.bits &= !(1u128 << 79); slot.integer = None;
         self.status &= !0x200;
         Ok(())
@@ -279,7 +561,7 @@ impl X87State {
         if self.stack.len() == 8 { return Err("x87 stack overflow not implemented".into()); }
         let sign=u128::from(value>>63)<<79;
         let bits=if exponent==0{sign}else{sign|(u128::from(exponent+15360)<<64)|(u128::from((value&0xfffffffffffff)|(1u64<<52))<<11)};
-        self.stack.push(Slot { bits, integer: None });
+        self.stack.push(Slot { bits, integer: None, shadow: f64::NAN });
         self.set_top((self.status >> 11 & 7).wrapping_sub(1)); self.status &= !0x200;
         Ok(())
     }
@@ -326,9 +608,11 @@ impl X87State {
     }
     fn binary_bits(&mut self, operand: u128, operation: rbo_numeric_x87::Binary) -> Result<()> {
         self.wait()?;
-        let (bits, status) = rbo_numeric_x87::binary80(self.top_bits()?, operand, self.control, operation)?;
+        let top = self.top_bits()?;
+        let (bits, status) = graphics_binary(top, operand, self.control, operation)?;
+        let shadow = compare_binary(*self.stack.last().unwrap(), Slot::exact(operand), self.control, operation, bits);
         self.status = (self.status & !0x200) | (status & 0x200); self.exceptions(status & 0x3f)?;
-        *self.stack.last_mut().unwrap() = Slot { bits, integer: None }; Ok(())
+        *self.stack.last_mut().unwrap() = Slot { bits, integer: None, shadow }; Ok(())
     }
     pub fn add_and_pop(&mut self) -> Result<()> {
         self.wait()?;
@@ -343,9 +627,11 @@ impl X87State {
         )?;
         self.status = (self.status & !0x200) | (status & 0x200);
         self.exceptions(status & 0x3f)?;
+        let shadow = compare_binary(self.stack[len - 2], self.stack[len - 1], self.control, Binary::Add, bits);
         self.stack.pop();
         let slot = self.stack.last_mut().unwrap();
         slot.bits = bits;
+        slot.shadow = shadow;
         slot.integer = None;
         self.set_top((self.status >> 11 & 7) + 1);
         Ok(())
@@ -360,8 +646,10 @@ impl X87State {
             rbo_numeric_x87::add80(self.top_bits()?, operand.top_bits()?, self.control)?;
         self.status = (self.status & !0x200) | (status & 0x200);
         self.exceptions(status & 0x3f)?;
+        let shadow = compare_binary(*self.stack.last().unwrap(), *operand.stack.last().unwrap(), self.control, Binary::Add, bits);
         let slot = self.stack.last_mut().unwrap();
         slot.bits = bits;
+        slot.shadow = shadow;
         slot.integer = None;
         Ok(())
     }
@@ -405,18 +693,18 @@ impl X87State {
                 sign | (u128::from(exponent + 16256) << 64)
                     | (u128::from((value & 0x7f_ffff) | 0x80_0000) << 40)
             };
-            return self.compare_bits(bits,pops);
+            return self.compare_bits(bits,pops,None);
         }
         let mut operand = Self::default();
         operand.control=self.control;
         operand.fld32(value)?;
         self.exceptions(operand.status&0x3f)?;
-        self.compare_bits(operand.top_bits()?, pops)
+        self.compare_bits(operand.top_bits()?, pops, None)
     }
     pub fn compare_register(&mut self, index: usize, pops: usize) -> Result<()> {
         self.wait()?;
         let source = self.stack.len().checked_sub(index + 1).ok_or("Empty x87 compare register")?;
-        self.compare_bits(self.stack[source].bits, pops)
+        self.compare_bits(self.stack[source].bits, pops, self.stack[source].candidate())
     }
     // Canonical finite x87 magnitudes sort lexicographically. Preserve all
     // 64 significand bits, the equality of signed zeros and unordered handling.
@@ -432,9 +720,18 @@ impl X87State {
             X87DoubleExtended::from_bits(a).partial_cmp(&X87DoubleExtended::from_bits(b))
         }
     }
-    fn compare_bits(&mut self, operand: u128, pops: usize) -> Result<()> {
+    fn compare_bits(&mut self, operand: u128, pops: usize, rhs: Option<u128>) -> Result<()> {
         if pops > self.stack.len() { return Err("Empty x87 compare pop".into()); }
         let lhs = self.top_bits()?;
+        let left = self.stack.last().unwrap().candidate();
+        if left.is_some() || rhs.is_some() {
+            let changed = Self::ordered80(left.unwrap_or(lhs), rhs.unwrap_or(operand))
+                != Self::ordered80(lhs, operand);
+            record_impact(|i| {
+                i.comparisons += 1;
+                i.condition_diff += u64::from(changed);
+            });
+        }
         let condition = match Self::ordered80(lhs,operand) {
             Some(std::cmp::Ordering::Less) => 0x100,
             Some(std::cmp::Ordering::Equal) => 0x4000,
@@ -554,6 +851,7 @@ impl X87State {
             ((value < 0) as u128) << 79 | u128::from(16383 + 63 - shift) << 64 | u128::from(n << shift)
         };
         self.stack.push(Slot {
+            shadow: f64::NAN,
             bits,
             integer: i32::try_from(value).ok(),
         });
@@ -621,8 +919,16 @@ impl X87State {
             )
         };
         self.exceptions(exception)?;
+        let shadow = if compare_f64_active() {
+            let divisor = Double::from_bits((denominator as f64).to_bits() as u128);
+            let wide: rustc_apfloat::StatusAnd<X87DoubleExtended> =
+                divisor.convert_r(Round::NearestTiesToEven, &mut false);
+            compare_binary(*self.stack.last().unwrap(), Slot::exact(wide.value.to_bits()),
+                self.control, Binary::Divide, bits)
+        } else { f64::NAN };
         let slot = self.stack.last_mut().unwrap();
         slot.bits = bits;
+        slot.shadow = shadow;
         slot.integer = None;
         Ok(())
     }
@@ -637,6 +943,9 @@ impl X87State {
     #[inline(always)]
     pub(crate) fn try_truncate_pop(&mut self) -> Option<u64> {
         let index = self.stack.length.checked_sub(1)?;
+        if self.stack.slots.get(index)?.candidate().is_some() {
+            return self.truncate_pop_general();
+        }
         let bits = self.stack.slots.get(index)?.bits;
         let exponent = ((bits >> 64) & 0x7fff) as i32;
         let significand = bits as u64;
@@ -701,6 +1010,15 @@ impl X87State {
         } else {
             0
         })?;
+        if let Some(bits) = self.stack.last().unwrap().candidate() {
+            let alt = X87DoubleExtended::from_bits(bits).to_i128_r(64, self.round(), &mut false);
+            let alt_invalid = alt.status.contains(Status::INVALID_OP);
+            let changed = invalid != alt_invalid || (!invalid && alt.value != result.value);
+            record_impact(|i| {
+                i.integers += 1;
+                i.integer_diff += u64::from(changed);
+            });
+        }
         self.stack.pop();
         self.set_top((self.status >> 11 & 7) + 1);
         Ok(if invalid {
@@ -710,11 +1028,34 @@ impl X87State {
         })
     }
     #[inline]
+    pub(crate) fn traced_store32(&mut self, pop: bool, pc: u32, destination: u32) -> Result<u32> {
+        let alt = self.stack.last().and_then(Slot::candidate).map(|bits| narrow(bits, self.round()));
+        let actual = self.store32(pop)?;
+        if let Some(candidate) = alt.filter(|&bits| bits != actual) {
+            rbo_diagnostics::line(format_args!(
+                "RBO_FPU_STORE_DIFF parent=00447720 pc={pc:08x} destination={destination:08x} x87={actual:08x} candidate={candidate:08x}"));
+        }
+        Ok(actual)
+    }
     pub fn fst32(&mut self) -> Result<u32> {
         self.store32(false)
     }
     #[inline]
     fn store32(&mut self, pop: bool) -> Result<u32> {
+        let candidate = self.stack.last().and_then(Slot::candidate);
+        let value = self.store32_native(pop)?;
+        if let Some(bits) = candidate {
+            let changed = narrow(bits, self.round()) != value;
+            record_impact(|i| {
+                i.stores += 1;
+                i.store_diff += u64::from(changed);
+            });
+        }
+        Ok(value)
+    }
+
+    #[inline]
+    fn store32_native(&mut self, pop: bool) -> Result<u32> {
         self.wait()?;
         let bits=self.top_bits()?;
         // Both signed zeros narrow exactly, including under directed rounding.
@@ -798,6 +1139,42 @@ impl X87State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_exact_products_against_extended_precision() {
+        let values = [0x00800000u32, 0x3f800001, 0xbf7fffff, 0x7f7fffff, 0x80800000];
+        for a in values {
+            for b in values {
+                let left = Slot::memory32(a).bits;
+                let right = Slot::memory32(b).bits;
+                let expected = rbo_numeric_x87::binary80(left, right, 0x037f, Binary::Multiply).unwrap();
+                assert_eq!(exact_product(left, right, 0x037f), Some(expected.0));
+                assert_eq!(expected.1 & 0x23f, 0);
+                assert_eq!(exact_product(left | 1, right, 0x037f), None);
+                assert_eq!(exact_product(left, right, 0x007f), None);
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_exposes_a_difference_hidden_by_single_precision() {
+        std::thread::spawn(|| {
+            F64_COMPARE.set(true);
+            let mut f = X87State::default();
+            let delta = 2.0_f64.powi(-54);
+            f.fld64(1.0_f64.to_bits()).unwrap();
+            f.binary64(delta.to_bits(), Binary::Add).unwrap();
+            assert_eq!(f.fst32().unwrap(), 1.0_f32.to_bits());
+            assert_eq!(IMPACT.get().store_diff, 0);
+            f.binary64(1.0_f64.to_bits(), Binary::Subtract).unwrap();
+            assert_eq!(f.fstp32().unwrap(), (delta as f32).to_bits());
+            let impact = IMPACT.get();
+            assert_eq!(impact.propagated, 1);
+            assert_eq!(impact.chain_f32_diff, 1);
+            assert_eq!(impact.store_diff, 1);
+        }).join().unwrap();
+    }
+
     #[test]
     fn zero_stores_match_general_conversion() {
         for sign in [0, 0x80000000u32] {
@@ -967,7 +1344,7 @@ mod tests {
         let mut stack=Stack::default();let mut model=Vec::new();let mut seed=0x12345678u32;
         for _ in 0..20000{
             seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            if seed&1==0&&model.len()<8{let v=Slot{bits:seed as u128,integer:Some(seed as i32)};stack.push(v);model.push(v);}
+            if seed&1==0&&model.len()<8{let v=Slot{bits:seed as u128,integer:Some(seed as i32),shadow:f64::NAN};stack.push(v);model.push(v);}
             else{assert_eq!(stack.pop().map(|v|(v.bits,v.integer)),model.pop().map(|v|(v.bits,v.integer)));}
             if model.len()>1{let last=model.len()-1;stack.swap(0,last);model.swap(0,last);}
             assert_eq!(stack.len(),model.len());
@@ -1007,7 +1384,7 @@ mod tests {
         for e in[0u128,1,16256,16257,16258,16383,16509,16510,16511,32766]{for sign in[0,1u128<<79]{for sig in[1u64<<63,(1u64<<63)+(1u64<<39)-1,(1u64<<63)+(1u64<<39),(1u64<<63)+(3u64<<39),(1u64<<63)+(1u64<<40),u64::MAX]{values.push(sign|(e<<64)|sig as u128);}}}
         for _ in 0..5000{seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);let exponent=16255+(seed%260);values.push(((seed as u128&1)<<79)|((exponent as u128)<<64)|(seed as u128)|(1u128<<63));}
         for pc in[0x007fu16,0x027f,0x037f]{for rc in[0u16,0x400,0x800,0xc00]{for masked in[false,true]{for pop in[false,true]{for &bits in &values{
-            let mut f=X87State::default();f.control=(pc|rc)&if masked{u16::MAX}else{!0x20};f.status=0x3a00;f.stack.push(Slot{bits,integer:None});let mut reference=f.clone();
+            let mut f=X87State::default();f.control=(pc|rc)&if masked{u16::MAX}else{!0x20};f.status=0x3a00;f.stack.push(Slot{bits,integer:None,shadow:f64::NAN});let mut reference=f.clone();
             let a=f.store32(pop);let b=reference.store32_general(pop);assert_eq!(a,b,"bits{bits:020x} cw{:04x} pop{pop}",f.control);
             assert_eq!((f.status,f.control,f.len()),(reference.status,reference.control,reference.len()));
             assert_eq!(f.stack.iter().map(|v|(v.bits,v.integer)).collect::<Vec<_>>(),reference.stack.iter().map(|v|(v.bits,v.integer)).collect::<Vec<_>>());
@@ -1085,7 +1462,7 @@ mod truncate_tests {
                         let bits = sign << 79 | (exponent as u128) << 64 | sig as u128;
                         let mut actual = X87State::default();
                         actual.fild32(17).unwrap();
-                        actual.stack.push(Slot { bits, integer: None });
+                        actual.stack.push(Slot { bits, integer: None, shadow: f64::NAN });
                         actual.control = control;
                         actual.status = 0x4700 | (i & 1) * 32;
                         let mut reference = actual.clone();

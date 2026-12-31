@@ -738,6 +738,14 @@ $start.Add_Click({try{
   & $openUpdateOrBuilder
   return
  }
+ # The Play click may precede the next 500 ms process-cleanup tick.
+ foreach($finishedGame in @($script:gameProcesses.ToArray())){
+  if($finishedGame.HasExited){
+   [void]$script:gameProcesses.Remove($finishedGame)
+   $finishedGame.Dispose()
+  }
+ }
+ $script:process=if($script:gameProcesses.Count){$script:gameProcesses[0]}else{$null}
  $secondary=$script:gameProcesses.Count -gt 0
  $api = $apiNames[$graphicsApi.SelectedIndex]
  $systemFolder = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
@@ -804,7 +812,13 @@ $start.Add_Click({try{
  $gameSettings=Join-Path (Get-PlayStore) 'settings.json'
  $runnerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$runner+'"'),'-SettingsFile',('"'+$gameSettings+'"'))
  if($secondary){$runnerArgs+='-SecondarySession'}
- $script:process=Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $runnerArgs -WindowStyle Hidden -PassThru
+ if(!$portable -and !$installedGame.root){$runnerArgs+='-EnablePoringDebug'}
+ $runnerStart=[Diagnostics.ProcessStartInfo]::new()
+ $runnerStart.FileName=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+ $runnerStart.Arguments=$runnerArgs -join ' '
+ $runnerStart.UseShellExecute=$false
+ $runnerStart.CreateNoWindow=$true
+ $script:process=[Diagnostics.Process]::Start($runnerStart)
  $script:gameProcesses.Add($script:process)
  $start.Text='Play';$start.Enabled=$true;$save.Enabled=$false;$manage.Enabled=$false
  $status.Text="$($script:gameProcesses.Count) game instance(s) running. Additional instances use isolated test saves."

@@ -1,10 +1,17 @@
 # Stable launcher runner; current-build.json selects the runtime, no new launcher EXE needed.
-param([Parameter(Mandatory=$true)][string]$SettingsFile,[switch]$SecondarySession)
+param([Parameter(Mandatory=$true)][string]$SettingsFile,[switch]$SecondarySession,[switch]$EnablePoringDebug)
 $ErrorActionPreference='Stop'
 $startupClock=[Diagnostics.Stopwatch]::StartNew()
 $enableLogs=$true
 . (Join-Path $PSScriptRoot 'session_process.ps1')
 $root=Split-Path -Parent $PSScriptRoot
+# The local runner is distinct from the runner shipped with portable packages.
+# Detect the development checkout here so an already-open launcher also works.
+$localDevelopment = (Test-Path -LiteralPath (Join-Path $root 'Cargo.toml') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $root 'crates/rbo-runtime/src/machine.rs') -PathType Leaf) -and
+    !(Test-Path -LiteralPath (Join-Path $root 'portable-package.json') -PathType Leaf)
+$poringDebugEnabled = $localDevelopment
+
 trap {
  $folder=Join-Path $root 'out/launcher'
  New-Item -ItemType Directory -Path $folder -Force | Out-Null
@@ -23,6 +30,8 @@ $build=Join-Path $root $selection.build
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $env:RBO_GAME_LANGUAGE=if($settings.game_language -ceq 'english-wip'){'english-wip'}else{'original'}
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Logs debe ser verdadero o falso.'};$enableLogs=$settings.enable_logs}
+$runnerFpuEnabled=$env:RBO_FPU_F64 -ceq '1'
+if($runnerFpuEnabled -or $env:RBO_FPU_HYBRID -in @('1','verify') -or $env:RBO_HYBRID_REPLAY -eq '1'){$enableLogs=$true}
 $api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11','opengl')){throw 'API no compatible.'};$env:RBO_RENDER_API=$api
 $env:RBO_GPU_PREFERENCE=if($settings.gpu_preference -cin @('integrated','dedicated') -or
  $settings.gpu_preference -match '^[0-9a-f]{4}:[0-9a-f]{4}$'){$settings.gpu_preference}else{'automatic'}
@@ -156,12 +165,13 @@ $runSettings=Join-Path $config 'launcher-settings.json'
     if ($enableLogs -and $api -eq 'vulkan' -and !$env:RBO_PROFILE_GPU) {
         $env:RBO_PROFILE_GPU = '1'
     }
+    $env:RBO_DEV_PORING_DEBUG = if ($poringDebugEnabled) { '1' } else { '0' }
     $env:RBO_FRAME_DIAGNOSTICS = if ($enableLogs) { '1' } else { '0' }
     $env:RBO_INPUT_DIAGNOSTICS = if ($enableLogs) { '1' } else { '0' }
     $env:RBO_PRIVATE_DIAGNOSTICS = '0'
     $env:RBO_PRODUCT_VERSION = $coreVersion
     if($enableLogs){
-        @{runner_before_profiles_ms=$beforePrep;ranking_and_display_ms=($afterRanking-$beforePrep);remaining_profile_wait_ms=($afterPrep-$afterRanking);runner_to_launch_ms=$startupClock.ElapsedMilliseconds;opening_check=$openingCheck} |
+        @{runner_fpu_f64=$runnerFpuEnabled;runner_before_profiles_ms=$beforePrep;ranking_and_display_ms=($afterRanking-$beforePrep);remaining_profile_wait_ms=($afterPrep-$afterRanking);runner_to_launch_ms=$startupClock.ElapsedMilliseconds;opening_check=$openingCheck} |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'startup-timing.json') -Encoding UTF8
     }
     $process=Invoke-RboSession -Executable $exe -Arguments $arguments -WorkingDirectory $root -Logging $enableLogs -StandardOutput (Join-Path $run 'native.json') -StandardError (Join-Path $run 'native-errors.log') -ContextArgs @($settings,$hash,$api,$false,$coreVersion) -SessionScript (Join-Path $PSScriptRoot 'session_process.ps1') -RunDirectory $run
@@ -170,6 +180,14 @@ $runSettings=Join-Path $config 'launcher-settings.json'
         if($process.ExitCode -eq 0){
             Save-RboRankingProfile $rankingProfile (Join-Path $config 'TARanking.sav')
         }
+    }
+    if($enableLogs){
+        $nativeLog=Join-Path $run 'native-errors.log'
+        $gameFpu='unknown'
+        $cooperative=Select-String -LiteralPath $nativeLog -Pattern 'RBO_X87_COOPERATIVE .*fpu_f64=(true|false)' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if($cooperative){$gameFpu=$cooperative.Matches[0].Groups[1].Value}
+        $trace="RBO_FPU_HANDOFF runner=$($runnerFpuEnabled.ToString().ToLowerInvariant()) game=$gameFpu"
+        Add-Content -LiteralPath $nativeLog -Value $trace -Encoding UTF8 -ErrorAction Continue
     }
     # Own measurements only; retain the game's actual exit code even if a
     # diagnostic summary cannot be written. No change to settings or game state.

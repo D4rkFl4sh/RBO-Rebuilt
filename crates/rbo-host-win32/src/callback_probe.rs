@@ -34,6 +34,8 @@ mod ddraw_session;
 mod online_diagnostics;
 #[path = "dinput_session.rs"]
 mod dinput_session;
+#[path = "poring_debug.rs"]
+mod poring_debug;
 #[path = "dsound_session.rs"]
 mod dsound_session;
 pub(crate) use dsound_session::ThreadAudioHost;
@@ -960,7 +962,11 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 };
                 if playing {
                     let now = std::time::Instant::now();
-                    if deferred_yields < 3 && last_gameplay_yield.is_some_and(|last| now.duration_since(last) < std::time::Duration::from_micros(100)) {
+                    let recovering = session.machine.borrow().recovering_offline_ticks();
+                    let (limit, interval) = if recovering { (7, 300) } else { (3, 100) };
+                    if deferred_yields < limit && last_gameplay_yield.is_some_and(|last|
+                        now.duration_since(last) < std::time::Duration::from_micros(interval))
+                    {
                         deferred_yields += 1;
                         continue;
                     }
@@ -994,6 +1000,12 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     }
                     let id = m.regs[0];
                     load_scene = Some(id);
+                    if id == 0 {
+                        ddraw_session::warm_graphics();
+                        if matches!(crate::gameplay_metrics::location(&m.memory), Some((1, _))) {
+                            session.host.borrow().warm_stage_one();
+                        }
+                    }
                     execution = std::time::Duration::ZERO;
                     yielding = std::time::Duration::ZERO;
                     yields = 0;
@@ -1031,6 +1043,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                         else { "scene" };
                     (phase, session.machine.borrow().pc, std::time::Instant::now())
                 });
+                let mut poring_menu = None;
                 let call_id = session.next_call.get();
                 session.next_call.set(
                     call_id
@@ -1362,7 +1375,11 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                                 if native.hwnd.is_null() && native.message == WM_QUIT {
                                     (0, native.wParam as u32, native.lParam as u32)
                                 } else if own == Some(native.hwnd) {
-                                    if session.manual_menu && host_system_notification(native.message) {
+                                    if session.manual_menu && (native_menu_payload(native.message)
+                                        || poring_debug::key_menu(native.message, native.wParam, native.lParam)) {
+                                        // Dispatch retains the native MSG. Neither parameter belongs in guest memory.
+                                        (0x10004, 0, 0)
+                                    } else if session.manual_menu && host_system_notification(native.message) {
                                         // The guest pump forwards this MSG unchanged. Dispatch
                                         // uses the captured native MSG, including its LPARAM.
                                         let w = u32::try_from(native.wParam)
@@ -1434,6 +1451,13 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                             match &pending.request {
                                 Request::TranslateMessage { .. } => {
                                     TranslateMessage(&native) as isize
+                                }
+                                _ if outer_game && poring_debug::shortcut(session, &native) => {
+                                    if matches!(native.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+                                        && native.lParam & (1 << 30) == 0 {
+                                        poring_menu = Some(native.hwnd);
+                                    }
+                                    0
                                 }
                                 _ => DispatchMessageA(&native),
                             }
@@ -1723,6 +1747,7 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                 if let Some(error) = session.failure.borrow().as_ref() {
                     return Err(error.clone());
                 }
+                let poll_poring = outer_game && matches!(&pending.request, Request::PeekMessage { .. });
                 record_host_reply(session,call_id,&pending.request,&reply);
                 session
                     .machine
@@ -1730,6 +1755,10 @@ fn drive(session: &Session, stop: u32) -> Result<()> {
                     .map_err(|_| "Guest borrowed during service completion")?
                     .complete_service(pending, reply)?;
                 if let Some(p) = phase { p.finish(); }
+                if let Some(hwnd) = poring_menu {
+                    poring_debug::open(session, hwnd)?;
+                }
+                if poll_poring { poring_debug::refill(session)?; }
                 if let Some((phase, pc, started)) = audio_call {
                     let elapsed = started.elapsed();
                     let (calls, total, peak) = audio_services.timings.entry((phase, pc)).or_default();
@@ -1798,11 +1827,22 @@ fn native_show_command(msg: u32, w: WPARAM) -> bool {
 #[test]
 fn modal_idle_notification_stays_in_the_native_window() {
     assert!(host_system_notification(WM_ENTERIDLE));
+    for msg in 0x0090..=0x0095 {
+        assert!(host_system_notification(msg));
+    }
+    assert!(!host_system_notification(WM_NCHITTEST));
+    assert!(!host_system_notification(WM_CLOSE));
     assert!(!host_system_notification(WM_KEYDOWN));
 }
 
+// Windows UAH menu notifications carry native pointers (notably 0093).
+// They can arrive during popup destruction, after TrackPopupMenu returns.
+fn native_menu_payload(message: u32) -> bool {
+    matches!(message, 0x0090..=0x0095)
+}
+
 fn host_system_notification(message: u32) -> bool {
-    matches!(message, WM_POWERBROADCAST | WM_DPICHANGED | WM_ENTERIDLE)
+    native_menu_payload(message) || matches!(message, WM_POWERBROADCAST | WM_DPICHANGED | WM_ENTERIDLE)
 }
 
 const TOGGLE_BORDERLESS: u32 = WM_APP + 0x52;
@@ -1875,6 +1915,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         // SAFETY: OS supplies the live native arguments. Probe setup/cleanup is host-only.
         return unsafe { DefWindowProcA(hwnd, msg, w, l) };
     };
+    // F10 can generate a native system command even with the debug menu disabled.
+    if session.manual_menu && poring_debug::key_menu(msg, w, l) {
+        return 0;
+    }
+    if poring_debug::menu_notification(msg) {
+        return unsafe { DefWindowProcA(hwnd, msg, w, l) };
+    }
     if session.manual_menu && alt_enter(msg, w, l) {
         if msg == WM_SYSKEYDOWN && l & (1 << 30) == 0 {
             unsafe { PostMessageW(hwnd, TOGGLE_BORDERLESS, 0, 0); }
@@ -2692,6 +2739,10 @@ fn run_application_core(
     session.objects.borrow_mut().graphics.probe_fault = graphics_fault::take();
     let mut composition = None;
     let diagnostics = session.manual_menu.then(rbo_diagnostics::SessionLog::start);
+    if session.manual_menu {
+        let slots = session.machine.borrow().enemy_slot_count;
+        eprintln!("RBO_PORING_CONFIG enabled={} slots={slots}", slots == Machine::DEBUG_ENEMY_SLOTS);
+    }
     if session.manual_menu {session.machine.borrow_mut().enable_live_diagnostics();session.objects.borrow_mut().metrics.enable();eprintln!("RBO_DIAGNOSTIC live_trace=64_metadata_records full_reply_copies=disabled");}
     let result = drive(&session, stop).and_then(|()| {
         preview_startup(&session, stop)?;

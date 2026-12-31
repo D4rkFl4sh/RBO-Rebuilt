@@ -108,6 +108,7 @@ fn compatible_draws(a: &Command, b: &Command) -> bool {
 
 pub struct Renderer {
     geometry: Vec<Option<crate::frontend::Geometry<VertexBytes>>>,
+    geometry_slots: [u16; 1024],
     presentation: crate::presentation::Presentation,
     scene: Option<u32>,
     camera: [f32; 2],
@@ -150,7 +151,7 @@ impl Metrics {
     }
 }
 impl Renderer {
-    crate::frontend::impl_frontend!();
+    crate::frontend::impl_frontend!(|_: &Self| false);
 
     pub fn new() -> Result<Self> {
         Self::with_gpu_preference(crate::modern::GpuPreference::Automatic)
@@ -169,6 +170,7 @@ impl Renderer {
         Ok(Self {
             presentation: Default::default(),
             geometry: Vec::new(),
+            geometry_slots: [0; 1024],
             scene: None,
             camera: [0.; 2],
             resampled_copies: 0,

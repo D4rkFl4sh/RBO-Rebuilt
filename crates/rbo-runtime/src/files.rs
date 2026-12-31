@@ -27,7 +27,17 @@ pub const BASE_STAGE_SCRIPT_RESOURCES:[&str;9]=[
 ];
 
 
+// Best-effort OS cache warming only. Guest reads always use their own live handle.
+struct StageWarm {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for StageWarm {
+    fn drop(&mut self) { self.stop.store(true, std::sync::atomic::Ordering::Relaxed); }
+}
+
 pub struct ReadOnlyFiles {
+    warm: Option<StageWarm>,
     root: PathBuf,
     packed_only: std::collections::BTreeSet<String>,
     original_language_assets: bool,
@@ -117,8 +127,10 @@ impl ReadOnlyFiles {
         if !root.is_dir() {
             return Err("Source data root must be a directory".into());
         }
+        prefetch::prepare_worker();
         Ok(Self {
             root,
+            warm: None,
             packed_only: Default::default(),
             original_language_assets: false,
             files: BTreeMap::new(),
@@ -129,10 +141,45 @@ impl ReadOnlyFiles {
             missing_assets:BTreeMap::new(),
         })
     }
+    pub fn warm_stage_one(&mut self) {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        if self.rollback_files.is_some() || std::env::var("RBO_STAGE_WARM").as_deref() == Ok("0")
+            || self.warm.as_ref().is_some_and(|w| w.thread.as_ref().is_some_and(|t| !t.is_finished())) { return; }
+        let Ok(path) = self.resolve("Data/BG01.PAC") else { return };
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = stop.clone();
+        let thread = std::thread::Builder::new().name("rbo-stage-warm".into()).spawn(move || {
+            if cancel.load(Ordering::Relaxed) { return; }
+            let Ok(mut file) = std::fs::File::open(path) else { return };
+            let start = std::time::Instant::now();
+            let mut scratch = vec![0u8; 256 * 1024];
+            let mut total = 0;
+            while total < 96 * 1024 * 1024 && !cancel.load(Ordering::Relaxed) {
+                match file.read(&mut scratch) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => total += n,
+                }
+            }
+            drop(file);
+            rbo_diagnostics::line(format_args!("RBO_STAGE_WARM stage=1 bytes={total} elapsed_us={}",start.elapsed().as_micros()));
+        });
+        self.warm = thread.ok().map(|thread| StageWarm { stop, thread: Some(thread) });
+    }
     fn relative_key(relative:&str)->Result<String>{
         if relative.starts_with(['\\','/'])||relative.contains([':', '\0']){return Err("Absolute/invalid source path forbidden".into());}
-        let mut parts=Vec::new();for part in relative.split(['\\','/']){match part{""|"."=>{},".."=>return Err("Parent traversal forbidden".into()),part=>parts.push(part.to_ascii_lowercase())}}
-        Ok(parts.join("/"))
+        let mut key = String::with_capacity(relative.len());
+        for part in relative.split(['\\','/']) {
+            match part {
+                "" | "." => continue,
+                ".." => return Err("Parent traversal forbidden".into()),
+                _ => {
+                    if !key.is_empty() { key.push('/'); }
+                    key.push_str(part);
+                }
+            }
+        }
+        key.make_ascii_lowercase();
+        Ok(key)
     }
     /// Explicit resource selection: report only this loose file as absent so
     /// the unchanged source resolver searches its registered original archives.
@@ -146,6 +193,9 @@ impl ReadOnlyFiles {
         self.original_language_assets = enabled;
     }
     fn resolve(&self, relative: &str) -> std::result::Result<PathBuf, ResolveError> {
+        self.resolve_open(relative, false)
+    }
+    fn resolve_open(&self, relative: &str, native_file_only: bool) -> std::result::Result<PathBuf, ResolveError> {
         if relative.starts_with(['\\', '/']) || relative.contains([':', '\0']) {
             return Err(ResolveError::Policy(
                 "Absolute/invalid source path forbidden".into(),
@@ -163,7 +213,12 @@ impl ReadOnlyFiles {
         if !canonical.starts_with(&self.root) {
             return Err(ResolveError::Policy("Source path escapes root".into()));
         }
-        if !canonical.is_file() {
+        // Windows OPEN_EXISTING without FILE_FLAG_BACKUP_SEMANTICS already
+        // rejects directories. Only use this shortcut for normal PAC handles
+        // after canonical containment, never during checkpoint restoration.
+        if !(cfg!(windows) && native_file_only &&
+             canonical.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pac")))
+             && !canonical.is_file() {
             return Err(ResolveError::NotFile);
         }
         Ok(canonical)
@@ -292,7 +347,8 @@ impl Host for ReadOnlyFiles {
                 let requested = self.rollback_files.as_ref().map(|_| path.clone());
                 #[cfg(feature = "online-experiment")]
                 let open_path=path.clone();
-                let path = match self.resolve(path) {
+                let before = std::time::Instant::now();
+                let path = match self.resolve_open(path, self.rollback_files.is_none() && key.ends_with(".pac")) {
                     Ok(p) => p,
                     Err(ResolveError::Policy(error)) => return Err(error),
                     Err(ResolveError::Io(error)) => {
@@ -314,7 +370,21 @@ impl Host for ReadOnlyFiles {
                 }
                 let packed = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pac"));
                 let image = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("img"));
-                match options.open(path) {
+                let resolved = std::time::Instant::now();
+                let mut opened = options.open(&path);
+                // Cancel speculation on native demand. Only retry a sharing violation
+                // after our own reader has closed, preserving the requested share mask.
+                if key == "data/bg01.pac" {
+                    if let Some(mut warm) = self.warm.take() {
+                        warm.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        if opened.as_ref().err().and_then(|e| e.raw_os_error()) == Some(32) {
+                            if let Some(handle) = warm.thread.take() { let _ = handle.join(); }
+                            opened = options.open(&path);
+                        }
+                    }
+                }
+                let native = std::time::Instant::now();
+                match opened {
                     Ok(file) => {
                         let identity = requested.map(|path| ResourceIdentity::new(path, *share, *flags, &file)).transpose()?;
                         let token = self.next;
@@ -326,7 +396,12 @@ impl Host for ReadOnlyFiles {
                             && *share == 7 && *flags & 0x0400_0000 == 0 {
                             ResourceFile::new_image(file)
                         } else if packed && self.rollback_files.is_none() {
-                            ResourceFile::new_archive(file)
+                            let mut archive = ResourceFile::new_archive(file);
+                            // Skip unbuffered or overlapped handles and mutable shares.
+                            if *flags & 0x6000_0000 == 0 && *share & 2 == 0 {
+                                archive.warm_header();
+                            }
+                            archive
                         } else {
                             ResourceFile::new(file)
                         };
@@ -335,6 +410,11 @@ impl Host for ReadOnlyFiles {
                         self.open_paths.insert(token,(open_path,*share,*flags));
                         if let (Some(identities), Some(identity)) = (&mut self.rollback_files, identity) {
                             identities.insert(token, identity);
+                        }
+                        if before.elapsed().as_micros() >= 500 {
+                            rbo_diagnostics::line(format_args!("RBO_FILE_OPEN handle={token:08x} bg01={} share={share} flags={flags:x} resolve_us={} open_us={} setup_us={}",
+                                key == "data/bg01.pac", resolved.duration_since(before).as_micros(),
+                                native.duration_since(resolved).as_micros(),native.elapsed().as_micros()));
                         }
                         Ok(Reply::value(token))
                     }
@@ -367,11 +447,12 @@ impl Host for ReadOnlyFiles {
                 let started = (*count >= 4096 || kind.starts_with("archive") || kind == "image_pending")
                     .then(std::time::Instant::now);
                 let mut bytes = vec![0; *count as usize];
+                let allocated = started.map(|t| t.elapsed().as_micros());
                 let result = file.read(&mut bytes);
                 if let Some(t) = started {
                     let us = t.elapsed().as_micros();
                     if us >= 1500 {
-                        rbo_diagnostics::line(format_args!("RBO_FILE_READ handle={handle:08x} kind={kind} requested={count} actual={} total_us={us}",result.as_ref().copied().unwrap_or(0)));
+                        rbo_diagnostics::line(format_args!("RBO_FILE_READ handle={handle:08x} kind={kind} requested={count} actual={} total_us={us} alloc_us={}",result.as_ref().copied().unwrap_or(0),allocated.unwrap_or(0)));
                     }
                 }
                 match result {
@@ -447,8 +528,9 @@ impl Host for ReadOnlyFiles {
                 let file = self.files.remove(handle);
                 let kind = file.as_ref().map_or("invalid", ResourceFile::close_kind);
                 let closed = file.is_some();
-                drop(file);
-                let native = start.elapsed();
+                let close_start = std::time::Instant::now();
+                if let Some(file) = file { file.release(); }
+                let closed_at = std::time::Instant::now();
                 let reply = if closed {
                     if let Some(identities) = &mut self.rollback_files { identities.remove(handle); }
                     #[cfg(feature = "online-experiment")]
@@ -460,8 +542,11 @@ impl Host for ReadOnlyFiles {
                 let total = start.elapsed();
                 if total >= std::time::Duration::from_millis(2) {
                     rbo_diagnostics::line(format_args!(
-                        "RBO_FILE_CLOSE handle={handle:08x} kind={kind} native_us={} cleanup_us={} total_us={}",
-                        native.as_micros(), total.saturating_sub(native).as_micros(), total.as_micros()));
+                        "RBO_FILE_CLOSE handle={handle:08x} kind={kind} lookup_us={} native_us={} cleanup_us={} total_us={}",
+                        close_start.duration_since(start).as_micros(),
+                        closed_at.duration_since(close_start).as_micros(),
+                        total.saturating_sub(closed_at.duration_since(start)).as_micros(),
+                        total.as_micros()));
                 }
                 Ok(reply)
             }

@@ -20,6 +20,7 @@ pub(super) struct FixedStep {
     credit: u64,
     replay_deadline: Option<std::time::Instant>,
     burst: u64,
+    burst_start: u64,
     update: bool,
     draw: bool,
     peak: u64,
@@ -80,6 +81,9 @@ impl FixedStep {
             self.recovered += u64::from(had_debt);
             self.steps += 1;
             self.credit -= frequency;
+            if self.burst == 0 {
+                self.burst_start = now;
+            }
             self.burst += 1;
             if self.credit >= frequency {
                 self.peak = self.peak.max(self.pending());
@@ -89,7 +93,10 @@ impl FixedStep {
         // backlog or when the source clock is frozen. Avoid render starvation.
         // Bound work between presentations, not the number of owed gameplay ticks.
         let present_due = if gameplay {
+            // On slow machines, give the renderer a turn after 100 ms of
+            // sustained recovery. All outstanding credit carries forward.
             self.burst >= GAMEPLAY_BURST
+                || (self.burst >= 12 && now.saturating_sub(self.burst_start) >= frequency / 10)
         } else {
             self.burst >= MAX_STEPS || (self.burst >= 2 && elapsed >= frequency)
         };
@@ -251,6 +258,13 @@ impl Machine {
             self.fixed_step.report(reason);
             self.fixed_step = FixedStep::default();
         }
+    }
+
+    /// Only offline gameplay can coalesce host handoffs while paying tick debt.
+    pub fn recovering_offline_ticks(&self) -> bool {
+        self.source_tick.is_none() && self.fixed_step.scene == 0
+            && self.fixed_step.frequency != 0
+            && self.fixed_step.credit >= self.fixed_step.frequency
     }
 
     /// Time available to replay a finished offline scene before the next update.
@@ -430,6 +444,18 @@ mod tests {
                 assert!(!s.update && !s.draw);
             }
         }
+    }
+
+    #[test]
+    fn slow_recovery_preserves_tick_credit() {
+        let mut clock = FixedStep::default();
+        clock.poll(0, 12000);
+        for i in 0..12 {
+            clock.poll(4000 + i * 120, 12000);
+            assert_eq!(clock.draw, i == 11);
+        }
+        assert_eq!(clock.steps * 12000 + clock.credit, 5320 * HZ);
+        assert_eq!(clock.discarded, 0);
     }
 
     #[test]

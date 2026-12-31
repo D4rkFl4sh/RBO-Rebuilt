@@ -1169,6 +1169,24 @@ impl Memory {
     /// A checked destination held for one uninterrupted calculation. The
     /// borrow prevents region, quarantine or permission changes before commit.
     #[inline]
+    pub(crate) fn stack_frame<const N: usize>(&mut self, start: u32, saved: usize, args: u32)
+        -> Option<(&mut [u8], [u32; N])>
+    {
+        let offset = args.checked_sub(start)? as usize;
+        if offset < saved { return None; }
+        let (i, o) = self.locate(start, offset.checked_add(4 * N)?).ok()?;
+        if self.regions[i].permission != Permission::ReadWrite { return None; }
+        self.invalidate_texture_write(start);
+        let region = &mut self.regions[i];
+        let values = std::array::from_fn(|j| {
+            let pos = o + offset + 4 * j;
+            u32::from_le_bytes(region.bytes[pos..pos+4].try_into().unwrap())
+        });
+        region.mark_snapshot_dirty(o, saved);
+        Some((&mut region.bytes[o..o+saved], values))
+    }
+
+    #[inline]
     pub(crate) fn writable_bytes(&mut self, address: u32, size: usize) -> Result<&mut [u8]> {
         let (i, o) = self.locate(address, size)?;
         if self.regions[i].permission != Permission::ReadWrite {
@@ -1233,13 +1251,27 @@ impl Memory {
     #[inline]
     pub(crate) fn page_word((base, bytes): (u32, &[u8]), address: u32) -> Option<u32> {
         let offset = address.checked_sub(base)? as usize;
-        Some(u32::from_le_bytes(bytes.get(offset..)?.get(..4)?.try_into().ok()?))
+        Some(u32::from_le_bytes(bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?))
+    }
+
+    #[inline]
+    pub(crate) fn page_triple(&self, a: u32, b: u32, c: u32) -> Option<[u32; 3]> {
+        if ((a ^ b) | (a ^ c)) >= 0x10000 { return None; }
+        let page = self.clean_page(a)?;
+        Some([Self::page_word(page, a)?, Self::page_word(page, b)?, Self::page_word(page, c)?])
     }
 
     #[inline]
     pub(crate) fn page_pair(&self, a:u32, b:u32) -> Option<(u32,u32)> {
         if (a ^ b) >= 0x10000 { return None; }
         let page = self.clean_page(a)?;
+        if a.abs_diff(b) == 4 {
+            let start = a.min(b).checked_sub(page.0)? as usize;
+            let pair = page.1.get(start..start+8)?;
+            let lo = u32::from_le_bytes(pair[..4].try_into().ok()?);
+            let hi = u32::from_le_bytes(pair[4..].try_into().ok()?);
+            return Some(if a < b { (lo, hi) } else { (hi, lo) });
+        }
         Some((Self::page_word(page,a)?, Self::page_word(page,b)?))
     }
 
@@ -1259,6 +1291,27 @@ impl Memory {
     }
     #[inline]
     pub fn write32(&mut self, a: u32, v: u32) -> Result<()> {
+        // Same single-page contract as read_scalar. Retain both write barriers.
+        let page = (a >> 16) as usize;
+        if a & 0xffff <= 0xfffc
+            && (self.released.is_empty() || self.released_pages.get(page) == Some(&0))
+        {
+            if let Some(&index) = self.page_regions.get(page) {
+                let i = index as usize;
+                if let Some(region) = self.regions.get(i) {
+                    let offset = a.wrapping_sub(region.base) as usize;
+                    if region.permission == Permission::ReadWrite && a >= region.base
+                        && offset <= region.bytes.len() && region.bytes.len() - offset >= 4
+                    {
+                        self.invalidate_texture_write(a);
+                        let region = &mut self.regions[i];
+                        region.mark_snapshot_dirty(offset, 4);
+                        region.bytes[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
+                        return Ok(());
+                    }
+                }
+            }
+        }
         self.write(a, &v.to_le_bytes())
     }
     pub fn c_string(&self, a: u32, limit: usize) -> Result<Vec<u8>> {

@@ -18,7 +18,8 @@ fn index_bounds(routes: &[(u32, usize)]) -> Option<(u32, u64)> {
 
 pub(super) fn uses_local_flow(start: u32) -> bool {
     matches!(start,
-        0x446740 | 0x43af10 | 0x447720 | 0x426d90 | 0x428aa0 | 0x4470e0
+        0x427020 | 0x43e730 | 0x43fd50 | 0x442230 | 0x43fb10 | 0x43f830
+        | 0x446740 | 0x43af10 | 0x447720 | 0x426d90 | 0x428aa0 | 0x4470e0
         | 0x445e10 | 0x4460e0 | 0x446000 | 0x427b60 | 0x43be90 | 0x44ace0
         | 0x410890 | 0x40f7a0 | 0x427b00
         | 0x412c30 | 0x449080 | 0x426a20 | 0x40f6c0 | 0x4457a0 | 0x446c20
@@ -29,10 +30,41 @@ pub(super) fn uses_local_flow(start: u32) -> bool {
         | 0x436010 | 0x428190 | 0x428210 | 0x428270 | 0x428350
         | 0x428480 | 0x428530 | 0x4285c0 | 0x428600
         | 0x4466a0 | 0x445d40 | 0x446fe0 | 0x440a90 | 0x445c20
+        | 0x427d50 | 0x40fc00 | 0x411a58 | 0x426a50
         | 0x411490 | 0x448a90 | 0x4121f0 | 0x40fa00 | 0x411070 | 0x43ced0 | 0x427960
         | 0x436420 | 0x4362c0 | 0x40fad0 | 0x440550 | 0x464c70
         | 0x445a50 | 0x40d490 | 0x428680 | 0x428710 | 0x428780
         | 0x4287f0 | 0x428850 | 0x4288e0 | 0x428940 | 0x428960 | 0x4289e0 | 0x428a70)
+}
+
+fn direct_entry(pc: u32) -> bool {
+    matches!(pc, 0x446740 | 0x445ed0 | 0x446000 | 0x4460e0 | 0x4483e0 | 0x4448d0)
+}
+
+// Resolve every static edge before emitting the structured routine. Partial
+// module selections keep the resumable dispatcher.
+fn draw_source(group: usize, routes: &[(u32, usize)], functions: &[super::Function]) -> Option<String> {
+    let template = include_str!("draw_447720.rs");
+    let mut code = template.replace("GROUP", &format!("group_{group}"));
+    for token in template.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        if let Some(hex) = token.strip_prefix("b_") {
+            let pc = u32::from_str_radix(hex, 16).ok()?;
+            if !routes.contains(&(pc, group)) { return None; }
+        }
+        if let Some(hex) = token.strip_prefix("child_") {
+            let target = u32::from_str_radix(hex, 16).ok()?;
+            let &(_, owner) = routes.iter().find(|&&(pc, _)| pc == target)?;
+            let handler = if functions[owner].start == target && direct_entry(target) {
+                format!("enter_{owner}")
+            } else if uses_local_flow(functions[owner].start) {
+                format!("local_{owner}")
+            } else {
+                format!("group_{owner}::b_{target:08x}")
+            };
+            code = code.replace(token, &handler);
+        }
+    }
+    Some(code)
 }
 
 /// Routes have unique PCs, checked by the caller while generating block bodies.
@@ -45,12 +77,45 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
             continue;
         }
         local[group] = true;
+        let structured = function.start == 0x447720 && draw_source(group, routes, functions)
+            .map(|code| source.push_str(&code)).is_some();
         writeln!(source, "fn local_{group}(m: &mut Machine) -> Result<Flow> {{").unwrap();
+        if function.start == 0x447720 {
+            writeln!(source, "rbo_runtime::x87::compare_f64_scope(m.fpu.control, || body_{group}(m))\n}}").unwrap();
+            writeln!(source, "fn body_{group}(m: &mut Machine) -> Result<Flow> {{").unwrap();
+        }
+        if structured {
+            source.push_str("if m.pc == 0x447720 {
+    static DRAW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *DRAW.get_or_init(|| std::env::var(\"RBO_STRUCTURED_DRAW\").as_deref() == Ok(\"1\")) {
+        return draw_447720(m);
+    }
+}\n");
+        }
+        // Direct hot calls already paid for entry in link_call. Share the
+        // continuation with arbitrary resumes, without cloning the loop.
+        let split = direct_entry(function.start) && routes.contains(&(function.start, group));
+        if split {
+            let start = function.start;
+            writeln!(source, "if m.pc == {start} {{ return enter_{group}(m); }}
+                resume_{group}(m, None)
+            }}
+            #[inline(always)]
+            fn enter_{group}(m: &mut Machine) -> Result<Flow> {{
+                let flow = group_{group}::b_{start:08x}(m)?;
+                if matches!(&flow, Flow::Return(_)) {{ return Ok(flow); }}
+                resume_{group}(m, Some(flow))
+            }}
+            fn resume_{group}(m: &mut Machine, mut entry: Option<Flow>) -> Result<Flow> {{").unwrap();
+        }
         source.push_str("let mut pc = m.pc;\nlet mut first = true;\nloop {\nlet flow = ");
+        if split { source.push_str("if let Some(flow) = entry.take() { flow } else {"); }
         // Frequent direct calls enter at the symbol, while suspended calls
         // can resume at any legal interior block. Charge the first block once.
-        let fast_entry = matches!(function.start, 0x447720 | 0x446740 | 0x4483e0
-            | 0x401850 | 0x43af10 | 0x43b0a0)
+        let fast_entry = !split && matches!(function.start, 0x447720 | 0x446740 | 0x4483e0
+            | 0x401850 | 0x43af10 | 0x43b0a0 | 0x428aa0 | 0x427d50
+            | 0x4448d0 | 0x440550 | 0x4461d0 | 0x442230 | 0x43fd50 | 0x43fb10
+            | 0x40fad0 | 0x426d90 | 0x464c70 | 0x427b60)
             && routes.contains(&(function.start,group));
         if fast_entry {
             let start = function.start;
@@ -66,12 +131,16 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
             }
         }
         source.push_str("_ => return Ok(Flow::Jump(pc)),\n}");
-        if fast_entry { source.push('}'); }
+        if fast_entry || split { source.push('}'); }
         source.push_str(";\nfirst = false;\nmatch flow {\nFlow::Jump(next) => pc = next,\n");
         // Only follow an acyclic set of reviewed call edges. A nested service,
         // unknown target or exhausted slice returns to the normal driver.
         // Leave the guest return address on the stack for any partial exit.
         let callees: &[u32] = match function.start {
+            // Leaf table accessors and the shared, non-recursive record scan.
+            0x43e730 => &[0x4268b0, 0x4268c0],
+            0x43fd50 => &[0x442230],
+            0x43fb10 => &[0x43f830],
             0x411490 => &[0x410ff0],
             0x448a90 => &[0x4483e0],
             0x4121f0 => &[0x411070],
@@ -132,15 +201,20 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
         };
         for &target in callees {
             let Some(&(_, callee)) = routes.iter().find(|&&(pc,_)| pc == target) else { continue };
-            let handler = if uses_local_flow(functions[callee].start) {
+            let handler = if functions[callee].start == target && direct_entry(target) {
+                format!("enter_{callee}")
+            } else if uses_local_flow(functions[callee].start) {
                 format!("local_{callee}")
             } else {
                 format!("group_{callee}::b_{target:08x}")
             };
-            writeln!(source, "Flow::Call {{ target: {target}, return_to }} if m.can_link_block({target}) => {{
-                m.push32(return_to)?;
-                m.link_block({target});
-                match {handler}(m)? {{
+            let call = if function.start == 0x447720 {
+                format!("m.profile_draw_child({target}, {handler})")
+            } else {
+                format!("{handler}(m)")
+            };
+            writeln!(source, "Flow::Call {{ target: {target}, return_to }} if m.link_call({target}, return_to)? => {{
+                match {call}? {{
                     Flow::Return(cleanup) => {{
                         pc = m.pop32()?;
                         m.regs[4] = m.regs[4].wrapping_add(u32::from(cleanup));
@@ -214,6 +288,26 @@ pub(super) fn emit(source: &mut String, routes: &[(u32, usize)], functions: &[su
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_calls_use_exact_entries_and_keep_interior_resume() {
+        let functions = [0x447720,0x446740,0x445ed0,0x446000,0x4460e0,0x4483e0,0x4448d0]
+            .map(|start| super::super::Function { start, end:start+8, group:"test", name:"test" });
+        let mut routes = Vec::new();
+        for (group, f) in functions.iter().enumerate() {
+            routes.extend([(f.start,group),(f.start+4,group)]);
+        }
+        let mut text = String::new();
+        emit(&mut text, &routes, &functions);
+        for group in 1..functions.len() {
+            assert!(text.contains(&format!("fn enter_{group}(")));
+            assert!(text.contains(&format!("resume_{group}(m, None)")));
+            if group <= 4 {
+                assert!(text.contains(&format!("m.profile_draw_child({}, enter_{group})",functions[group].start)));
+            }
+        }
+        assert!(text.contains("!m.link_block(pc)"));
+    }
 
     #[test]
     fn caps_dense_index_and_keeps_small_or_sparse_matches() {

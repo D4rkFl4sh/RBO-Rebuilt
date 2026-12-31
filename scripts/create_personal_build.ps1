@@ -29,7 +29,15 @@ try{
   $name='personal-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
   $relative=[IO.Path]::GetRelativePath($root,(Join-Path $parent $name))
   Write-Host 'Compilando el codigo actual. Esto puede tardar varios minutos.'
-  & (Join-Path $PSScriptRoot 'build_initialization.ps1') -GameExecutable $GameExecutable -OutputDirectory $relative -Profile title-frame -OptimizeProbe -OptimizationLevel 3 -ProductVersion $version -SourceDataPolicy base_stage_scripts_and_stage_select_packed -BuildOnly -ReportProgress $ReportProgress
+  # Development only. A normal build never silently switches to training.
+  $guestTuning=@{}
+  if($SkipPortable -and $env:RBO_GUEST_PGO -in @('train','use')){
+    $session=if($env:RBO_GUEST_PGO_SESSION){$env:RBO_GUEST_PGO_SESSION}else{'gameplay'}
+    if($session -notmatch '^[a-zA-Z0-9_-]{1,48}$'){throw 'Invalid PGO session name.'}
+    $guestTuning=@{GuestPgo=$env:RBO_GUEST_PGO;GuestTrainingSession=$session}
+    Write-Host "RBO_PGO mode=$env:RBO_GUEST_PGO session=$session"
+  }
+  & (Join-Path $PSScriptRoot 'build_initialization.ps1') @guestTuning -GameExecutable $GameExecutable -OutputDirectory $relative -Profile title-frame -OptimizeProbe -OptimizationLevel 3 -ProductVersion $version -SourceDataPolicy base_stage_scripts_and_stage_select_packed -BuildOnly -ReportProgress $ReportProgress
   if($ReportProgress){& $ReportProgress 90 'Verifying the build'}
   $build=Join-Path $root $relative
   $config=Join-Path $build 'local-config';[IO.Directory]::CreateDirectory($config)|Out-Null

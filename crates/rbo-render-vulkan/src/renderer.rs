@@ -22,6 +22,24 @@ impl VertexBytes{
  fn new()->Self{Self{bytes:[0;192],len:0}}
  fn extend_from_slice(&mut self,bytes:&[u8]){let end=self.len+bytes.len();self.bytes[self.len..end].copy_from_slice(bytes);self.len=end;}
 }
+// Immutable quad topology. Mixed triangle/quad batches must never merge.
+const QUADS: u32 = 4096;
+fn quad_indices(device: &wgpu::Device) -> wgpu::Buffer {
+    let indices = device.create_buffer(&wgpu::BufferDescriptor {
+        label:Some("RBO sprite indices"), size:u64::from(QUADS)*12,
+        usage:wgpu::BufferUsages::INDEX, mapped_at_creation:true,
+    });
+    {
+        let mut bytes = indices.slice(..).get_mapped_range_mut();
+        for (n,quad) in bytes.chunks_exact_mut(12).enumerate() {
+            for (word,i) in quad.chunks_exact_mut(2).zip([0u16,1,2,2,1,3]) {
+                word.copy_from_slice(&(4*n as u16+i).to_le_bytes());
+            }
+        }
+    }
+    indices.unmap();
+    indices
+}
 impl std::ops::Deref for VertexBytes{type Target=[u8];fn deref(&self)->&[u8]{&self.bytes[..self.len]}}
 impl std::ops::DerefMut for VertexBytes{fn deref_mut(&mut self)->&mut[u8]{&mut self.bytes[..self.len]}}
 enum Command {
@@ -48,9 +66,9 @@ enum Command {
 /// Clear/copy operations, textures and transparency ordering remain barriers.
 fn compatible_draws(a:&Command,b:&Command)->bool {
     match(a,b){
-        (Command::Draw{target:a,texture:at,state:ast,viewport:av,logical_viewport:al,scissor:ac,linear:af,textured:ax,..},
-         Command::Draw{target:b,texture:bt,state:bst,viewport:bv,logical_viewport:bl,scissor:bc,linear:bf,textured:bx,..})=>
-            Arc::ptr_eq(a,b)&&Arc::ptr_eq(at,bt)&&ast==bst&&av==bv&&al==bl&&ac==bc&&af==bf&&ax==bx,
+        (Command::Draw{target:a,texture:at,state:ast,viewport:av,logical_viewport:al,scissor:ac,linear:af,textured:ax,vertices:ag,..},
+         Command::Draw{target:b,texture:bt,state:bst,viewport:bv,logical_viewport:bl,scissor:bc,linear:bf,textured:bx,vertices:bg,..})=>
+            Arc::ptr_eq(a,b)&&Arc::ptr_eq(at,bt)&&ast==bst&&av==bv&&al==bl&&ac==bc&&af==bf&&ax==bx&&(ag.len()==128)==(bg.len()==128),
         _=>false
     }
 }
@@ -76,6 +94,10 @@ struct VertexDelta {
     first: usize,
     end: usize,
     offset: usize,
+    last_dirty_end: usize,
+    // Retain up to three clean runs. Never split a vertex.
+    gaps: [std::ops::Range<usize>; 3],
+    gap_count: usize,
 }
 
 fn reusable_plan(old: &[Command], live: &[Command], delta: &mut VertexDelta) -> Option<bool> {
@@ -93,12 +115,26 @@ fn reusable_plan(old: &[Command], live: &[Command], delta: &mut VertexDelta) -> 
                         delta.offset = delta.bytes;
                         identical = false;
                     }
+                    let gap = delta.bytes - delta.last_dirty_end;
+                    if delta.last_dirty_end != 0 && gap >= 32768 && delta.gap_count < delta.gaps.len() {
+                        delta.gaps[delta.gap_count] = delta.last_dirty_end..delta.bytes;
+                        delta.gap_count += 1;
+                    }
+                    delta.last_dirty_end = delta.bytes + y.len();
                     delta.end = index + 1;
                 }
                 delta.bytes += y.len();
             }
             (Command::Clear(t,m,c), Command::Clear(u,n,d))
-                if Arc::ptr_eq(t,u) && m == n && c == d => {}
+                if Arc::ptr_eq(t,u) && m == n => {
+                // Clear colors come from the current command, never the plan.
+                if c != d {
+                    static REUSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                    if !*REUSE.get_or_init(|| std::env::var("RBO_REUSE_CLEAR").as_deref() != Ok("0")) {
+                        return None;
+                    }
+                }
+            }
             // A copy may import different contents even with the same coordinates.
             _ => return None,
         }
@@ -120,7 +156,9 @@ struct FrameScratch {
     bindings:Vec<Option<Arc<wgpu::BindGroup>>>,
 }
 pub struct Renderer {
+    quad_indices: Option<wgpu::Buffer>,
     geometry: Vec<Option<crate::frontend::Geometry<VertexBytes>>>,
+    geometry_slots: [u16; 1024],
     gpu_timing: Option<GpuTiming>,
     present_sample: Option<u32>,
     presentation:crate::presentation::Presentation,
@@ -156,6 +194,7 @@ pub struct Renderer {
     previous_queue: Vec<Command>,
     replay_count: u64,
     plan_counts: [u64;3],
+    submission_waits: (u64, u128, u128),
     queue_cost_ns: [u128;3],
     queue_area: Option<(u32,u32)>,
     frame_vertices:Option<(wgpu::Buffer,u64)>,
@@ -325,24 +364,38 @@ fn image(
     })
 }
 impl Renderer {
-    crate::frontend::impl_frontend!();
+    crate::frontend::impl_frontend!(|r: &Self| r.quad_indices.is_some());
 
     fn retire_submission(&mut self,index:wgpu::SubmissionIndex){
         self.submissions.push_back(index);self.upload_bytes=0;
         // Waiting for the oldest submission also services map callbacks.
+        let timed = (self.submissions.len() > 3 && self.queue_area.is_some()).then(std::time::Instant::now);
         let maintain = if self.submissions.len() > 3 {
             wgpu::Maintain::WaitForSubmissionIndex(self.submissions.pop_front().unwrap())
         } else {
             wgpu::Maintain::Poll
         };
-        if self.device.poll(maintain).is_queue_empty() {
+        let empty = self.device.poll(maintain).is_queue_empty();
+        if let Some(start) = timed {
+            let ns = start.elapsed().as_nanos();
+            self.submission_waits.0 += 1;
+            self.submission_waits.1 += ns;
+            self.submission_waits.2 = self.submission_waits.2.max(ns);
+        }
+        if empty {
             // Already completed indices need no future WaitForSubmissionIndex.
             self.submissions.clear();
         }
     }
     fn submit_uploads(&mut self,bytes:usize){
         self.upload_bytes+=bytes;
-        if self.upload_bytes>=8*1024*1024{
+        // Batch two 8 MiB landscape uploads on Vulkan. A real scene
+        // submission still flushes writes in order and resets the byte budget.
+        static BATCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let larger = self.api == wgpu::Backend::Vulkan && self.scene == Some(0)
+            && *BATCH.get_or_init(|| std::env::var("RBO_UPLOAD_BATCH").as_deref() != Ok("0"));
+        let limit = if larger { 16 } else { 8 };
+        if self.upload_bytes>=limit*1024*1024{
             let index=self.queue.submit(std::iter::empty());self.retire_submission(index);
         }
     }
@@ -366,13 +419,14 @@ impl Renderer {
             .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
     }
     fn report_queue(&mut self) {
+        let (waits, wait_ns, max_wait_ns) = std::mem::take(&mut self.submission_waits);
         let [rebuilt,geometry_only,identical] = std::mem::take(&mut self.plan_counts);
         if rebuilt + geometry_only + identical == 0 && self.replay_count == 0 { return; }
         let [compare_ns,rebuild_ns,reuse_ns] = std::mem::take(&mut self.queue_cost_ns);
         let (stage,area) = self.queue_area.unwrap_or_default();
         let replayed = std::mem::take(&mut self.replay_count);
         let api = self.api_label();
-        rbo_diagnostics::line(format_args!("RBO_QUEUE api={api} stage={stage} area={area} replayed={replayed} rebuilt={rebuilt} geometry_only={geometry_only} identical={identical} compare_ns={compare_ns} rebuild_ns={rebuild_ns} reuse_ns={reuse_ns} unit=gameplay_submission"));
+        rbo_diagnostics::line(format_args!("RBO_QUEUE api={api} stage={stage} area={area} replayed={replayed} rebuilt={rebuilt} geometry_only={geometry_only} identical={identical} compare_ns={compare_ns} rebuild_ns={rebuild_ns} reuse_ns={reuse_ns} waits={waits} wait_ns={wait_ns} max_wait_ns={max_wait_ns} unit=gameplay_submission"));
     }
 
     pub(crate) fn profile_location(&mut self, location: Option<(u32, u32)>) {
@@ -827,7 +881,10 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         Ok(Self {
             present_sample: profile.then_some(0),
             gpu_timing: timing_enabled.then(|| GpuTiming::new(&device)),
+            quad_indices: (api == wgpu::Backend::Vulkan
+                && std::env::var("RBO_GPU_QUADS").as_deref() == Ok("1")).then(|| quad_indices(&device)),
             geometry: Vec::new(),
+            geometry_slots: [0; 1024],
             presentation:Default::default(),scene:None,camera:[0.,0.],resampled_copies:0,capture:None,uploaded_vertices:Vec::new(),uploaded_uniforms:Vec::new(),movie:None,online_frame:None,bezel:None,
             instance,
             adapter,
@@ -845,7 +902,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             linear: [false; 2],
             commands: vec![],
             frame_prepared:Vec::new(),
-            scratch:FrameScratch::default(),batch_counts:[0;2],previous_queue:Vec::new(),replay_count:0,plan_counts:[0;3],queue_cost_ns:[0;3],queue_area:None,
+            scratch:FrameScratch::default(),batch_counts:[0;2],previous_queue:Vec::new(),replay_count:0,plan_counts:[0;3],submission_waits:(0,0,0),queue_cost_ns:[0;3],queue_area:None,
             frame_vertices:None,frame_uniforms:None,texture_bindings:BTreeMap::new(),submissions:Default::default(),upload_bytes:0,
             layout,
             pipeline_layout,
@@ -1306,6 +1363,107 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
     pub fn flush(&mut self) -> Result<()> {
         self.encode_scene(None)
     }
+    // Build only on a plan miss. Submission still consumes live geometry,
+    // clears and scissor state, independently of the simulation clock.
+    fn prepare_draw_plan(&mut self, commands: &[Command], cacheable: bool,
+        vertices: &mut Vec<u8>, uniforms: &mut Vec<u8>,
+        batches: &mut Vec<Option<DrawBatch>>, pipelines: &mut Vec<Arc<wgpu::RenderPipeline>>,
+        bindings: &mut Vec<Option<Arc<wgpu::BindGroup>>>) -> Result<()> {
+        let stride = self.device.limits().min_uniform_buffer_offset_alignment.max(32) as usize;
+        batches.clear();
+        pipelines.clear();
+        bindings.clear();
+        if cacheable {
+            batches.reserve(commands.len());
+            bindings.reserve(commands.len());
+            vertices.reserve(commands.len() * 192);
+        }
+        // Keep frame preparation on the submission thread. Pack vertices
+        // during the same pass that assigns uniforms and checks adjacent draws.
+        let mut vertex_end = 0;
+        let mut batch_start = 0;
+        // Effects alternate between opaque and blended draws. Keep both
+        // immutable states available without changing submission order.
+        let mut last_pipeline = None;
+        let mut alternate_pipeline = None;
+        let mut last_uniform = None;
+        let mut alternate_uniform = None;
+        for (index,c) in commands.iter().enumerate() {
+            if let Command::Draw {
+                vertices: v,
+                state,
+                logical_viewport: vp,
+                textured,
+                ..
+            } = c
+            {
+                let begin = vertex_end;
+                vertex_end += v.len() as u64;
+                vertices.extend_from_slice(v);
+                if index > 0 && compatible_draws(&commands[index - 1], c) {
+                    let batch: &mut DrawBatch = batches[batch_start].as_mut().unwrap();
+                    batch.vertices.end = vertex_end;
+                    batch.command_end = index + 1;
+                    batches.push(None);
+                    continue;
+                }
+                batch_start = index;
+                let words = [
+                    (vp[0] as f32).to_bits(),
+                    (vp[1] as f32).to_bits(),
+                    (vp[2] as f32).to_bits(),
+                    (vp[3] as f32).to_bits(),
+                    state[15],
+                    state[25],
+                    state[24],
+                    *textured as u32,
+                ];
+                let offset = match last_uniform {
+                    Some((previous, offset)) if previous == words => offset,
+                    _ if matches!(alternate_uniform, Some((prior, _)) if prior == words) => {
+                        std::mem::swap(&mut last_uniform, &mut alternate_uniform);
+                        last_uniform.unwrap().1
+                    }
+                    _ => {
+                        let offset = uniforms.len() as u32;
+                        for word in words {
+                            uniforms.extend_from_slice(&word.to_le_bytes());
+                        }
+                        uniforms.resize(uniforms.len() + stride - 32, 0);
+                        alternate_uniform = last_uniform.replace((words, offset));
+                        offset
+                    }
+                };
+                // Texture and dynamic state changes may split draws while
+                // retaining the same immutable pipeline.
+                let key = ([state[7], state[14], state[19], state[20], state[23], state[27]],
+                           crate::frontend::stencil_key(state));
+                let pipeline_index = match last_pipeline {
+                    Some((previous, slot)) if previous == key => slot,
+                    _ if matches!(alternate_pipeline, Some((prior, _)) if prior == key) => {
+                        std::mem::swap(&mut last_pipeline, &mut alternate_pipeline);
+                        last_pipeline.unwrap().1
+                    }
+                    _ => {
+                        let slot = pipelines.len();
+                        pipelines.push(self.pipeline(state, key)?);
+                        alternate_pipeline = last_pipeline.replace((key, slot));
+                        slot
+                    }
+                };
+                batches.push(Some(DrawBatch {
+                    pipeline_index,
+                    vertices: begin..vertex_end,
+                    uniform_offset: offset,
+                    command_end: index + 1,
+                }));
+            } else {
+                batches.push(None);
+            }
+        }
+        Ok(())
+    }
+
     fn encode_scene(&mut self, pending: Option<&mut Option<wgpu::CommandEncoder>>) -> Result<()> {
         let started = std::time::Instant::now();
         let mut commands = std::mem::take(&mut self.commands);
@@ -1335,104 +1493,35 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
             self.plan_counts[match plan { None => 0, Some(false) => 1, Some(true) => 2 }] += 1;
         }
         if plan.is_none() {
-            let stride = self.device.limits().min_uniform_buffer_offset_alignment.max(32) as usize;
-            batches.clear();
-            pipelines.clear();
-            bindings.clear();
-            if cacheable {
-                batches.reserve(commands.len());
-                bindings.reserve(commands.len());
-                vertices.reserve(commands.len() * 192);
-            }
-            // Keep frame preparation on the submission thread. Pack vertices
-            // during the same pass that assigns uniforms and checks adjacent draws.
-            let mut vertex_end = 0;
-            let mut batch_start = 0;
-            let mut last_pipeline = None;
-            let mut last_uniform = None;
-            for (index,c) in commands.iter().enumerate() {
-                if let Command::Draw {
-                    vertices: v,
-                    state,
-                    logical_viewport: vp,
-                    textured,
-                    ..
-                } = c
-                {
-                    let begin = vertex_end;
-                    vertex_end += v.len() as u64;
-                    vertices.extend_from_slice(v);
-                    if index > 0 && compatible_draws(&commands[index - 1], c) {
-                        let batch: &mut DrawBatch = batches[batch_start].as_mut().unwrap();
-                        batch.vertices.end = vertex_end;
-                        batch.command_end = index + 1;
-                        batches.push(None);
-                        continue;
-                    }
-                    batch_start = index;
-                    let words = [
-                        (vp[0] as f32).to_bits(),
-                        (vp[1] as f32).to_bits(),
-                        (vp[2] as f32).to_bits(),
-                        (vp[3] as f32).to_bits(),
-                        state[15],
-                        state[25],
-                        state[24],
-                        *textured as u32,
-                    ];
-                    let offset = match last_uniform {
-                        Some((previous, offset)) if previous == words => offset,
-                        _ => {
-                            let offset = uniforms.len() as u32;
-                            for word in words {
-                                uniforms.extend_from_slice(&word.to_le_bytes());
-                            }
-                            uniforms.resize(uniforms.len() + stride - 32, 0);
-                            last_uniform = Some((words, offset));
-                            offset
-                        }
-                    };
-                    // Texture and dynamic state changes may split draws while
-                    // retaining the same immutable pipeline.
-                    let key = ([state[7], state[14], state[19], state[20], state[23], state[27]],
-                               crate::frontend::stencil_key(state));
-                    let pipeline_index = match last_pipeline {
-                        Some((previous, slot)) if previous == key => slot,
-                        _ => {
-                            let slot = pipelines.len();
-                            pipelines.push(self.pipeline(state, key)?);
-                            last_pipeline = Some((key, slot));
-                            slot
-                        }
-                    };
-                    batches.push(Some(DrawBatch {
-                        pipeline_index,
-                        vertices: begin..vertex_end,
-                        uniform_offset: offset,
-                        command_end: index + 1,
-                    }));
-                } else {
-                    batches.push(None);
-                }
-            }
+            self.prepare_draw_plan(&commands, cacheable, &mut vertices, &mut uniforms,
+                &mut batches, &mut pipelines, &mut bindings)?;
         } else if plan == Some(false) {
             // Mutate the mirror only AFTER every resource and batch has matched.
-            // Keep a single aligned queue write even for disjoint dirty draws.
+            // Bound uploads even when unchanged NPC groups alternate with effects.
             if let Some((buffer,_)) = self.frame_vertices.as_ref()
                 .filter(|_| self.uploaded_vertices.len() == delta.bytes)
             {
                 let mut offset = delta.offset;
+                let mut gap = 0;
                 for c in &commands[delta.first..delta.end] {
                     if let Command::Draw { vertices: v, .. } = c {
                         let end = offset + v.len();
-                        // Compare against the packed cache rather than walking
-                        // the much larger previous command list twice.
-                        let dst = &mut self.uploaded_vertices[offset..end];
-                        if *dst != v[..] { dst.copy_from_slice(v); }
+                        while gap < delta.gap_count && delta.gaps[gap].end <= offset { gap += 1; }
+                        if gap == delta.gap_count || offset < delta.gaps[gap].start {
+                            self.uploaded_vertices[offset..end].copy_from_slice(v);
+                        }
                         offset = end;
                     }
                 }
-                self.queue.write_buffer(buffer, delta.offset as u64, &self.uploaded_vertices[delta.offset..offset]);
+                let upload = |start: usize, end: usize| {
+                    self.queue.write_buffer(buffer, start as u64, &self.uploaded_vertices[start..end]);
+                };
+                let mut start = delta.offset;
+                for gap in &delta.gaps[..delta.gap_count] {
+                    upload(start, gap.start);
+                    start = gap.end;
+                }
+                upload(start, offset);
             } else {
                 for c in &commands {
                     if let Command::Draw { vertices: v, .. } = c { vertices.extend_from_slice(v); }
@@ -1492,6 +1581,7 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
         let ub=self.frame_uniforms.as_ref().map(|v|&v.0);
         if plan.is_none() {
             bindings.resize_with(commands.len(), || None);
+            let mut previous_binding = None;
             let mut index = 0;
             while index < commands.len() {
                 let Some(batch) = batches[index].as_ref() else {
@@ -1501,6 +1591,16 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                 if let Command::Draw { texture, linear, .. } = &commands[index] {
                     let sampler = linear[0] as usize + 2 * linear[1] as usize;
                     let key = (Arc::as_ptr(texture) as usize, sampler);
+                    if let Some((last_key, last_index)) = previous_binding {
+                        if last_key == key {
+                            let reused: &Option<Arc<wgpu::BindGroup>> = &bindings[last_index];
+                            let bind = reused.clone();
+                            bindings[index] = bind;
+                            index = batch.command_end;
+                            continue;
+                        }
+                    }
+                    previous_binding = Some((key, index));
                     let bind = self.texture_bindings
                         .entry(key)
                         .or_insert_with(|| {
@@ -1659,7 +1759,11 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                     let mut current_binding = None;
                     let mut stencil_reference = 0;
                     pass.set_vertex_buffer(0, vb.as_ref().unwrap().slice(..));
+                    if let Some(indices) = &self.quad_indices {
+                        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                    }
                     while let Some(Command::Draw {
+                        vertices: geometry,
                         target: next,
                         viewport: v,
                         scissor: clip,
@@ -1696,7 +1800,18 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
                             current_viewport = Some(*v);
                         }
                         if current_clip!=Some(*clip){pass.set_scissor_rect(clip[0],clip[1],clip[2],clip[3]);current_clip=Some(*clip);}
-                        pass.draw((batch.vertices.start / 32) as u32..(batch.vertices.end / 32) as u32, 0..1);
+                        let mut first = (batch.vertices.start / 32) as u32;
+                        let limit = (batch.vertices.end / 32) as u32;
+                        if geometry.len() == 128 {
+                            debug_assert_eq!((limit-first)%4,0);
+                            while first < limit {
+                                let count = ((limit-first)/4).min(QUADS);
+                                pass.draw_indexed(0..6*count, first as i32, 0..1);
+                                first += count*4;
+                            }
+                        } else {
+                            pass.draw(first..limit, 0..1);
+                        }
                         self.batch_counts[0]+=(end-index)as u64;
                         self.batch_counts[1]+=1;
                         draws += 1;
@@ -1875,6 +1990,25 @@ struct Out{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
   // identical draws now share one uniform and intentionally avoid that growth.
   for i in 0..100{r.state(24,i).unwrap();r.draw(&quad(0xff00ff00)).unwrap();}r.flush().unwrap();assert!(r.retained_frame_storage()>8192);assert_eq!(r.texture_bindings.len(),1);
  }
+ #[test]
+ fn threaded_scene_preserves_order_and_owned_vertices_across_barriers() {
+    let mut r = crate::modern::Renderer::new("vulkan").unwrap();
+    r.target(1,16,16).unwrap();
+    r.viewport([0,0,16,16,0f32.to_bits(),1f32.to_bits()]);
+    r.scene_mode(Some(0),true);
+    r.clear(3,0xff000000).unwrap();
+    let mut pixels = quad(0xff00ff00);
+    for _ in 0..513 { r.draw(&pixels).unwrap(); }
+    pixels.fill(0);
+    r.end_scene();
+    assert!(r.readback(1).unwrap().chunks_exact(4).all(|p| p == [0,255,0,255]));
+    r.clear(3,0xff000000).unwrap();
+    r.draw(&quad(0xffff0000)).unwrap();
+    r.draw(&quad(0xffff0000)[..96]).unwrap();
+    r.scene_mode(None,false);
+    assert!(r.readback(1).unwrap().chunks_exact(4).all(|p| p == [255,0,0,255]));
+ }
+
  #[test]
  fn gameplay_queue_reuses_only_matching_resources_and_updates_geometry() {
     let mut r = Renderer::new().unwrap();

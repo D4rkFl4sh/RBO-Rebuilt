@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 pub(super) struct State {
     skill_labels_uploaded: [bool; 3],
     lobby_note_uploaded: Option<u32>,
+    replay_atlas_uploaded: Option<u32>,
     information_uploaded: [Option<u32>; 8],
     memory_report:Option<std::time::Instant>,
     pub(super) online_captured: u64,
@@ -17,6 +18,7 @@ pub(super) struct State {
     textures: BTreeMap<u32, Texture>,
     // Only the current, never-bound atlas may have outstanding writes.
     pending_upload: Option<u32>,
+    conversion: Option<PreparedAtlas>,
     lock: Option<(u32, u32, Option<String>)>,
     pub(super) initial: u32,
     device: u32,
@@ -393,9 +395,14 @@ fn translate_lobby_dialogues(pixels: &mut [u8], font: &[u8]) -> Option<()> {
         (0,80,496,80,&[(36,"(Once everyone's joined, let go of the button.)")]),
         (0,320,112,48,&[(6,"Just one…")]),
         (0,800,112,48,&[(6,"got it.")]),
+        (496,0,496,80,&[(4,"Ha ha! They really got you."),(38,"Don't let it stop you. Try again!")]),
         (496,160,496,32,&[(3,"So, what'll it be?")]),
         (496,192,496,32,&[(3,"Next, you'll choose your destination on the map.")]),
+        (496,224,496,32,&[(3,"Check stats and assign points.")]),
+        (496,256,496,32,&[(3,"Quit and return to the title.")]),
         (496,416,496,48,&[(2,"So you're off, then…"),(24,"Make sure you come back alive, ya hear?")]),
+        (496,464,496,80,&[(8,"Quit and return to the title?"),(40,"Confirm to quit. Cancel to stay.")]),
+        (496,800,496,80,&[(10,"You made it! I knew you could."),(42,"Take it easy for today.")]),
     ];
     for &(left,top,w,h,lines) in regions {
         let mut ink = vec![0u8; w*h];
@@ -634,6 +641,98 @@ fn paint_skill_ink(pixels: &mut [u8], left_edge: usize, top: usize, ink: &[[u8; 
     }
     Some(())
 }
+fn replay_atlas(texture: &Texture) -> bool {
+    word(&texture.descriptor, 12) == 1024 && word(&texture.descriptor, 8) == 1024
+        && matches_gray_row(texture, 316, 785, [0,0,0,222,255,255,255,255,255,255,255,134,255,255,137,117])
+        && matches_gray_row(texture, 316, 786, [0,0,16,255,255,68,0,0,0,0,0,85,255,255,0,0])
+}
+
+fn translated_replay(texture: &Texture, font: &[u8]) -> Option<Vec<u8>> {
+    let mut pixels = rgba(texture).ok()?;
+    // Only the replay labels in RESULT.IMG. PAGE, arrows and both numeral rows
+    // use their original pixels. Each entry is restricted to its own cell.
+    for (left, top, width, height, accent, text) in [
+        (368,768,240,32,true,"Choose a save slot"),
+        (0,800,144,32,true,"Replay File Info"),
+        (144,800,48,32,false,"Date"),
+        (192,800,64,32,false,"Stage"),
+        (256,800,48,32,false,"Time"),
+        (304,800,48,32,false,"Party"),
+        (352,800,80,32,false,"Total Lv."),
+        (432,800,48,32,false,"Dealt"),
+        (480,800,48,32,false,"Hurt"),
+        (624,848,336,32,true,"Save this replay?"),
+        (624,880,336,32,true,"Overwrite this replay?"),
+        (624,912,88,32,true,"Save"),
+        (712,912,72,32,true,"Cancel"),
+        (784,912,48,32,true,"Yes"),
+        (832,912,64,32,true,"No"),
+        (624,944,336,32,true,"Replay saved."),
+        (624,976,336,32,true,"Exit without saving?"),
+    ] {
+        let radius: usize = if accent { 3 } else { 1 };
+        let size = if accent { 14 } else { 12 };
+        let mut ink = vec![0u8; width*height];
+        let baseline = (height-size)/2;
+        let mut pen = (radius+1) as f32;
+        for ch in text.bytes() {
+            let code = match ch {
+                b'A'..=b'Z' => 0x160 + usize::from(ch-b'A'),
+                b'a'..=b'z' => 0x181 + usize::from(ch-b'a'),
+                b'?' => 0x48,
+                b'.' => 0x44,
+                b' ' => { pen += 4.0; continue; }
+                _ => return None,
+            };
+            let index = usize::from(u16::from_le_bytes(font.get(8+2*code..10+2*code)?.try_into().ok()?));
+            let glyph = font.get(65032+index*72..65032+(index+1)*72)?;
+            let alpha = |x: usize,y: usize| {
+                let b = glyph[y*6+x/2];
+                (if x%2 == 0 { b>>4 } else { b&15 })*17
+            };
+            let active = |x| (0..12).any(|y| alpha(x,y)!=0);
+            let first = (0..12).find(|&x| active(x))?;
+            let span = (first..12).rfind(|&x| active(x))?+1-first;
+            let scaled = (span as f32*size as f32/12.0*if accent {0.95} else {1.0}).round().max(1.0) as usize;
+            for y in 0..size {
+                let shift = ((size-1-y) as f32*0.180).round() as usize;
+                let start = pen.round() as usize+shift;
+                for x in 0..scaled {
+                    if start+x+radius >= width { break; }
+                    let a = (f32::from(alpha(first+x*span/scaled,y*12/size))*1.45).round().min(255.0) as u8;
+                    let cell = &mut ink[(baseline+y)*width+start+x];
+                    *cell = (*cell).max(a);
+                }
+            }
+            pen += scaled as f32+if accent {0.0} else {1.7};
+        }
+        for y in 0..height {
+            for x in 0..width {
+                let fill = ink[y*width+x];
+                let mut edge = fill;
+                for row in y.saturating_sub(radius)..=(y+radius).min(height-1) {
+                    for col in x.saturating_sub(radius)..=(x+radius).min(width-1) {
+                        let distance = row.abs_diff(y).pow(2)+col.abs_diff(x).pow(2);
+                        if distance <= radius*radius {
+                            edge = edge.max(if accent {ink[row*width+col]} else {ink[row*width+col].saturating_mul(2)});
+                        }
+                    }
+                }
+                let pixel = ((top+y)*1024+left+x)*4;
+                let t = y.saturating_sub(baseline) as f32/(size-1) as f32;
+                let mix = if t < 0.67 {0.5*t/0.67} else {0.5+0.5*(t-0.67)/0.33};
+                let color = if accent {[255.0-32.0*mix,255.0-200.0*mix,255.0-200.0*mix]} else {[255.0;3]};
+                let outline = if accent {[85.0,11.0,11.0]} else {[0.0;3]};
+                let rgb: [u8;3] = std::array::from_fn(|i| {
+                    ((color[i]*f32::from(fill)+outline[i]*f32::from(edge-fill))/f32::from(edge.max(1))) as u8
+                });
+                pixels[pixel..pixel+4].copy_from_slice(&[rgb[0],rgb[1],rgb[2],edge]);
+            }
+        }
+    }
+    Some(pixels)
+}
+
 impl State {
     // Guest COM identifiers are recycled between scenes. The translated
     // lobby copy belongs to one particular set of pixels, not to the ID.
@@ -641,6 +740,7 @@ impl State {
         for cached in &mut self.information_uploaded {
             if *cached == Some(id) { *cached = None; }
         }
+        if self.replay_atlas_uploaded == Some(id) { self.replay_atlas_uploaded = None; }
         if self.lobby_note_uploaded == Some(id) {
             self.lobby_note_uploaded = None;
         }
@@ -676,6 +776,41 @@ struct Texture {
     pixels: Vec<u8>,
     uploaded: bool,
     pitch: u32,
+}
+// One immutable candidate per pending surface, CPU only. No guest pointers,
+ // texture IDs or renderer objects are sent to the background thread.
+struct PreparedAtlas {
+    id: u32,
+    ready: std::sync::mpsc::Receiver<(Texture,Vec<u8>)>,
+}
+impl PreparedAtlas {
+    fn start(id: u32, t: &Texture) -> Option<Self> {
+        use std::sync::{OnceLock,mpsc};
+        type Job = (Texture,mpsc::SyncSender<(Texture,Vec<u8>)>);
+        static WORKER: OnceLock<Option<mpsc::SyncSender<Job>>> = OnceLock::new();
+        if !(512*1024..=8*1024*1024).contains(&t.pixels.len()) ||
+            !rbo_render_vulkan::has_parallel_capacity() { return None; }
+        let tx = WORKER.get_or_init(|| {
+            if std::env::var("RBO_ATLAS_EARLY").as_deref() == Ok("0") { return None; }
+            let (tx,rx) = mpsc::sync_channel::<Job>(1);
+            std::thread::Builder::new().name("rbo-atlas".into()).spawn(move || {
+                while let Ok((snapshot,reply)) = rx.recv() {
+                    if let Ok(bytes) = rgba(&snapshot) { let _ = reply.send((snapshot,bytes)); }
+                }
+            }).ok().map(|_|tx)
+        }).as_ref()?;
+        let (reply,ready) = mpsc::sync_channel(1);
+        let snapshot = Texture { pixels:t.pixels.clone(), descriptor:t.descriptor.clone(),
+            pitch:t.pitch, uploaded:false };
+        tx.try_send((snapshot,reply)).ok()?;
+        Some(Self { id,ready })
+    }
+    fn take(self, id:u32, live:&Texture) -> Option<Vec<u8>> {
+        if self.id != id { return None; }
+        let (original,rgba) = self.ready.try_recv().ok()?;
+        (original.pitch == live.pitch && original.descriptor == live.descriptor &&
+            original.pixels == live.pixels).then_some(rgba)
+    }
 }
 fn word(d: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(d[i..i + 4].try_into().unwrap())
@@ -735,13 +870,29 @@ fn landscape_sample(w: u32, h: u32, rgba: &[u8]) -> Option<u8> {
 }
 
 fn upload_texture(render: &mut rbo_render_vulkan::modern::Renderer, id: u32, t: &Texture, digest: Option<&str>) -> Result<()> {
+    upload_prepared(render,id,t,digest,None)
+}
+fn upload_prepared(render: &mut rbo_render_vulkan::modern::Renderer, id:u32, t:&Texture,
+    digest:Option<&str>, prepared:Option<PreparedAtlas>) -> Result<()> {
     let (w,h) = (word(&t.descriptor,12),word(&t.descriptor,8));
     warm_texture_tables();
-    let bytes = rgba(t)?;
+    // The renderer consumes its input before returning. Keep a bounded CPU
+    // scratch allocation between uploads, never a texture identity or content.
+    thread_local! { static SCRATCH: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) }; }
+    let attempted = prepared.is_some();
+    let early = prepared.and_then(|candidate| candidate.take(id,t));
+    let hit = early.is_some();
+    let bytes = if let Some(bytes) = early { bytes } else {
+        let mut bytes = SCRATCH.with(|s| s.take());
+        rgba_into(t, &mut bytes)?;
+        bytes
+    };
+    if attempted { rbo_diagnostics::line(format_args!("RBO_ATLAS prepared={hit} bytes={}",bytes.len())); }
     let stage = landscape_sample(w,h,&bytes).or_else(|| {
         digest.filter(|sha| stage02_landscape(w,h,sha)).map(|_| 2)
     });
     render.upload(id,w,h,&bytes)?;
+    if bytes.capacity() <= 16*1024*1024 { SCRATCH.with(|s| s.set(bytes)); }
     render.landscape_edges(id,stage);
     Ok(())
 }
@@ -768,7 +919,7 @@ fn color_table(masks: [u32;4]) -> Option<&'static [[u8;4]]> {
     }).as_ref())
 }
 
-fn warm_texture_tables() {
+pub(super) fn warm_texture_tables() {
     static START: std::sync::Once = std::sync::Once::new();
     START.call_once(|| {
         let _ = std::thread::Builder::new().name("rbo-color-tables".into()).spawn(|| {
@@ -781,6 +932,11 @@ fn warm_texture_tables() {
 }
 
 fn rgba(t: &Texture) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    rgba_into(t, &mut bytes)?;
+    Ok(bytes)
+}
+fn rgba_into(t: &Texture, out: &mut Vec<u8>) -> Result<()> {
     let d = &t.descriptor;
     let w = word(d, 12);
     let h = word(d, 8);
@@ -790,9 +946,9 @@ fn rgba(t: &Texture) -> Result<Vec<u8>> {
     }
     let masks = [word(d, 88), word(d, 92), word(d, 96), word(d, 100)];
     let row_bytes = w as usize * 4;
-    let mut out = vec![0; row_bytes * h as usize];
+    out.resize(row_bytes * h as usize, 0);
     if row_bytes == 0 || h == 0 {
-        return Ok(out);
+        return Ok(());
     }
     // Specialize common byte layouts and 16-bit masks once per image.
     // Same integer rounding as the generic path, including one-bit alpha.
@@ -852,12 +1008,12 @@ fn rgba(t: &Texture) -> Result<Vec<u8>> {
             true
         });
         if !parallel {
-            decode_rows(0, &mut out);
+            decode_rows(0, out);
         }
     } else {
-        decode_rows(0, &mut out);
+        decode_rows(0, out);
     }
-    Ok(out)
+    Ok(())
 }
 /// Present the latest complete confirmed frame independently of the source
 /// update clock. Some(true) is a new source frame; Some(false) is a repeat.
@@ -946,7 +1102,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
         if let Some(id) = state.pending_upload {
             if !matches!(r, Request::DrawSurfaceLock { object, .. } if *object == id) {
                 let t = state.textures.get_mut(&id).ok_or("Missing pending texture")?;
-                upload_texture(&mut renderer.borrow_mut(), id, t, None)?;
+                upload_prepared(&mut renderer.borrow_mut(), id, t, None, state.conversion.take())?;
                 t.uploaded = true;
                 state.pending_upload = None;
             }
@@ -1023,7 +1179,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let state=&mut o.graphics.vulkan;
             if state.lock.as_ref().is_some_and(|lock|lock.0==*object) || state.textures.remove(object).is_none(){return Err("Invalid confirmed texture release".into());}
             state.invalidate_lobby(*object);
-            if state.pending_upload==Some(*object){state.pending_upload=None;}
+            if state.pending_upload==Some(*object){state.pending_upload=None;state.conversion=None;}
             drop(o);
             renderer.borrow_mut().release_texture(*object);
             super::super::recycle_com_object(s,*object)?;
@@ -1041,7 +1197,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 .then(|| rbo_runtime::image::digest(&pixels.0));
             upload_texture(&mut renderer.borrow_mut(), *object, texture, digest.as_deref())?;
             texture.uploaded = true;
-            if state.pending_upload == Some(*object) { state.pending_upload = None; }
+            if state.pending_upload == Some(*object) { state.pending_upload = None; state.conversion = None; }
             Reply::value(0)
         }
         Request::CreateDirect3DDevice {
@@ -1204,6 +1360,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 let mut o = s.objects.borrow_mut();
                 let state = &mut o.graphics.vulkan;
                 if state.pending_upload == Some(*object) {
+                    state.conversion = None;
                     state.pending_upload = None;
                 }
                 state.invalidate_lobby(*object);
@@ -1342,6 +1499,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 // Landscape recognition needs this exact Unlock's digest.
                 if !t.uploaded && (w, h) != (2048, 1024) {
                     state.pending_upload = Some(*object);
+                    state.conversion = PreparedAtlas::start(*object, t);
                 } else {
                     upload_texture(&mut renderer.borrow_mut(), *object, t, digest)?;
                     t.uploaded = true;
@@ -1361,7 +1519,20 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                 .ok_or("Unknown Vulkan device release")?;
             Reply::value(0)
         }
-        Request::Direct3DScene { .. } => {let(scene,camera)=if let Some(context)=context{(context.scene,context.camera)}else{let m=s.machine.borrow();(m.memory.read32(crate::session_metrics::SCENE).ok(),m.visual.camera)};let mut r=renderer.borrow_mut();r.scene(scene);r.camera(camera);Reply::value(0)},
+        Request::Direct3DScene { begin, .. } => {
+            let offline = context.is_none();
+            let (scene, camera) = if let Some(ctx) = context {
+                (ctx.scene, ctx.camera)
+            } else {
+                let m = s.machine.borrow();
+                (m.memory.read32(crate::session_metrics::SCENE).ok(), m.visual.camera)
+            };
+            let mut r = renderer.borrow_mut();
+            r.scene_mode(scene, offline);
+            r.camera(camera);
+            if !*begin { r.end_scene(); }
+            Reply::value(0)
+        },
         Request::Direct3DSetTransform { state, matrix, .. } => {
             s.objects
                 .borrow_mut()
@@ -1390,7 +1561,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let state = &mut o.graphics.vulkan;
             if let Some(t) = state.textures.get_mut(texture) {
                 if !t.uploaded {
-                    upload_texture(&mut renderer.borrow_mut(), *texture, t, None)?;
+                    upload_prepared(&mut renderer.borrow_mut(), *texture, t, None, state.conversion.take())?;
                     t.uploaded = true;
                     if state.pending_upload == Some(*texture) {
                         state.pending_upload = None;
@@ -1482,6 +1653,18 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                                 }
                             }
                         }
+                    }
+                    if let Some(texture) = graphics.textures.get(&id).filter(|t| replay_atlas(t)) {
+                        let translated = SKILL_LABELS - 12;
+                        if graphics.replay_atlas_uploaded != Some(id) {
+                            if let Some(pixels) = ui_font(&machine.memory, 12)
+                                .and_then(|font| translated_replay(texture, font))
+                            {
+                                renderer.upload(translated, 1024, 1024, &pixels)?;
+                                graphics.replay_atlas_uploaded = Some(id);
+                            }
+                        }
+                        if graphics.replay_atlas_uploaded == Some(id) { replacement = Some(translated); }
                     }
                     let translated = SKILL_LABELS - 3;
                     // Check the current atlas even on a cache hit. A recycled
@@ -1627,6 +1810,7 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
             let presented = renderer
                 .borrow_mut()
                 .present(*source, client.right as u32, client.bottom as u32)?;
+            let present_finished = std::time::Instant::now();
             if presented {
                 let mut o = s.objects.borrow_mut();
                 o.graphics.present_count += 1;
@@ -1662,7 +1846,8 @@ pub(super) fn invoke_with_context(s: &Session, r: &Request, context: Option<rbo_
                     // A full scene submission is a poor predictor of a resident blit.
                     // Consume the last sample once, so a resize/stall cannot latch.
                     let mut estimate = s.objects.borrow_mut().metrics.replay_cost.take()
-                        .unwrap_or_else(|| present_start.elapsed()).max(std::time::Duration::from_micros(150));
+                        .unwrap_or_else(|| present_finished.duration_since(present_start))
+                        .max(std::time::Duration::from_micros(150));
                     for _ in 0..3 {
                         let start = std::time::Instant::now();
                         if location.is_none() || deadline.saturating_duration_since(start)
@@ -1712,6 +1897,21 @@ mod tests {
         assert!(stage02_landscape(2048,1024,ground));assert!(!stage02_landscape(1024,1024,ground));
         for sha in["d25fa59b3c05482a403fa12e73707e4a16dbd007490a3a3a6dd696ec7f92f39b","98ae631dcbf4d10bcb94d524542632fb708536d536c06ac07b0f17e800fb1d7d","e614b57ebf83b31e302ff2c36afd3980e5f1fea27c78cee2f63e1646a368213e","unknown"]{assert!(!stage02_landscape(2048,1024,sha));}
     }
+    #[test]
+    fn pending_atlas_disallows_recycled_or_modified_content() {
+        let image = || texture(16,[0xf800,0x7e0,0x1f,0],0x1234);
+        let job = || {
+            let (tx,ready) = std::sync::mpsc::sync_channel(1);
+            tx.send((image(),vec![17;8])).unwrap();
+            PreparedAtlas { id:11,ready }
+        };
+        assert!(job().take(12,&image()).is_none());
+        let mut live=image();
+        live.pixels[0]^=1;
+        assert!(job().take(11,&live).is_none());
+        assert_eq!(job().take(11,&image()),Some(vec![17;8]));
+    }
+
     fn texture(bits: u32, masks: [u32; 4], value: u32) -> Texture {
         let mut descriptor = vec![0; 124];
         for (i, v) in [

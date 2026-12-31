@@ -27,6 +27,7 @@ struct Costs {
 
 #[derive(Default)]
 struct Breakdown {
+    children: BTreeMap<u32, (u64, u64)>,
     // sampled dispatches, elapsed ns, ns outside existing entry buckets
     functions: BTreeMap<u32, (u64,u64,u64)>,
     services: BTreeMap<(u32, &'static str), (u64,u64)>,
@@ -37,12 +38,22 @@ struct Breakdown {
     nodes: u64,
     opcodes: u64,
     live_slots: u64,
+    enemy_count: Option<u32>,
+    residual_slots: Vec<(u32,u32,u64)>,
+    read_requested: u64,
+    logic_functions: BTreeMap<u32, u64>,
+    scene_entries: u64,
     visible_records: u64,
     draws: u64,
 }
 
 impl Breakdown {
-    fn merge(&mut self, frame: &Self, residual: &mut [u64;11]) {
+    fn merge(&mut self, frame: &Self, residual: &mut [u64; 17]) {
+        for (&pc, &(calls, ns)) in &frame.children {
+            let entry = self.children.entry(pc).or_default();
+            entry.0 += calls;
+            entry.1 += ns;
+        }
         for (&pc, &(count, ns, other)) in &frame.functions {
             let entry = self.functions.entry(pc).or_default();
             entry.0 += count;
@@ -52,7 +63,10 @@ impl Breakdown {
                 let slot = match pc {
                     0x411490=>0,0x464c70=>1,0x448a90=>2,0x40fad0=>3,
                     0x4121f0=>4,0x440550=>5,0x40fa00=>6,0x411070=>7,
-                    0x43ced0=>8,0x427960=>9,_=>10,
+                    0x43ced0=>8,0x427960=>9,
+                    0x427d50 => 10, 0x426d90 => 11, 0x40fc00 => 12,
+                    0x411a58 => 13, 0x426a50 => 14, 0x428aa0 => 15,
+                    _ => 16,
                 };
                 residual[slot] += other;
             }
@@ -70,6 +84,11 @@ impl Breakdown {
     }
 
     fn report(&self, (stage,area): (u32,u32), costs: &Costs) {
+        for (&target, &(calls, ns)) in &self.children {
+            rbo_diagnostics::line(format_args!(
+                "RBO_DRAW_CHILD stage={stage} area={area} parent=00447720 target={target:08x} sampled_calls={calls} sampled_linked_ns={ns} sample_rate=0.125 estimated_ms_per_detailed_frame={:.6}",
+                8.0 * ns as f64 / costs.detailed_frames.max(1) as f64 / 1e6));
+        }
         let other_ns = costs.detailed_guest.saturating_sub(costs.sampled.iter().sum());
         let other_ms = other_ns as f64 * 1e-6 / costs.detailed_frames.max(1) as f64;
         let mut rows: Vec<_> = self.functions.iter().collect();
@@ -78,6 +97,12 @@ impl Breakdown {
         residual.sort_unstable_by_key(|&(&pc,&(_,_,ns))| (std::cmp::Reverse(ns),pc));
         let other_total = self.functions.values().map(|v| v.2).sum::<u64>().max(1);
         if !residual.is_empty() {
+            for (rank, (&pc, &(samples, _, ns))) in residual.iter().copied().take(30).enumerate() {
+                let share = ns as f64 / other_total as f64;
+                rbo_diagnostics::line(format_args!(
+                    "RBO_OTHER_FUNCTION stage={stage} area={area} rank={} function={pc:08x} samples={samples} other_sample_ns={ns} other_pct={:.3} estimated_other_ms={:.6}",
+                    rank + 1, 100.0 * share, other_ms * share));
+            }
             let top = residual.iter().take(10).map(|(pc,v)| format!("{pc:08x}:{}",v.2))
                 .collect::<Vec<_>>().join(",");
             let tail = residual.iter().skip(10).map(|(_,v)| v.2).sum::<u64>();
@@ -116,17 +141,28 @@ impl Phase {
     pub(super) fn active() -> bool { ACTIVE.get() }
 
     pub(super) fn collect(work: &mut rbo_runtime::FrameWork) {
-        if work.samples.is_empty() && work.logic_ns.is_empty() && work.nodes == 0
+        if work.enemy_count.is_none() && work.scene_entries == 0 && work.dispatch_children.is_empty() && work.samples.is_empty() && work.logic_ns.is_empty() && work.nodes == 0
             && work.opcodes == 0 && work.live_slots == 0 && work.visible_records == 0 {
             return;
         }
         WORK.with_borrow_mut(|frame| {
-            for (pc, ns, other) in work.samples.drain(..) {
+            for (target, ns) in work.dispatch_children.drain(..) {
+                let entry = frame.children.entry(target).or_default();
+                entry.0 += 1;
+                entry.1 += ns;
+            }
+            frame.residual_slots.append(&mut work.residual_slots);
+            for (pc, ns, other, during_logic) in work.samples.drain(..) {
+                if during_logic && DETAIL.get() {
+                    *frame.logic_functions.entry(pc).or_default() += ns;
+                }
                 let entry = frame.functions.entry(pc).or_default();
                 entry.0 += 1;
                 entry.1 += ns;
                 if other { entry.2 += ns; }
             }
+            if let Some(count) = work.enemy_count.take() { frame.enemy_count = Some(count); }
+            frame.scene_entries += std::mem::take(&mut work.scene_entries);
             frame.logic.append(&mut work.logic_ns);
             frame.nodes += std::mem::take(&mut work.nodes);
             frame.opcodes += std::mem::take(&mut work.opcodes);
@@ -141,6 +177,9 @@ impl Phase {
     pub(super) fn service(index: usize, pc: u32, request: &rbo_runtime::Request) -> Self {
         use rbo_runtime::Request;
         let mut phase = Self::start(index, pc);
+        if let Request::ReadFile { count, .. } = request {
+            WORK.with_borrow_mut(|frame| frame.read_requested += u64::from(*count));
+        }
         if matches!(index,4 | 6) {
             phase.4 = match request {
                 Request::ReadFile { .. } => "read",
@@ -377,8 +416,26 @@ pub(super) fn location(memory: &Memory) -> Option<(u32, u32)> {
     }
     Some((stage + 1, area + 1))
 }
+const ENTITY_TARGETS: [u32; 6] = [0x447720, 0x4483e0, 0x446740, 0x445ed0, 0x446000, 0x4460e0];
 #[derive(Default)]
 struct Rate {
+    entity_children: [(u64, u64); 6],
+    other_functions: BTreeMap<u32, u64>,
+    logic_functions: BTreeMap<u32, u64>,
+    // Cohorts of detailed frames, not synthetic time attributed to individual NPCs.
+    density: [(u64,u64,u64,u64,u64); 4],
+    // Exact occupancy and tick count on detailed frames only.
+    residual_load: BTreeMap<(u64,u64), (u64,u64,u64,u64)>,
+    by_slot: BTreeMap<(u32,u32),(u64,u64)>,
+    enemy_samples: u64,
+    enemy_sum: u64,
+    enemy_peak: u32,
+    multi_update_peak: (u64, u64, u64, u32),
+    // Wall clock for timed update spans and CPU time for host graphics.
+    update_timing: (u64, u64),
+    render_timing: [(u64, u64, u64, u64); 4],
+    scene_entries: u64,
+    entity_work: [u64; 6],
     costs: Costs,
     main: MainTime,
     low_fps:crate::low_rate::LowRate,
@@ -392,7 +449,7 @@ struct Rate {
     non_replay_low: crate::low_rate::LowRate,
     // Compare the same residual owners in each opening window, independent
     // of changes in the overall top 30. Raw ns are sampled, not wall time.
-    residual_ns: [u64;11],
+    residual_ns: [u64; 17],
     update_bins: [u64; 4],
     bin_time: [Duration; 4],
 }
@@ -412,15 +469,93 @@ impl Rate {
             return;
         }
         let seconds = self.elapsed.as_secs_f64();
+        if kind == "gameplay_area" && self.costs.detailed_frames > 0 {
+            let [slots, records, nodes, ops, logic, ticks] = self.entity_work;
+            let mut slots_ranked: Vec<_> = self.by_slot.iter().collect();
+            slots_ranked.sort_unstable_by_key(|&(_, &(_,ns))| std::cmp::Reverse(ns));
+            for (&(slot,owner),&(calls,ns)) in slots_ranked.into_iter().take(12) {
+                rbo_diagnostics::line(format_args!(
+                    "RBO_OTHER_SLOT stage={} area={} reason={reason} slot={slot} function={owner:08x} samples={calls} sampled_ns={ns} basis=unique_register_match",key.0,key.1));
+            }
+            for (label,&(frames,occupied,records,residual,entries)) in
+                ["0-5","6-15","16-30","31+"].iter().zip(&self.density) {
+                if frames != 0 {
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_OTHER_DENSITY stage={} area={} reason={reason} occupied={label} samples={frames} slot_samples={occupied} visible_records={records} scene_entries={entries} residual_ns={residual} other_guest_ms={:.5} ns_per_record={}",
+                        key.0,key.1,residual as f64/frames as f64/1e6,residual.checked_div(records).unwrap_or(0)));
+                }
+            }
+            for (&(enemies,steps), &(frames,ns,records,logic_ns)) in &self.residual_load {
+                rbo_diagnostics::line(format_args!(
+                    "RBO_OTHER_LOAD stage={} area={} reason={reason} enemies={enemies} updates={steps} samples={frames} residual_ns={ns} visible_records={records} logic_ns={logic_ns} other_guest_ms={:.5} ns_per_slot={} ns_per_update={}",
+                    key.0,key.1,ns as f64 / frames as f64 / 1e6,
+                    ns.checked_div(frames * enemies).unwrap_or(0),
+                    ns.checked_div(frames.saturating_mul(steps)).unwrap_or(0)));
+            }
+            let mut logic_owners: Vec<_> = self.logic_functions.iter().collect();
+            logic_owners.sort_unstable_by_key(|&(&pc, &ns)| (std::cmp::Reverse(ns), pc));
+            for (&pc, &ns) in logic_owners.into_iter().take(12) {
+                rbo_diagnostics::line(format_args!(
+                    "RBO_LOGIC_PHASE stage={} area={} reason={reason} function={pc:08x} sampled_ns={ns}",
+                    key.0, key.1));
+            }
+            let mut owners: Vec<_> = self.other_functions.iter().collect();
+            owners.sort_unstable_by_key(|&(&pc, &ns)| (std::cmp::Reverse(ns), pc));
+            let total = self.other_functions.values().sum::<u64>().max(1);
+            let residual = self.costs.detailed_guest.saturating_sub(self.costs.sampled.iter().sum());
+            let ms = residual as f64 / self.costs.detailed_frames as f64 / 1e6;
+            for (&pc, &ns) in owners.into_iter().take(15) {
+                rbo_diagnostics::line(format_args!(
+                    "RBO_OTHER_PHASE stage={} area={} reason={reason} function={pc:08x} sampled_ns={ns} estimated_ms={:.5}",
+                    key.0, key.1, ms * ns as f64 / total as f64));
+            }
+            rbo_diagnostics::line(format_args!(
+                "RBO_ENEMY_WINDOW stage={} area={} reason={reason} samples={} mean_occupied={:.2} peak_occupied={} scene_entries={}",
+                key.0, key.1, self.enemy_samples, self.enemy_sum as f64 / self.enemy_samples.max(1) as f64,
+                self.enemy_peak, self.scene_entries));
+            rbo_diagnostics::line(format_args!(
+                "RBO_ENTITY_WINDOW stage={} area={} reason={reason} detailed={} live_slot_visits={slots} visible_records={records} walked_nodes={nodes} fob_opcodes={ops} logic_ticks={ticks} logic_ns={logic}",
+                key.0, key.1, self.costs.detailed_frames));
+            for (target, (calls, ns)) in ENTITY_TARGETS.into_iter().zip(self.entity_children) {
+                if calls > 0 {
+                    rbo_diagnostics::line(format_args!(
+                        "RBO_ENTITY_FUNCTION stage={} area={} reason={reason} target={target:08x} samples={calls} ns_per_dispatch={}",
+                        key.0, key.1, ns / calls));
+                }
+            }
+        }
         rbo_diagnostics::line(format_args!(
             "RBO_PRESENT {kind} stage={} area={} reason={reason} frames={} replayed={} non_replay_fps={:.3} replay_fps={:.3} render_only={} updates={} non_replay_low_1pct={:.3}",
             key.0,key.1,self.frames,self.replays,(self.frames-self.replays) as f64/seconds,
             self.replays as f64/seconds,self.update_bins[0].saturating_sub(self.replays),self.updates,self.non_replay_low.mean().unwrap_or(0.)));
         self.costs.report(key,kind);
-        if self.residual_ns.iter().any(|&v| v > 0) {
-            let [a,b,c,d,e,f,g,h,i,j,tail] = self.residual_ns;
+        if kind == "gameplay_area" {
+            let (updates, ns) = self.update_timing;
+            if updates > 0 {
+                rbo_diagnostics::line(format_args!(
+                    "RBO_UPDATE_TIME stage={} area={} reason={reason} sampled_updates={updates} mean_span_ms={:.5}",
+                    key.0, key.1, ns as f64 / updates as f64 / 1e6));
+            }
+            for (i, (frames, draw_ns, texture_ns, present_ns)) in self.render_timing.into_iter().enumerate() {
+                if frames == 0 { continue; }
+                let unit = 1e-6 / frames as f64;
+                let bucket = ["no_update_new", "no_update_repeat", "update_new", "update_repeat"][i];
+                rbo_diagnostics::line(format_args!(
+                    "RBO_RENDER_TIME stage={} area={} reason={reason} bucket={bucket} frames={frames} draw_host_ms={:.5} texture_host_ms={:.5} present_ms={:.5}",
+                    key.0, key.1, draw_ns as f64 * unit, texture_ns as f64 * unit,
+                    present_ns as f64 * unit));
+            }
+        }
+        if kind == "gameplay_area" && self.multi_update_peak.0 > 0 {
+            let (elapsed_us, updates, guest_us, peak_entry) = self.multi_update_peak;
             rbo_diagnostics::line(format_args!(
-                "RBO_OTHER_WINDOW stage={} area={} reason={reason} pc411490_ns={a} pc464c70_ns={b} pc448a90_ns={c} pc40fad0_ns={d} pc4121f0_ns={e} pc440550_ns={f} pc40fa00_ns={g} pc411070_ns={h} pc43ced0_ns={i} pc427960_ns={j} tail_ns={tail} unit=sampled_dispatch",
+                "RBO_UPDATE_PEAK stage={} area={} reason={reason} elapsed_us={elapsed_us} updates={updates} guest_us={guest_us} peak_entry={peak_entry:08x}",
+                key.0, key.1));
+        }
+        if self.residual_ns.iter().any(|&v| v > 0) {
+            let [a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,tail] = self.residual_ns;
+            rbo_diagnostics::line(format_args!(
+                "RBO_OTHER_WINDOW stage={} area={} reason={reason} pc411490_ns={a} pc464c70_ns={b} pc448a90_ns={c} pc40fad0_ns={d} pc4121f0_ns={e} pc440550_ns={f} pc40fa00_ns={g} pc411070_ns={h} pc43ced0_ns={i} pc427960_ns={j} pc427d50_ns={k} pc426d90_ns={l} pc40fc00_ns={m} pc411a58_ns={n} pc426a50_ns={o} pc428aa0_ns={p} tail_ns={tail} unit=sampled_dispatch",
                 key.0,key.1));
         }
         let m = &self.main;
@@ -527,10 +662,26 @@ impl GameplayMetrics {
                             trace.record(now, elapsed, delta, updates, cost.map(|c| c.0), present);
                         }
                     }
+                    if let Some(dt) = present.filter(|&dt| dt <= elapsed) {
+                        let bucket = usize::from(delta != 0) * 2 + usize::from(replay);
+                        let render = &mut self.window.render_timing[bucket];
+                        render.0 += 1;
+                        render.1 += costs.ns[2];
+                        render.2 += costs.ns[3];
+                        render.3 += dt.as_nanos() as u64;
+                    }
                     if let Some(dt) = present.filter(|&dt| dt <= elapsed && costs.ns[0] != 0) {
+                        if costs.detailed_frames > 0 {
+                            self.window.update_timing.0 += frame.logic.len() as u64;
+                            self.window.update_timing.1 += frame.logic.iter().sum::<u64>();
+                        }
                         costs.outside = (elapsed-dt).as_nanos() as u64;
                         costs.frames = 1;
-                        if elapsed >= Duration::from_millis(16) {
+                        // Always report large stalls. Throttle verbose traces on
+                        // sustained slow frames while retaining every aggregate.
+                        let trace_slow = elapsed >= Duration::from_millis(33)
+                            || (elapsed >= Duration::from_millis(16) && self.window.costs.frames % 16 == 0);
+                        if trace_slow && elapsed < Duration::from_millis(50) {
                             let (service_pc, service_ns) = frame.services.iter()
                                 .map(|(&(pc,_),&(_,ns))| (pc,ns)).max_by_key(|pair| pair.1).unwrap_or_default();
                             let (hot_pc, hot_ns) = frame.functions.iter()
@@ -540,10 +691,60 @@ impl GameplayMetrics {
                                 key.0,key.1,frame.logic,frame.nodes,frame.live_slots,frame.visible_records,frame.opcodes,frame.draws));
                         }
                         self.breakdown.entry(key).or_default().merge(&frame,&mut self.window.residual_ns);
+                        if costs.detailed_frames > 0 {
+                            let work = &mut self.window.entity_work;
+                            work[0] += frame.live_slots;
+                            work[1] += frame.visible_records;
+                            work[2] += frame.nodes;
+                            work[3] += frame.opcodes;
+                            work[4] += frame.logic.iter().sum::<u64>();
+                            work[5] += frame.logic.len() as u64;
+                            if let Some(count) = frame.enemy_count {
+                                let group = match count { 0..=5=>0,6..=15=>1,16..=30=>2,_=>3 };
+                                let bucket = &mut self.window.density[group];
+                                bucket.0 += 1;
+                                bucket.1 += u64::from(count);
+                                bucket.2 += frame.visible_records;
+                                let residual = costs.detailed_guest.saturating_sub(costs.sampled.iter().sum());
+                                bucket.3 += residual;
+                                let load = self.window.residual_load.entry((u64::from(count),delta)).or_default();
+                                load.0 += 1;
+                                load.1 += residual;
+                                load.2 += frame.visible_records;
+                                load.3 += frame.logic.iter().sum::<u64>();
+                                bucket.4 += frame.scene_entries;
+                                self.window.enemy_samples += 1;
+                                self.window.enemy_sum += u64::from(count);
+                                self.window.enemy_peak = self.window.enemy_peak.max(count);
+                            }
+                            for &(index,pc,ns) in &frame.residual_slots {
+                                let pair = self.window.by_slot.entry((index,pc)).or_default();
+                                pair.0 += 1;
+                                pair.1 += ns;
+                            }
+                            self.window.scene_entries += frame.scene_entries;
+                            for (&pc, &ns) in &frame.logic_functions {
+                                *self.window.logic_functions.entry(pc).or_default() += ns;
+                            }
+                            for (&pc, &(calls, ns, other)) in &frame.functions {
+                                if other > 0 {
+                                    *self.window.other_functions.entry(pc).or_default() += other;
+                                }
+                                if let Some(i) = ENTITY_TARGETS.iter().position(|&v| v == pc) {
+                                    let child = &mut self.window.entity_children[i];
+                                    child.0 += calls;
+                                    child.1 += ns;
+                                }
+                            }
+                        }
+                        if delta >= 3 {
+                            self.window.multi_update_peak = self.window.multi_update_peak.max((
+                                elapsed.as_micros() as u64, delta, costs.ns[0] / 1000, costs.peak.1));
+                        }
                         self.window.costs.merge(costs);
                         self.totals.entry(key).or_default().costs.merge(costs);
-                        if elapsed >= Duration::from_millis(16) {
-                            if matches!(key, (1, 1) | (6, 1) | (6, 4)) {
+                        if trace_slow {
+                            {
                                 let (stage, area) = key;
                                 // Report sampled CPU time separately from the exact
                                 // residual. Unmeasured frames have no exact breakdown.
@@ -561,13 +762,15 @@ impl GameplayMetrics {
                                     "RBO_OTHER stage={stage} area={area} total_updates={updates} detailed={} sampled_other_ns={total} top1={p1:08x}:{t1} top2={p2:08x}:{t2} top3={p3:08x}:{t3}",
                                     costs.detailed_frames));
                                 rbo_diagnostics::line(format_args!(
-                                    "RBO_HITCH stage={stage} area={area} total_updates={updates} updates={delta} elapsed_us={} present_us={} guest_us={} peak_entry={:08x} file_us={} texture_us={} close_us={}",
+                                    "RBO_HITCH stage={stage} area={area} total_updates={updates} updates={delta} elapsed_us={} present_us={} guest_us={} peak_entry={:08x} file_us={} texture_us={} close_us={} read_requested_bytes={}",
                                     elapsed.as_micros(),dt.as_micros(),costs.ns[0]/1000,costs.peak.1,
                                     costs.ns[4]/1000,costs.ns[3]/1000,
                                     frame.services.iter().filter(|((_,name),_)| *name=="close")
-                                        .map(|(_,(_,ns))| *ns).sum::<u64>()/1000));
+                                        .map(|(_,(_,ns))| *ns).sum::<u64>()/1000,frame.read_requested));
                             }
-                            costs.report(key,"slow_frame");
+                            if elapsed < Duration::from_millis(50) || self.window.costs.frames % 16 == 0 {
+                                costs.report(key,"slow_frame");
+                            }
                         }
                     }
                     if let Some((cycles,ticks)) = cost {
@@ -598,6 +801,7 @@ impl GameplayMetrics {
     }
     pub(super) fn finish(&mut self) {
         self.reset("session_end");
+        rbo_runtime::x87::report_f64_totals();
         for (key, rate) in &self.totals {
             rate.report(*key, "gameplay_area_summary", "session_end");
             if let Some(detail) = self.breakdown.get(key) { detail.report(*key, &rate.costs); }

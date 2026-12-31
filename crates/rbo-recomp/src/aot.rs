@@ -4501,6 +4501,39 @@ fn condition(m: Mnemonic) -> Option<&'static str> {
 
 /// Returns the emitted operations and whether the instruction terminates a block.
 fn lower(i: &Instruction) -> Result<(String, bool)> {
+    // Extend only the four free-list resets in 0044AEC0.
+    let pool = match i.ip32() {
+        0x44aedd => Some((0, 40152624)),
+        0x44af00 => Some((1, 40068968)),
+        0x44af23 => Some((2, 39827208)),
+        0x44af44 => Some((3, 40131416)),
+        _ => None,
+    };
+    if let Some((index, head)) = pool {
+        if i.code() != iced_x86::Code::Mov_rm32_r32 || i.memory_displacement32() != head {
+            return Err(format!("Spawn list reset changed at {:08x}", i.ip32()).into());
+        }
+        let (statement, end) = lower_original(i)?;
+        return Ok((format!("{statement}\nm.extend_spawn_pool({index})?;"), end));
+    }
+    let (literal, replacement) = match i.ip32() {
+        0x45e8f2 => ("40478400u32", "m.auxiliary_pool_base()"),
+        0x45e906 => ("40494780u32", "m.auxiliary_pool_end()"),
+        0x421e61 => ("32u32", "m.enemy_slot_count"),
+        0x421e68 | 0x421e82 | 0x421ea2 | 0x421f68 | 0x4220d4 | 0x422952 =>
+            ("11213520u32", "m.enemy_slots_base"),
+        0x421e90 | 0x421eb0 | 0x422960 =>
+            ("11213648u32", "(m.enemy_slots_base + 4 * m.enemy_slot_count)"),
+        _ => return lower_original(i),
+    };
+    let (statement, end) = lower_original(i)?;
+    if statement.matches(literal).count() != 1 {
+        return Err(format!("Enemy slot instruction changed at {:08x}", i.ip32()).into());
+    }
+    Ok((statement.replace(literal, replacement), end))
+}
+
+fn lower_original(i: &Instruction) -> Result<(String, bool)> {
     if i.has_lock_prefix() {
         return Err("LOCK not supported in this cut".into());
     }
@@ -4674,7 +4707,7 @@ fn lower(i: &Instruction) -> Result<(String, bool)> {
                 format!("let value=u64::from_le_bytes(m.memory.read({},8)?.try_into().unwrap());m.fpu.binary64(value,rbo_runtime::x87::Binary::Multiply)?;", address(i)?),
             Mnemonic::Wait => "m.fpu.wait()?;".into(),
             Mnemonic::Fnstcw => format!("m.memory.write({},&m.fpu.control.to_le_bytes())?;",address(i)?),
-            Mnemonic::Fldcw => format!("m.fpu.control=m.memory.read16({})?;",address(i)?),
+            Mnemonic::Fldcw => format!("m.load_x87_control({})?;",address(i)?),
             Mnemonic::Fistp if i.memory_size()==MemorySize::Int64 => format!("let destination={};m.memory.validate_write(destination,8)?;let value=m.fpu.fistp64()?;m.memory.write(destination,&value.to_le_bytes())?;",address(i)?),
             Mnemonic::Fild if i.memory_size() == MemorySize::Int64 => {
                 format!("let value=i64::from_le_bytes(m.memory.read({},8)?.try_into().unwrap());m.fpu.fild64(value)?;", address(i)?)
@@ -5065,7 +5098,10 @@ fn reviewed_dispatch_paths() -> Result<()> {
         }
         if pc == 0x428aa0 {
             assert!(body.contains("stop_destroyed_fob_context"));
-            assert!(body.contains("pub fn b_00428ada(m:&mut Machine)->Result<Flow>{\nif let Some(next) = m.try_fob_opcode::<false>() { return Ok(Flow::Jump(next)); }\n"));
+            assert!(body.contains("pub fn b_00428ada(m:&mut Machine)->Result<Flow>{\nif let Some(next) = m.try_fob_opcode::<false>() {"));
+            assert!(body.contains("let head = match b_00428af9(m)?"));
+            assert!(body.contains(&format!("{} => {},", 0x428b00, 0x426a20)));
+            assert!(body.contains("m.link_block(head + 5)"));
             assert!(body.contains("if m.link_block(4360986) { return b_00428b1a(m); }"));
         }
         if pc == 0x43be90 {
@@ -5073,7 +5109,7 @@ fn reviewed_dispatch_paths() -> Result<()> {
             assert!(body.contains("let mut linked_backedge = false;"));
             assert!(body.contains("linked_backedge = true; continue;"));
         }
-        if pc == 0x427b60 { assert!(body.contains("pub fn b_00427b60(m:&mut Machine)->Result<Flow>{\nif let Some(next) = m.try_fob_opcode::<true>() { return Ok(Flow::Jump(next)); }\n")); }
+        if pc == 0x427b60 { assert!(body.contains("pub fn b_00427b60(m:&mut Machine)->Result<Flow>{\nif let Some(next) = m.try_fob_opcode::<true>() {")); }
         if pc == 0x411588 { assert!(body.contains("m.try_truncate_call(")); }
         if matches!(pc, 0x405aa0 | 0x405c10) { assert!(body.contains("m.resolve_character_slot_conflict();")); }
         if pc == 0x40f7a0 {
@@ -5225,6 +5261,76 @@ fn title_settings_hooks_are_emitted_at_reviewed_boundaries() -> Result<()> {
     Ok(())
 }
 
+// Only non-faulting full-width integer instructions, entirely within one
+// decoded basic block. No flag readers, partial registers or memory operands.
+fn register_run(source: &mut String, instructions: &[&Instruction]) -> Result<usize> {
+    use Mnemonic::{Add, And, Cmp, Mov, Or, Sub, Test, Xor};
+    let count = instructions.iter().take(12).take_while(|i| {
+        matches!(i.mnemonic(), Mov | Add | Sub | Cmp | Test | And | Or | Xor)
+            && !i.has_lock_prefix()
+            && i.op0_kind() == OpKind::Register
+            && matches!(register(i.op0_register()), Ok((_, _, 32)))
+            && match i.op1_kind() {
+                OpKind::Immediate32 | OpKind::Immediate8to32 => true,
+                OpKind::Register => matches!(register(i.op1_register()), Ok((_, _, 32))),
+                _ => false,
+            }
+    }).count();
+    if count < 2 { return Ok(0); }
+    let run = &instructions[..count];
+    let mut live = 0x8d5u32;
+    let mut needed = [false; 12];
+    for (index, i) in run.iter().enumerate().rev() {
+        // Machine::logic preserves AF, unlike add/sub.
+        let writes = match i.mnemonic() {
+            Mov => 0,
+            Add | Sub | Cmp => 0x8d5,
+            _ => 0x8c5,
+        };
+        needed[index] = live & writes != 0;
+        live &= !writes;
+    }
+    let mut written = BTreeSet::new();
+    source.push_str(&format!("if m.budget.saturating_sub(m.steps) >= {count} {{\n"));
+    for (index, i) in run.iter().enumerate() {
+        let dst = register(i.op0_register())?.0;
+        let local = |r: usize| if written.contains(&r) { format!("r{r}") } else { format!("m.regs[{r}]") };
+        let a = local(dst);
+        let b = if i.op1_kind() == OpKind::Register {
+            local(register(i.op1_register())?.0)
+        } else { read(i, 1)? };
+        let flags = needed[index];
+        let value = match i.mnemonic() {
+            Mov => b,
+            Add if flags => format!("m.add({a},{b},32)"),
+            Add => format!("{a}.wrapping_add({b})"),
+            Sub | Cmp if flags => format!("m.sub({a},{b},32)"),
+            Sub => format!("{a}.wrapping_sub({b})"),
+            Cmp | Test if !flags => continue,
+            op => {
+                let symbol = match op { Xor => "^", Or => "|", _ => "&" };
+                if flags { format!("m.logic({a}{symbol}{b},32)") }
+                else { format!("{a}{symbol}{b}") }
+            }
+        };
+        if matches!(i.mnemonic(), Cmp | Test) {
+            source.push_str(&format!("{value};\n"));
+        } else {
+            source.push_str(&format!("let r{dst} = {value};\n"));
+            written.insert(dst);
+        }
+    }
+    for dst in written { source.push_str(&format!("m.regs[{dst}] = r{dst};\n")); }
+    let last = run[count-1].ip32();
+    source.push_str(&format!("m.steps += {count}; m.pc = {last};\n}} else {{\n"));
+    for i in run {
+        let (statement, _) = lower(i)?;
+        source.push_str(&format!("m.tick({})?; {statement}\n", i.ip32()));
+    }
+    source.push_str("}\n");
+    Ok(count)
+}
+
 fn generate_function(
     bytes: &[u8],
     function: &Function,
@@ -5309,9 +5415,12 @@ fn generate_function(
     for (address, block) in &blocks {
         // Inline the small list-scan and opcode-fetch successors into the
         // generated direct edges. Keep the loop and indirect dispatch intact.
-        let graphics_routine = matches!(function.start, 0x447720 | 0x446740 | 0x401850
+        let graphics_routine = matches!(function.start,
+            0x427020 | 0x4448d0 | 0x4461d0 | 0x43e730 | 0x442230 | 0x43fb10 | 0x43f830
+            | 0x445ed0 | 0x446000 | 0x4460e0 | 0x447720 | 0x446740 | 0x401850
             | 0x4483e0 | 0x43af10 | 0x43b0a0 | 0x40fad0 | 0x440550 | 0x40d490 | 0x445a50 | 0x4470e0
-            | 0x448a90 | 0x411490 | 0x4121f0 | 0x411070 | 0x40fa00 | 0x43ced0);
+            | 0x448a90 | 0x411490 | 0x4121f0 | 0x411070 | 0x40fa00 | 0x43ced0
+            | 0x427d50 | 0x426d90 | 0x464c70 | 0x40fc00 | 0x426a50);
         if graphics_routine && block.len() <= 10 && hot_successors(*address).is_empty() {
             source.push_str("#[inline]\n");
         } else if block.len() <= 8 && matches!(*address,
@@ -5334,10 +5443,15 @@ fn generate_function(
                 // Keep forward chains bounded, including across the old 256-byte seams.
                 let window = match function.start {
                     0x447720 | 0x446740 => 1024,
+                    0x428aa0 | 0x427b60 => 128,
                     _ if graphics_routine => 512,
                     _ => 64,
                 };
-                if target > *address && (blocks.len() <= 16
+                // Link every decoded forward edge in the bounded hot routine.
+                // Back edges still return to the local loop, keeping stack use bounded.
+                let whole_hot_routine = matches!(function.start, 0x4483e0 | 0x4448d0 | 0x4461d0 | 0x446740 | 0x445ed0 | 0x446000 | 0x4460e0 | 0x447720 | 0x448a90 | 0x40fad0 | 0x464c70)
+                    && function.end.saturating_sub(function.start) <= 2048;
+                if target > *address && (whole_hot_routine || blocks.len() <= 16
                     || target / window == *address / window
                     || target / 64 == *address / 64
                     || (matches!(function.start, 0x4470e0 | 0x446740 | 0x43b0a0 | 0x401850
@@ -5359,6 +5473,29 @@ fn generate_function(
             }
         }
         let links = if reviewed.is_empty() { &direct[..used] } else { reviewed };
+        if *address == 0x428aa0 && raw.starts_with(&[0x81,0xec,4,1,0,0,0x56,0x8b,0xb4,0x24,0x0c,1,0,0,0x57])
+            && [0x428aa6,0x428aa7,0x428aae,0x428aaf].iter().all(|pc| blocks.contains_key(pc)) {
+            source.push_str("if m.try_fob_entry() { return Ok(Flow::Jump(0x428aaf)); }\n");
+        }
+        if function.start == 0x4448d0 && *address == 0x444929
+            && raw.get(0x59..0x6d) == Some(&[0x8b,0x86,0x70,7,0,0,0x85,0xc0,0x74,0x2a,
+                0x8b,0x86,0x68,7,0,0,0x85,0xc0,0x75,0x20][..])
+            && [0x444933,0x44493d,0x44495d].iter().all(|pc| blocks.contains_key(pc)) {
+            source.push_str("if let Some(next) = m.try_contact_filter() {
+                if !m.link_block(next) { return Ok(Flow::Jump(next)); }
+                return if next == 0x44493d { b_0044493d(m) } else { b_0044495d(m) };
+            }\n");
+        }
+        if *address == 0x4448d0 && raw.starts_with(&[0x8b,0x44,0x24,4,0x83,0xec,0x10,
+            0x8d,0x4c,0x24,8,0x57,0x50,0x51,0xe8,0x7d,0x75,0xff,0xff])
+            && block.len() == 7 && block[6].code() == iced_x86::Code::Call_rel32_32
+            && block[6].next_ip32() == 0x4448e3 {
+            let call = block[6];
+            source.push_str(&format!(
+                "if m.try_record_scan_entry() {{ return Ok(Flow::Call{{target:{},return_to:{}}}); }}\n",
+                call.near_branch32(), call.next_ip32()
+            ));
+        }
         let forward_node = function.start == 0x43be90 && *address == 0x43beae
             && sha256(executable_bytes(bytes, 0x43beae, 16)?)
                 == "8794aad7d7363a2d6bd433b109e8c033a40807b9b2f0089e03ced69d25133428";
@@ -5371,7 +5508,52 @@ fn generate_function(
             if sha256(executable_bytes(bytes, u64::from(*address), length)?) != expected {
                 return Err("Reviewed FOB opcode prefix changed".into());
             }
-            source.push_str(&format!("if let Some(next) = m.try_fob_opcode::<{stack}>() {{ return Ok(Flow::Jump(next)); }}\n"));
+            // Resolve the live table entry first. Only fold the verified
+            // ADD EAX,2 / MOV [ECX],EAX / CALL rel32 handlers. Preserve
+            // checkpoints at all three heads, including short slices.
+            if !stack {
+                let mut arms = String::new();
+                for (&head, _) in blocks.range(0x428b00..=0x428d1e) {
+                    let offset = (head - function.start) as usize;
+                    if raw.get(offset..offset+6) != Some(&[0x83,0xc0,2,0x89,1,0xe8][..])
+                        || !blocks.contains_key(&(head+3)) { continue; }
+                    let Some(call) = blocks.get(&(head+5)).and_then(|b| b.first()) else { continue };
+                    if call.code() != iced_x86::Code::Call_rel32_32 || call.next_ip32() != head+10 {
+                        continue;
+                    }
+                    arms.push_str(&format!("{head} => {},\n",call.near_branch32()));
+                }
+                source.push_str(&format!("if let Some(next) = m.try_fob_opcode::<false>() {{
+                    if next != 0x428af9 || !m.link_block(next) {{ return Ok(Flow::Jump(next)); }}
+                    let head = match b_00428af9(m)? {{
+                        Flow::Jump(head) => head,
+                        other => return Ok(other),
+                    }};
+                    let target = match head {{
+                        {arms}
+                        _ => return Ok(Flow::Jump(head)),
+                    }};
+                    if !m.link_block(head) {{ return Ok(Flow::Jump(head)); }}
+                    m.tick(head)?;
+                    m.regs[0] = m.add(m.regs[0], 2, 32);
+                    if !m.link_block(head + 3) {{ return Ok(Flow::Jump(head + 3)); }}
+                    m.tick(head + 3)?;
+                    m.memory.write32(m.regs[1], m.regs[0])?;
+                    if !m.link_block(head + 5) {{ return Ok(Flow::Jump(head + 5)); }}
+                    m.tick(head + 5)?;
+                    return Ok(Flow::Call {{target, return_to: head + 10}});
+                }}\n"));
+            } else {
+            let jump = if stack { 0x427b7e } else { 0x428af9 };
+            if blocks.get(&jump).is_some_and(|b| b.len() == 1 && b[0].code() == iced_x86::Code::Jmp_rm32) {
+                source.push_str(&format!("if let Some(next) = m.try_fob_opcode::<{stack}>() {{
+                    if next == {jump} && m.link_block(next) {{ return b_{jump:08x}(m); }}
+                    return Ok(Flow::Jump(next));
+                }}\n"));
+            } else {
+                source.push_str(&format!("if let Some(next) = m.try_fob_opcode::<{stack}>() {{ return Ok(Flow::Jump(next)); }}\n"));
+            }
+            }
         }
         if !links.is_empty() {
             let extra = if forward_node { ", linked_backedge: bool" } else { "" };
@@ -5682,6 +5864,14 @@ fn generate_function(
                 return Ok(Flow::Jump(next));
             }\n");
         }
+        // 004483F9 saves EBP/EDI and passes node + 992 to the next call.
+        // Only merge the two blocks when the intervening boundary is open.
+        if function.start == 0x4483e0 && *address == 0x4483f9 && block.len() == 3
+            && blocks.get(&0x448400).is_some_and(|b| b.len() == 3 && b[2].near_branch32() == 0x440dc0)
+            && raw.get(25..44) == Some(&[0x55,0x57,0xbd,1,0,0,0,0x8d,0x86,0xe0,3,0,0,
+                0x50,0xe8,0xb4,0x89,0xff,0xff][..]) {
+            source.push_str("if m.try_scene_argument() { return Ok(Flow::Call{target:0x440dc0,return_to:0x44840c}); }\n");
+        }
         // Only fuse the verified two loads and pushes followed by CALL 0043AF10.
         // Keep the scalar path for split blocks, faults and partial budgets.
         if function.start == 0x43b0a0 && *address == 0x43b0a6 && block.len() == 5
@@ -5718,8 +5908,6 @@ fn generate_function(
 ");
             cursor = count;
         }
-        // Match both the original bytes and the decoded boundaries. A split
-        // block or changed executable keeps the ordinary instruction path.
         if function.start == 0x447720 && *address == 0x447720 && cursor == 7
             && block.len() == 14 && block[7].ip32() == 0x447738
             && raw.get(24..54) == Some(&[0x8b,0x8d,0xec,7,0,0,0xc7,0x44,0x24,0x10,0,0,0,0,
@@ -5736,8 +5924,82 @@ fn generate_function(
                 source.push_str(&format!("if m.try_draw_argument::<{first}>() {{return Ok(Flow::Call{{target:0x412c30,return_to:{ret}}});}}\n"));
             }
         }
+        const RECORD_TAIL: &[u8] = &[
+                    0x89,0x84,0x24,0x80,0,0,0,0x8d,0x54,0x24,0x20,0x89,0x8c,0x24,0x84,0,0,0,
+                    0x8d,0x44,0x24,0x18,0x52,0x8b,0x56,0x60,0x8d,0x4c,0x24,0x58,0x50,0x51,
+                    0x56,0x52,0x89,0x7c,0x24,0x5c,0xc7,0x44,0x24,0x2c,0,0,0x80,0x3f
+                ];
+        let mut batch_record = false;
+        let fields: Option<(&[u8], usize, &str)> = match (function.start, *address) {
+            (0x447720, 0x447763) => Some((&[
+                0x8d,0x14,0x40,0xc1,0xe2,3,0x2b,0xd0,0x8b,0x81,0xb0,0x0f,0,0,
+                0x8b,0x0e,0xc7,0x44,0x24,0x20,0,0,0x80,0x3f,0x8d,0x3c,0x90,
+                0x8b,0x56,4,0x8b,0x46,12,0x89,0x4c,0x24,0x5c,0x8b,0x4e,16,
+                0x89,0x54,0x24,0x60], 12, "m.try_record_fields()")),
+            (0x446740, 0x446773) => Some((&[
+                0xdb,0x46,0x2c,0x8b,0x56,0x78,0x8b,0x4e,0x7c,0x89,0x54,0x24,0x28,
+                0x8b,0x96,0x80,0,0,0], 5, "m.try_actor_fields()?")),
+            _ => None,
+        };
+        if let Some((signature, count, kernel)) = fields {
+            let offset = (*address - function.start) as usize;
+            if cursor == 0 && block.len() >= count && raw[offset..].starts_with(signature)
+                && block[count-1].next_ip32() == *address + signature.len() as u32 {
+                batch_record = function.start == 0x447720 && *address == 0x447763
+                    && count == 12 && block.len() >= 25 && block[12].ip32() == 0x44778f
+                    && raw[offset+signature.len()..].starts_with(RECORD_TAIL)
+                    && block[24].next_ip32() == 0x44778f + RECORD_TAIL.len() as u32;
+                if batch_record { source.push_str("if !m.try_draw_record_batch() {\n"); }
+                source.push_str(&format!("if !{kernel} {{\n"));
+                for instruction in &block[..count] {
+                    let (statement, _) = lower(instruction)?;
+                    source.push_str(&format!("m.tick({})?;\n{statement}\n", instruction.ip32()));
+                }
+                source.push_str("}\n");
+                cursor = count;
+            }
+        }
         while cursor<block.len() {
             let tail = block[cursor].ip32();
+            let entity: Option<(usize, &[u8], &str)> = match (function.start, tail) {
+                (0x447720, 0x44778f) => Some((13, RECORD_TAIL, "try_record_call_frame")),
+                (0x446740, 0x44678d) => Some((4, &[
+                    0x89,0x4c,0x24,0x2c,0x8b,0x4e,0x6c,0x89,0x54,0x24,0x30,0x8b,0x6e,0x74
+                ], "try_actor_coordinates")),
+                (0x4483e0, 0x44841e) => Some((7, &[
+                    0x8b,0x8e,0xa4,0,0,0,0x8b,0x96,0xa0,0,0,0,0x51,0x8b,0x8c,0x24,0xa4,0,0,0,
+                    0x52,0x51,0x50
+                ], "try_scene_child_args")),
+                _ => None,
+            };
+            if let Some((count, signature, method)) = entity {
+                let offset = (tail - function.start) as usize;
+                if cursor + count <= block.len()
+                    && raw.get(offset..offset + signature.len()) == Some(signature)
+                    && block[cursor + count - 1].next_ip32() == tail + signature.len() as u32 {
+                    source.push_str(&format!("if !m.{method}() {{\n"));
+                    for instruction in &block[cursor..cursor + count] {
+                        let (statement, _) = lower(instruction)?;
+                        source.push_str(&format!("m.tick({})?;\n{statement}\n", instruction.ip32()));
+                    }
+                    source.push_str("}\n");
+                    cursor += count;
+                    if batch_record && tail == 0x44778f { source.push_str("}\n"); }
+                    continue;
+                }
+            }
+            if function.start == 0x445ed0 && tail == 0x445eda && cursor + 6 <= block.len()
+                && raw.get(10..25) == Some(&[0x53,0x55,0x56,0x8b,0x74,0x24,0x24,
+                    0x8b,0x5c,0x24,0x14,0x8b,0x6c,0x24,0x10][..]) {
+                source.push_str("if !m.try_matrix_args() {\n");
+                for i in &block[cursor..cursor+6] {
+                    let (statement, _) = lower(i)?;
+                    source.push_str(&format!("m.tick({})?;\n{statement}\n", i.ip32()));
+                }
+                source.push_str("}\n");
+                cursor += 6;
+                continue;
+            }
             let exit = match (function.start,tail) {
                 (0x447720,0x447756 | 0x447934) => Some((776u32,true,false)),
                 (0x446740,0x446a58) => Some((420,true,false)),
@@ -5769,6 +6031,54 @@ fn generate_function(
                 if graphics_routine && cursor + 1 < block.len() {
                     let a = block[cursor];
                     let b = block[cursor + 1];
+                    // Read three object fields together, retaining the original x87 push.
+                    // Reuse the computed address for both LEA and its consuming PUSH.
+                    // Keep the first register write visible on a partial budget or stack fault.
+                    if a.code() == iced_x86::Code::Lea_r32_m
+                        && b.code() == iced_x86::Code::Push_r32
+                        && a.op0_register() == b.op0_register() && a.op0_register() != Register::ESP
+                        && a.segment_prefix() == Register::None
+                        && (cursor + 2 == block.len() || block[cursor+2].mnemonic() != Mnemonic::Push)
+                    {
+                        let reg = register(a.op0_register())?.0;
+                        let addr = self::address(a)?;
+                        source.push_str(&format!("m.tick({})?; let ptr={addr}; m.regs[{reg}]=ptr;\nm.tick({})?; m.push32(ptr)?;\n", a.ip32(), b.ip32()));
+                        cursor += 2;
+                        continue;
+                    }
+                    if function.start == 0x446740 && a.code() == iced_x86::Code::Fild_m32int
+                        && cursor + 2 < block.len() {
+                        let c = block[cursor + 2];
+                        if [b,c].iter().all(|i| i.code() == iced_x86::Code::Mov_r32_rm32
+                            && i.op1_kind() == OpKind::Memory && i.memory_base() == a.memory_base())
+                            && [a,b,c].iter().all(|i| i.segment_prefix() == Register::None)
+                            && b.op0_register() != c.memory_base() && b.op0_register() != c.memory_index() {
+                            source.push_str(&format!("if !m.try_fild_pair([{},{},{}],[{},{}],{},{})? {{\n",
+                                self::address(a)?, self::address(b)?, self::address(c)?,
+                                register(b.op0_register())?.0, register(c.op0_register())?.0, a.ip32(), c.ip32()));
+                            for i in [a,b,c] {
+                                let (statement, _) = lower(i)?;
+                                source.push_str(&format!("m.tick({})?; {statement}\n",i.ip32()));
+                            }
+                            source.push_str("}\n");
+                            cursor += 3;
+                            continue;
+                        }
+                    }
+                    // Preserve XOR flags and the cleared destination on a faulting byte load.
+                    if matches!(function.start, 0x446000 | 0x4460e0)
+                        && a.mnemonic() == Mnemonic::Xor && a.op0_kind() == OpKind::Register
+                        && a.op1_kind() == OpKind::Register && a.op0_register() == a.op1_register()
+                        && b.code() == iced_x86::Code::Mov_r8_rm8 && b.op1_kind() == OpKind::Memory
+                        && b.segment_prefix() == Register::None {
+                        let (dst, _, width) = register(a.op0_register())?;
+                        if width == 32 && register(b.op0_register())? == (dst,0,8) {
+                            source.push_str(&format!("m.tick({})?; m.logic(0,32); m.regs[{dst}]=0; m.tick({})?; m.regs[{dst}]={};\n",
+                                a.ip32(), b.ip32(), read(b,1)?));
+                            cursor += 2;
+                            continue;
+                        }
+                    }
                     if [a,b].iter().all(|i| i.code() == iced_x86::Code::Mov_rm32_r32
                         && i.op0_kind() == OpKind::Memory && i.segment_prefix() == Register::None)
                         && a.memory_base() == b.memory_base()
@@ -5790,12 +6100,42 @@ fn generate_function(
                     }
                     if [a,b].iter().all(|i| i.code() == iced_x86::Code::Mov_r32_rm32
                         && i.op1_kind() == OpKind::Memory && i.segment_prefix() == Register::None)
+                        // Stack and object fields usually occupy distinct pages.
+                        // Leave mismatched bases scalar so the next pair can still fuse.
+                        && a.memory_base() == b.memory_base()
+                        && a.memory_index() == b.memory_index()
+                        && a.memory_index_scale() == b.memory_index_scale()
                         && a.op0_register() != b.memory_base() && a.op0_register() != b.memory_index()
                     {
                         let ra = register(a.op0_register())?.0;
                         let rb = register(b.op0_register())?.0;
                         let x = self::address(a)?;
                         let y = self::address(b)?;
+                        // 0043AF10 reads three components in reverse address order.
+                        // Materialize all addresses only when earlier loads cannot change them.
+                        if let Some(&c) = block.get(cursor + 2) {
+                            if c.code() == iced_x86::Code::Mov_r32_rm32
+                                && c.op1_kind() == OpKind::Memory
+                                && c.segment_prefix() == Register::None
+                                && c.memory_base() == a.memory_base()
+                                && c.memory_index() == a.memory_index()
+                                && c.memory_index_scale() == a.memory_index_scale()
+                                && [a, b].iter().all(|i| i.op0_register() != c.memory_base()
+                                    && i.op0_register() != c.memory_index())
+                            {
+                                let rc = register(c.op0_register())?.0;
+                                let z = self::address(c)?;
+                                source.push_str(&format!(
+                                    "if !m.try_graphics_triple([{x},{y},{z}],[{ra},{rb},{rc}],{}) {{\n", c.ip32()));
+                                for i in [a, b, c] {
+                                    let (statement, _) = lower(i)?;
+                                    source.push_str(&format!("m.tick({})?; {statement}\n", i.ip32()));
+                                }
+                                source.push_str("}\n");
+                                cursor += 3;
+                                continue;
+                            }
+                        }
                         source.push_str(&format!("if !m.try_graphics_pair({x},{y},{ra},{rb},{}) {{\n",b.ip32()));
                         for i in [a,b] {
                             let (statement, _) = lower(i)?;
@@ -5839,6 +6179,23 @@ fn generate_function(
                     }
                     source.push_str("}\n");
                     cursor += moves;
+                    continue;
+                }
+                let pops = block[cursor..].iter().take(8).take_while(|i| {
+                    i.code() == iced_x86::Code::Pop_r32
+                        && matches!(register(i.op0_register()), Ok((idx, _, 32)) if idx != 4)
+                }).count();
+                if graphics_routine && pops >= 2 {
+                    let args = &block[cursor..cursor + pops];
+                    let regs: Vec<_> = args.iter().map(|i| register(i.op0_register()).unwrap().0).collect();
+                    let last = args[pops-1].ip32();
+                    source.push_str(&format!("if !m.try_pop_regs({regs:?},{last}) {{\n"));
+                    for i in args {
+                        let (statement, _) = lower(i)?;
+                        source.push_str(&format!("m.tick({})?;\n{statement}\n",i.ip32()));
+                    }
+                    source.push_str("}\n");
+                    cursor += pops;
                     continue;
                 }
                 let pushes = block[cursor..].iter().take(8).take_while(|i| {
@@ -5904,6 +6261,13 @@ fn generate_function(
                     let(statement,end)=lower(i)?;assert!(!end);source.push_str(&statement);source.push('\n');
                 }
                 source.push_str("}\n");cursor+=count;continue;
+            }
+            if graphics_routine && !matches!(function.start, 0x464c70 | 0x40f7a0) {
+                let consumed = register_run(&mut source, &block[cursor..])?;
+                if consumed != 0 {
+                    cursor += consumed;
+                    continue;
+                }
             }
             let i=block[cursor];cursor+=1;
             source.push_str(&format!(
@@ -6024,7 +6388,8 @@ fn generate_function(
         // still stop at the exact instruction, even when a memory read faults.
         if graphics_routine && block.len() >= 3 {
             let body = &source[scalar_start..];
-            if !body.contains("m.try_") && !body.contains("m.steps")
+            if !body.contains("fn ") && !body.contains("m.steps")
+                && !body.contains("try_fob_opcode") && !body.contains("try_entity_link_walk")
                 && body.matches("m.tick(").count() == block.len()
                 && !body.contains("loop {") && !body.contains("while ")
             {
@@ -6391,6 +6756,11 @@ pub fn prepare_profile(source: &Path, destination: &Path, profile: InitProfile) 
         && stop != 0xfffffffe
     {
         return Err("Selected stop is not a generated control-flow boundary".into());
+    }
+    if selected_functions.iter().any(|f| f.start == 0x447720)
+        && sha256(executable_bytes(&bytes, 0x447720, 0x5e8)?)
+            != "e2ff325aa02965c3acbf09fc004e4cfca91cb10e4e17b61cbae39d9de33d53c2" {
+        return Err("Reviewed draw routine 00447720 changed".into());
     }
     block_dispatch::emit(&mut dispatch, &routes, &selected_functions);
     // Keep profiling metadata outside the dispatch hot path. Each PC belongs

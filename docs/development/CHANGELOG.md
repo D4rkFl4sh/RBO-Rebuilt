@@ -1,5 +1,129 @@
 # Development log
 
+- S1A1 v0.2.987, 35 occupied enemy slots. Recompiler aot.rs and aot/block_dispatch.rs emit direct hot entry paths for 00447720 children 00446740, 00445ED0, 00446000 and 004460E0, scene 004483E0 and contact 004448D0. Interior resumes, linked calls, stack effects and stop checks remain. Runtime machine.rs and profiling.rs cache exact XY offsets at 0044690B with x87 control and incoming/outgoing status (offset_quad), share equivalent XYZ projections at 0040F7B5 and precompute FOB CMP flags for 00428ADA and 00427B60. Addresses indicate reviewed execution sites, functional labels inferred. Host gameplay_metrics.rs reports RBO_OTHER_LOAD by occupied count and update delta. Ratios normalize frame residuals and do not attribute time to individual enemies. Runtime presentation.rs coalesces unchanged 00410D80 visual metadata, including during recovery. Guest queue writes and ticks remain live. Vulkan frontend.rs, renderer.rs, d3d11/mod.rs and render_lane.rs reuse identical geometry across command positions, clip raw projected vertices early and start bounded batches earlier on the optional worker. Runtime files/prefetch.rs increases speculative image and archive prefix reads. No clock, arithmetic precision, worker default or installation changes.
+- Validation only. Parsed 11 Rust sources and a synthetic dispatch fragment without compiling. Checked 128 cached flag cases and a 100000-operation queue collision model. Added Rust tests for direct calls, cached offsets, opcode boundaries and tag collisions. Tests unexecuted. No builds, launches, tools installed or publication. Pending performance and equivalence checks against 8b27c3ff and b5b07a47, especially 30 s idle and 30 s at 35 occupied slots, non-replayed FPS, low 1%, APS, HUD and texture order. Worker timing applies only with RBO_RENDER_THREAD=1. Read-ahead cannot guarantee elimination of synchronous loads.
+
+- S1A1 v0.2.987 macro round. Runtime files.rs and files/prefetch.rs reduce path allocations, avoid redundant normal Windows archive probes, split slow open timing, warm the BG01 prefix on a bounded worker, and skip large speculative PAC tails. Host lib.rs, callback_probe.rs, ddraw_session.rs and vulkan_session.rs trigger warming, prepare pending texture conversions and retain bounded upload scratch. Runtime machine.rs and profiling.rs plus recompiler aot.rs fuse checked 00447720 setup, retain more exact matrix results, reuse complete XYZ projections, group inactive layers and pair actor/scene reads. Host gameplay_metrics.rs reports residual cohorts and sampled register matches. Vulkan renderer.rs and render_lane.rs skip clean spans, group uploads and bypass synchronous hot locks. scripts/profile_entities.ps1, scripts/compare_opening.py and docs/vulkan-render-thread.md cover isolation and historical comparison. No new tools, builds, launches or publishing. Parsed 12 Rust files and PowerShell. Matched 90 source bytes, ran 10,000 offset, 20,000 layer and 3,000 range model checks and replayed the comparator on 55 openings. Rust tests added but unexecuted. Pending compilation, live equivalence, texture inspection, APS and performance validation. BG01 prefix is speculative and register matches are not proof of ownership.
+
+- S1A1 recovery. Updated rbo-recomp aot.rs and aot/block_dispatch.rs to restore forward links and small-block inlining for 00447720 by default. Kept structured draw as an experiment. Vulkan render_lane.rs and renderer.rs now opt into worker and indexed quads separately and skip worker barriers without a worker. Added isolated variants to scripts/profile_entities.ps1 and a read-only opening comparison in scripts/compare_opening.py. Documented in docs/vulkan-render-thread.md. Rust and PowerShell syntax checks passed. Compared sessions 0813ca37 and 14167e33 (215.760 to 167.791 FPS, low 105.794 to 98.588). Checked the stability exception and dispatch reporting with 67f3a677 versus 14167e33. No builds or gameplay tests. Recheck generated links, rendering, x87 equivalence and three gameplay phases on the next user build.
+
+- Added sampled update timing and host render timing grouped by updates and repeated frames. Log FLDCW changes and DirectDraw cooperative flags. Optional RBO_FPU_F64=1 compares scalar arithmetic results bit for bit inside linked 00447720 dispatches while preserving the x87 result. Batched kernels and unlinked continuations are outside this comparison. Runtime validation pending.
+
+- Fixed round 9 record-scan entry at 004448D0. Emit the call target and return address from the decoded CALL, which targets 0043BE60. The previous hardcoded target 00443960 caused a null-derived read at 00443996. Runtime validation pending.
+
+- Round 9. Expanded the checked x87 vertex batches from four to eight on longer runs, keeping four as the limit on shorter runs and respecting action and instruction budgets. Added checked stack setup for the FOB entry at 428AA0 and record scan at 4448D0. Linked the script stack operation at 427020 and added RBO_UPDATE_PEAK to attribute slow frames with at least three logic updates. Runtime equivalence and performance pending.
+
+- Round 8. Updated aot.rs and aot/block_dispatch.rs, runtime machine.rs, memory.rs, profiling.rs and host gameplay_metrics.rs. Narrowed 4483E0 forward linking, grouped checked record/actor loads and scene stack setup, linked the FOB jump-table block and selected logic helpers, expanded local flow for 43FD50, 43FB10, 43F830, 442230 and 43E730. Preserve original FILD/FSTP and fallback ticks. Halved draw-child sampling with corrected weight. RBO_OTHER_PHASE estimates residual by window from detailed samples. RBO_LOGIC_PHASE measures sampled dispatches inside updates, including nested work. RBO_ENEMY_WINDOW counts occupied slots and scene visits separately. Five original entry hitches had ReadFile at 20000410 and 37–43 ms file time. RBO_HITCH now includes requested bytes. Checked source signatures and 100,000 offset cases. Added alias/partial-budget test. Pending compilation, differential execution and equivalent 30-enemy runs. AI versus collision ownership remains unconfirmed.
+
+- F10 crash 0044B00B. AOT reset stores in 0044AEC0 now extend four runtime free lists by 32 nodes each in development. Poison Spore capacity checks include all four lists. Unlimited waits at capacity. Static verification only, gameplay pending.
+
+- Fixed the development F10 Poison Spore path after two null accesses at 0045E971. The original reset builds a 35-node auxiliary pool with stride 468. Development redirects the reset bounds to a separate 67-node pool, retaining three nodes above the 64 enemy slots. Spawn capacity is bounded by vacant slots and both free lists, checked again before each spawn. Log individual successes and stop a refill when capacity is exhausted. Runtime validation pending.
+
+- Round 7. Developer F10 loads Poison Spore, offers Spawn maximum and refill, and uses 64 total slots (32 outside development). Existing enemies and object/resource limits still apply. Keep RBO_PORING log keys. Share stack checks at 447720, 4483E0, 445ED0 and 43B0A0, link 4483E0 blocks, batch register restores including 446000/4460E0, skip irrelevant widescreen comparisons, and reuse clean reads in the FOB and entity paths. RBO_ENTITY_WINDOW and RBO_ENTITY_FUNCTION report sampled work and dispatch costs per gameplay window. Visits are not unique enemies. No changes to x87, tick rate or replay policy. Pending build and runtime validation, including AI/collision attribution.
+
+- Fixed intermittent F10 access across developer launches. Logs 142300 and 142420 alternated between 50 and 32 slots because secondary sessions were excluded. Enable diagnostics for every local development runner session. Reap exited process wrappers before Play decides whether the new session needs isolated saves. Portable runner continues to clear the debug flag. PowerShell syntax checked without building.
+
+- Fixed disabled F10 in session 140307 (RBO_PORING_CONFIG enabled=false slots=32). The development runner now identifies its local source checkout and enables the debug flag for the primary session even when an already-open launcher has the old Play handler. Portable packages use portable_runner.ps1, which clears the flag. PowerShell syntax checked. No build or game run.
+
+- Fixed repeated 0112/F100 crash following session 134949. Bare SC_KEYMENU is swallowed in the live window independently of developer access, including queued delivery. F10 access now uses the machine's existing developer-only 50-slot configuration. RBO_PORING_CONFIG records the effective settings at startup. Syntax checked without building.
+
+- Fixed F10 session 134747 failing on WM_SYSCOMMAND / SC_KEYMENU (0112 / F100). Consume the bare native keyboard-menu command in developer sessions and keep it out of guest marshalling in the queued path. Syntax checked without building.
+
+- Fixed E0308 in the 50-slot AOT generator check by converting its diagnostic String to the generator's boxed error. No build performed.
+
+## 50 simultaneous enemy slots in developer sessions
+
+- The AOT generator redirects the verified slot reset, scans, allocation and release to a separate 50-slot guest region when launched with the development debug option. The normal guest table stays at 32. References used by adjacent structures at 004222A1 and 00422D49 are preserved.
+- The F10 menu and refill use the same table and capacity as the game. The shared object allocator and occupied stage slots can reduce the number of extra Porings available.
+- Syntax and whitespace checked. Test fixture covers the final extended slot. No build or gameplay test performed.
+
+## Developer launcher Poring refill
+
+- F10 is enabled by the local development launcher's primary Play session. The portable runner clears the opt-in. The setting is a launch flag for diagnostics, not an authentication mechanism.
+- Unlimited mode refills free slots at most once every 120 logic updates while the same local stage and area remain active. The existing 32-slot simultaneous limit still applies. F10 can stop the refill. RBO_PORING logs each batch.
+- Checked syntax and whitespace without making a build or launching the game.
+
+## F10 menu crash on Cancel and quantity selection
+
+- Both 133454 and 133548 sessions stopped on native message 0093 before spawning. callback_probe.rs keeps Windows UAH menu notifications 0090–0095 in DefWindowProcA and keeps both native parameters out of the guest queue. Added routing assertions.
+- poring_debug.rs retains its menu guard through DestroyMenu and handles owner-draw notifications. RBO_PORING_MENU records the selection (zero for dismissal), RBO_PORING_BEGIN distinguishes the start of spawning from RBO_PORING completion.
+- Static syntax and whitespace checks only. No build, game run, tool installation or settings changes. Retest cancellation and one Poring in a local stage.
+
+## Offline F10 Poring load test (Windows)
+
+- callback_probe.rs intercepts F10 on the outer live game message pump and opens poring_debug.rs after DispatchMessage service completion. The native menu offers 1 through the current number of free enemy slots, with Esc to cancel. Menu time is excluded via the existing source clock and metrics pause boundaries. Start a new 10-second sample after each selection.
+- Read-only analysis of base code and SystemDataTable.FOB. Resolve the exact enemy path in the 004310A0 filename array, reuse the 00421E40 bank or request it through 0043D6C0 as at 0042B59E. Check 00421E80 slots and 0043C970 allocator, then invoke 00421F80 via a saved cdecl guest frame using the 00422816 stack layout. Slot count and lookup are confirmed statically. Spawn coordinates, event defaults and behavior across stages remain experimental. RBO_PORING logs requests, successful allocations and remaining capacity.
+- Diagnostic use only. Extra enemies affect gameplay, can occupy upcoming wave slots and are outside recorded player inputs. Avoid saving benchmark replays. Uses the gameplay metrics gate (excludes recognized ranking replays, cannot distinguish every demonstration). No changes to original resources, timing rate or x87 implementation.
+- Added synthetic tests for name and slot filtering and cdecl register restoration. Rust syntax, formatting of the new module and whitespace checked. No build, test execution, game launch, tool installation or configuration changes. Verify F10 in a local stage, cancel, then try one and five before larger groups.
+
+## Round 6 - per-object drawing and controlled profiling
+
+- 00446740 groups FILD and two independent field loads on a checked page. The signed input goes through the same x87 method. 00445ED0 now uses the graphics load groups. Both and 00446000/004460E0 allow bounded forward links. The latter pair lowers zero-and-load byte sequences with the original flags and fault order.
+- RBO_DRAW_CHILD samples 1/4 of detailed gameplay calls independently. sampled_calls and sampled_linked_ns are raw samples. estimated_ms_per_detailed_frame multiplies by four. Linked spans may overlap. No simulation or replay policy changes.
+- PAC reads of at least 64 KiB can start bounded read-ahead after a seek. Small random probes still bypass it.
+- Optional optimized BuildOnly experiments in scripts/build_initialization.ps1 accept -GuestThinLto -GuestCodegenUnits 8 (compare 1, 8 and default separately). Use -GuestPgo train -GuestTrainingSession round6, exercise S1A1 idle and combat plus S6A4, exit normally, then scripts/profile_guest.ps1 -MergePgo -GuestTrainingSession round6 and -GuestPgo use with the same session in the build script. Use a fresh name for each training set.
+- scripts/profile_guest.ps1 -GameProcessId PID -Seconds 10 records a Samply profile with executable hash and earliest surviving thread ID as a main-thread candidate. Verify against the game loop stack. Compare uninstrumented runs separately. No training or compilation performed here.
+
+## Round 5 - CPU and submission profiling
+
+- crates/rbo-recomp/src/aot.rs groups up to twelve full-width integer register operations with local values, backward flag liveness and a scalar budget fallback. Extend bounded forward links to 00448A90, 0040FAD0 and 00464C70. Runtime memory.rs reads adjacent clean-page words from a single checked slice.
+- aot/block_dispatch.rs, runtime machine.rs and profiling.rs and host gameplay_metrics.rs report RBO_DRAW_CHILD for detailed gameplay samples inside 00447720. Linked spans can include nested work and end at a service boundary. Renderer queue reports include submission waits in nanoseconds.
+- scripts/build_initialization.ps1 accepts GuestSymbols and GuestDisableDebugAssertions as independent optimized BuildOnly experiments alongside GuestThinLto and GuestPgo. scripts/profile_guest.ps1 supports a 10 s Samply attachment by GameProcessId, MergePgo with matching llvm-profdata and opening an existing RenderDoc Capture.
+- Rust AST and PowerShell syntax checks passed. Independent model checked 50000 flag-mask sequences. Generated execution, external profiling, PGO, Thin LTO, APS and FPS measurements await separate runtime tests. No tool installation or game build.
+
+## English WIP replay labels
+
+- Translate replay saving prompts, slot selection and replay metadata labels in the English runtime copy of RESULT.IMG. Use DF_SOUW5_12 at 14 px for red gradient headings and prompts and 12 px for metadata. Leave the numeral rows and PAGE sprites intact. Checked source glyph widths and whitespace without compiling. Verify draw placement and tint in gameplay.
+
+## Tavern keeper after defeat
+
+- Translate the post-defeat tavern reply using the existing English WIP dialogue profile. Scope is limited to the two lines in the runtime lobby atlas.
+
+## Round 4 — direct graphics flow and vertex preparation
+
+- The AOT generator links decoded forward edges throughout 00447720 within a 2 KiB function bound. Back edges use the local loop. Block budgets, stop boundaries and x87 operations still use the existing paths.
+- The renderer reuses the comparison already performed for geometry-only submissions. The packed mirror refreshes upload spans and skips the verified clean gap.
+- Whitespace check passed. The installed toolchains lack rustfmt. Runtime performance and generated code execution require a gameplay test. Early resource preloading remains open.
+
+## Round 4 — linked dispatch and opening diagnostics
+
+- Linked calls through 00447720, 00446740 and 004483E0 now check the slice once while preserving guest stack writes and the original boundary fallback.
+- RBO_OTHER_FUNCTION ranks the residual samples independently of the general CPU top 30. Close profiling separates handle lookup, resource drop and bookkeeping. The resource worker starts during file-service initialization.
+- Static whitespace check only. Generated code, gameplay and non-replay FPS remain to be tested. Resource preloading and removal of redundant graphics work remain open.
+
+## Font Lab user-supplied atlases
+
+Font Lab extracts 62 Latin glyphs from the supplied alphabet and lists eight title sheet regions as sprite references. Source atlases stay in ignored out/font-lab-atlases. Glyph count and generated preview checked with --prepare. Exact font names and browser rendering remain unverified. No game build or tool installation.
+
+## Round 3 — opening CPU cost
+
+Stage 1 Area 1 Vulkan 191243 / 004711 / 005259. Non-replay FPS 145.088 / 140.597 / 138.379. One-update median interval 6.886 / 7.133 / 7.244 ms. Guest cost 5.876 / 6.059 / 6.179 ms. These observations identify CPU pressure but cannot isolate a single cause.
+
+- crates/rbo-recomp/src/aot.rs only groups adjacent loads with matching addressing terms. Mixed stack and object triples in 00447720 can fall through to scalar reads and block a subsequent pair. Keep page checks and instruction fallback.
+- crates/rbo-runtime/src/machine.rs compares vertex coordinates before matrix data and moves sampled dispatch into a separate routine. Same sample decisions, tick schedule and x87 arithmetic.
+- Checks: Rust parser, diff whitespace and independent sample routing model. No build, game execution, tools installed or configuration changes. Verify generated code and measured non-replay lows on the next run.
+
+
+## Round 2 — Stage 1 Area 1 performance regression
+
+- rbo-recomp/src/aot.rs and rbo-runtime/src/machine.rs restore the separate checked 00447720 entry and lookup, and the previous direct-branch window sizes. Keep FOB and other local dispatch improvements.
+- rbo-render-vulkan/src/frontend.rs checks only the matching geometry slot before preparing vertices. Vulkan replay estimates in rbo-host-win32/src/vulkan_session.rs use the end of the actual presentation, excluding downstream diagnostics.
+- rbo-host-win32/src/gameplay_metrics.rs retains large-hitch attribution and aggregates while limiting overlapping verbose events on severe stalls. Keep file close and PAC behavior, 120 APS and x87 operations.
+- Checks: rustfmt syntax, git diff whitespace, review of emitted entry guard. No build or gameplay validation. Compare fresh-frame FPS, 1% low and replay counts independently. A single run cannot isolate the original regression.
+
+
+## Tester gameplay CPU, recovery and queue review (after 0.2.987)
+
+- Points 1, 3, 5–7, 11, 13–19 and 21. rbo-recomp/src/aot.rs and aot/block_dispatch.rs, rbo-runtime/src/machine.rs and memory.rs. Fuse the verified 00447720 stack entry with record selection and defer SUB flags until a fallback needs them. 0043AF10 and matching blocks load three independent components from one validated page. Extend direct forward edges and local dispatch, keeping scalar slice exits. Addresses describe observed code patterns. Partial coverage of complex functions, register allocation still belongs to LLVM.
+- Points 2 and 10. rbo-runtime/src/fixed_step.rs and rbo-host-win32/src/callback_probe.rs. Offline recovery can draw after 12 updates and 100 ms of ongoing recovery. Keep debt, 120 Hz and the 24-step ceiling. Coalesce voluntary yields during recovery.
+- Points 4 and 12. rbo-host-win32/src/gameplay_metrics.rs. Six extra owner counters, all-area hitch reporting. Below 33 ms only every 16th frame is eligible for detailed slow logs. Aggregates still include all frames. Compare log counts using a common threshold.
+- Points 8, 9, 20 and 24. machine.rs uses the current globals page for eligible FOB operands and blends more input bits into vertex and dot cache indices. Full operands and x87 state still determine hits.
+- Points 23, 25–27 and 30. rbo-render-vulkan/src/frontend.rs and renderer.rs. Probe adjacent geometry slots before preparing vertices. Reuse alternate pipeline and uniform entries and consecutive texture bindings. Split large dirty uploads around one clean gap of at least 64 KiB. Preserve draw order. Guest drawing still executes before host plan validation.
+- Points 28–29. rbo-runtime/src/files/prefetch.rs releases speculative capacity at EOF and on queue rejection for subsequent PAC and image reads. No predictive scene preloading or change to native close semantics.
+- Point 22 pending. No target/guest-pgo/gameplay.profdata available. PGO and ThinLTO comparisons require builds. No tool installation or configuration changes.
+- Checks: Rust syntax via rustfmt, whitespace check, independent Python models of 5,000 upload patterns and 100,000 timing polls. Added Rust regression cases for credit retention and load rejection. No builds or test binaries run. Type checking, generated execution, visual equivalence, frame times, profiler overhead and the impact on slow systems await validation.
+
+
 ## Stage 1 Area 1 opening and update timings (185025)
 
 See [measurements and 48-point review](opening-185025.md). Changed rbo-recomp/src/{aot.rs,aot/block_dispatch.rs}, rbo-runtime/src/{machine,memory,x87,profiling,graphics,files,files/prefetch}.rs, rbo-render-vulkan/src/{frontend,renderer,d3d11/mod}.rs, rbo-host-win32/src/{gameplay_metrics,vulkan_session}.rs and scripts/build_initialization.ps1. Guarded CPU paths, graphics reuse, PAC reads, metrics and opt-in compiler experiments. Static checks only (Rust parsing, PowerShell parsing, diff whitespace, independent arithmetic/slot models and dispatch graph). No build, Rust tests or gameplay verification. Timings precede edits.

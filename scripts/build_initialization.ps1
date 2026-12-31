@@ -11,6 +11,10 @@
     [switch]$BuildOnly,
     [scriptblock]$ReportProgress,
     [switch]$GuestThinLto,
+    [ValidateRange(0,256)][int]$GuestCodegenUnits=0,
+    [ValidatePattern('^[a-zA-Z0-9_-]{1,48}$')][string]$GuestTrainingSession='default',
+    [switch]$GuestSymbols,
+    [switch]$GuestDisableDebugAssertions,
     [ValidateSet('off','train','use')][string]$GuestPgo='off'
 )
 $ErrorActionPreference='Stop'
@@ -145,12 +149,17 @@ try {
     # Opt-in experiments only. Never contaminate the normal incremental cache.
     $tuningArgs = @()
     $profileFlags = $null
-    if($GuestThinLto -or $GuestPgo -ne 'off'){
+    if($GuestCodegenUnits -or $GuestThinLto -or $GuestPgo -ne 'off' -or $GuestSymbols -or $GuestDisableDebugAssertions){
+        $targetName += "-symbols-$GuestSymbols-noassert-$GuestDisableDebugAssertions"
         if(!$BuildOnly -or !$OptimizeProbe){throw 'Guest tuning requires an optimized BuildOnly job.'}
-        $targetName += "-pgo-$GuestPgo-lto-$GuestThinLto"
+        $targetName += "-pgo-$GuestPgo-lto-$GuestThinLto-cgu-$GuestCodegenUnits"
         $tuningArgs += @('--target','x86_64-pc-windows-msvc')
         if($GuestPgo -ne 'off'){
             $profileDir = Join-Path $projectRoot 'target/guest-pgo'
+            if($GuestTrainingSession -ne 'default'){
+                $profileDir = Join-Path $profileDir $GuestTrainingSession
+                $targetName += "-session-$GuestTrainingSession"
+            }
             $data = Join-Path $profileDir 'gameplay.profdata'
             if($GuestPgo -eq 'train'){
                 $raw = Join-Path $profileDir 'raw'
@@ -187,6 +196,9 @@ try {
             Write-Host "RBO_CACHE native_objects=$objects"
         }
         $oldEncoded = $env:CARGO_ENCODED_RUSTFLAGS
+        $oldDebug = $env:CARGO_PROFILE_DEV_DEBUG
+        $oldAssertions = $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS
+        $oldUnits = $env:CARGO_PROFILE_DEV_CODEGEN_UNITS
         $oldLto = $env:CARGO_PROFILE_DEV_LTO
         $oldInc = $env:CARGO_INCREMENTAL
         try {
@@ -194,11 +206,17 @@ try {
                 $flags = if($oldEncoded){@($oldEncoded)}elseif($env:RUSTFLAGS){@($env:RUSTFLAGS -split '\s+')}else{@()}
                 $env:CARGO_ENCODED_RUSTFLAGS = (@($flags)+@($profileFlags)) -join [char]31
             }
+            if($GuestSymbols){$env:CARGO_PROFILE_DEV_DEBUG='1'}
+            if($GuestDisableDebugAssertions){$env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS='false'}
+            if($GuestCodegenUnits){$env:CARGO_PROFILE_DEV_CODEGEN_UNITS=[string]$GuestCodegenUnits}
             if($GuestThinLto){$env:CARGO_PROFILE_DEV_LTO='thin'}
             if($tuningArgs.Count){$env:CARGO_INCREMENTAL='0'}
             & $cargo +1.100.0 build --locked --offline --manifest-path $manifest --target-dir $compileTarget @timingArgs @tuningArgs
         } finally {
             $env:CARGO_ENCODED_RUSTFLAGS=$oldEncoded
+            $env:CARGO_PROFILE_DEV_DEBUG=$oldDebug
+            $env:CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=$oldAssertions
+            $env:CARGO_PROFILE_DEV_CODEGEN_UNITS=$oldUnits
             $env:CARGO_PROFILE_DEV_LTO=$oldLto
             $env:CARGO_INCREMENTAL=$oldInc
         }
@@ -220,12 +238,12 @@ try {
         New-Item -ItemType Directory -Path (Split-Path -Parent $executable) -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $artifactRoot 'debug/rbo-bounded-init.exe') -Destination $executable
         $symbols=Join-Path $artifactRoot 'debug/rbo_bounded_init.pdb'
-        if (!$cached -and (Test-Path -LiteralPath $symbols)) {Copy-Item -LiteralPath $symbols -Destination (Join-Path (Split-Path -Parent $executable) 'rbo_bounded_init.pdb')}
+        if ((!$cached -or $GuestSymbols) -and (Test-Path -LiteralPath $symbols)) {Copy-Item -LiteralPath $symbols -Destination (Join-Path (Split-Path -Parent $executable) 'rbo_bounded_init.pdb')}
         $exeDigest=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()
         if ($exeDigest -ne (Get-FileHash -LiteralPath (Join-Path $artifactRoot 'debug/rbo-bounded-init.exe')).Hash) {throw 'Materialized executable differs from Cargo output.'}
     }
     if($IsolatedTarget){$exeDigest=(Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()}
-    $build | Add-Member -NotePropertyName compilation_storage -NotePropertyValue @{target_dir=$compileTarget;incremental=($cached -and !$tuningArgs.Count);pgo=$GuestPgo;thin_lto=[bool]$GuestThinLto;isolated=[bool]$IsolatedTarget;optimized_probe=[bool]$OptimizeProbe;optimization_level=$(if($OptimizeProbe){$OptimizationLevel}else{0});overflow_checks=$true;debug_assertions=$true;artifact_copy='independent regular copy; no hard link';executable_sha256=$exeDigest} -Force
+    $build | Add-Member -NotePropertyName compilation_storage -NotePropertyValue @{target_dir=$compileTarget;incremental=($cached -and !$tuningArgs.Count);pgo=$GuestPgo;training_session=$GuestTrainingSession;requested_codegen_units=$GuestCodegenUnits;thin_lto=[bool]$GuestThinLto;isolated=[bool]$IsolatedTarget;optimized_probe=[bool]$OptimizeProbe;optimization_level=$(if($OptimizeProbe){$OptimizationLevel}else{0});overflow_checks=$true;debug_assertions=(!$GuestDisableDebugAssertions);guest_symbols=[bool]$GuestSymbols;artifact_copy='independent regular copy; no hard link';executable_sha256=$exeDigest} -Force
     $build | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $buildManifestPath -Encoding utf8
     if ($BuildOnly) { Write-Output "Compiled only; no game executed: $executable"; return }
     $verification=if($Profile -eq 'pac'){& $executable --backend native --data-root (Split-Path -Parent $source)}elseif($Profile -eq 'wndproc'){

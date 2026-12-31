@@ -10,7 +10,7 @@ pub enum GpuPreference {
 }
 
 enum Backend {
-    Wgpu(super::renderer::Renderer),
+    Wgpu(crate::render_lane::Lane),
     #[cfg(windows)]
     D3d11(super::d3d11::Renderer),
 }
@@ -28,14 +28,14 @@ impl Renderer {
     }
     pub fn with_gpu_preference(api: &str, preference: GpuPreference) -> Result<Self> {
         let backend = match api {
-            "vulkan" => Backend::Wgpu(super::renderer::Renderer::with_gpu_preference(preference)?),
-            "opengl" => Backend::Wgpu(super::renderer::Renderer::with_backend(preference, wgpu::Backend::Gl)?),
+            "vulkan" => Backend::Wgpu(crate::render_lane::Lane::new(super::renderer::Renderer::with_gpu_preference(preference)?)),
+            "opengl" => Backend::Wgpu(crate::render_lane::Lane::new(super::renderer::Renderer::with_backend(preference, wgpu::Backend::Gl)?)),
             #[cfg(windows)]
             "d3d11" => Backend::D3d11(super::d3d11::Renderer::with_gpu_preference(preference)?),
             _ => return Err("Unsupported native graphics API".into()),
         };
         let name = match &backend {
-            Backend::Wgpu(r) => r.name.clone(),
+            Backend::Wgpu(r) => r.view().name.clone(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.name.clone(),
         };
@@ -50,37 +50,41 @@ impl Renderer {
     }
     pub fn api_label(&self) -> &'static str {
         match self.backend {
-            Backend::Wgpu(ref r) => r.api_label(),
+            Backend::Wgpu(ref r) => r.view().api_label(),
             #[cfg(windows)]
             Backend::D3d11(_) => "Direct3D 11",
         }
     }
     pub fn log_storage(&self) {
         match &self.backend {
-            Backend::Wgpu(r) => r.log_storage(),
+            Backend::Wgpu(r) => r.view().log_storage(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.log_storage(),
         }
     }
     pub fn retained_frame_storage(&self) -> u64 {
         match &self.backend {
-            Backend::Wgpu(r) => r.retained_frame_storage(),
+            Backend::Wgpu(r) => r.view().retained_frame_storage(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.retained_frame_storage(),
         }
     }
     pub fn presentation(&mut self, p: crate::presentation::Presentation) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.presentation(p),
+            Backend::Wgpu(r) => r.sync()?.presentation(p),
             #[cfg(windows)]
             Backend::D3d11(r) => r.presentation(p),
         }?;
         self.wide = p.wide;
         Ok(())
     }
-    pub fn scene(&mut self, scene: Option<u32>) {
+    pub fn scene(&mut self, scene: Option<u32>) { self.scene_mode(scene, false); }
+    pub fn end_scene(&mut self) {
+        if let Backend::Wgpu(r) = &mut self.backend { r.end_scene(); }
+    }
+    pub fn scene_mode(&mut self, scene: Option<u32>, offline: bool) {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.scene(scene),
+            Backend::Wgpu(r) => r.scene(scene, offline),
             #[cfg(windows)]
             Backend::D3d11(r) => r.scene(scene),
         }
@@ -95,6 +99,7 @@ impl Renderer {
     pub fn finish_frame(&mut self) {
         match &mut self.backend {
             Backend::Wgpu(r) => {
+                let mut r = r.ordered();
                 r.profile_location(None);
                 r.finish_frame();
             }
@@ -104,28 +109,28 @@ impl Renderer {
     }
     pub fn target_size(&self, id: u32) -> Result<[u32; 2]> {
         match &self.backend {
-            Backend::Wgpu(r) => r.target_size(id),
+            Backend::Wgpu(r) => r.view().target_size(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.target_size(id),
         }
     }
     pub fn maximum_texture_size(&self) -> u32 {
         match &self.backend {
-            Backend::Wgpu(r) => r.maximum_texture_size(),
+            Backend::Wgpu(r) => r.view().maximum_texture_size(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.maximum_texture_size(),
         }
     }
     pub fn supports_depth16(&self) -> bool {
         match &self.backend {
-            Backend::Wgpu(r) => r.supports_depth16(),
+            Backend::Wgpu(r) => r.view().supports_depth16(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.supports_depth16(),
         }
     }
     pub fn capture_online_frame(&mut self, id: u32) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.capture_online_frame(id),
+            Backend::Wgpu(r) => r.sync()?.capture_online_frame(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.capture_online_frame(id),
         }
@@ -133,7 +138,7 @@ impl Renderer {
 
     pub fn present_online_frame(&mut self, width: u32, height: u32) -> Result<bool> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.present_online_frame(width, height),
+            Backend::Wgpu(r) => r.sync()?.present_online_frame(width, height),
             #[cfg(windows)]
             Backend::D3d11(r) => r.present_online_frame(width, height),
         }
@@ -141,7 +146,7 @@ impl Renderer {
 
     pub fn profile_location(&mut self, location: Option<(u32, u32)>) {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.profile_location(location),
+            Backend::Wgpu(r) => r.ordered().profile_location(location),
             #[cfg(windows)]
             Backend::D3d11(_) => {}
         }
@@ -149,7 +154,7 @@ impl Renderer {
 
     pub fn replay_scene(&mut self, id: u32, width: u32, height: u32) -> Result<bool> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.replay_scene(id, width, height),
+            Backend::Wgpu(r) => r.sync()?.replay_scene(id, width, height),
             #[cfg(windows)]
             Backend::D3d11(_) => Ok(false),
         }
@@ -157,35 +162,35 @@ impl Renderer {
 
     pub fn present(&mut self, id: u32, width: u32, height: u32) -> Result<bool> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.present(id, width, height),
+            Backend::Wgpu(r) => r.sync()?.present(id, width, height),
             #[cfg(windows)]
             Backend::D3d11(r) => r.present(id, width, height),
         }
     }
     pub fn bezel(&mut self, w: u32, h: u32, rgba: &[u8]) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.bezel(w, h, rgba),
+            Backend::Wgpu(r) => r.sync()?.bezel(w, h, rgba),
             #[cfg(windows)]
             Backend::D3d11(r) => r.bezel(w, h, rgba),
         }
     }
     pub fn movie_frame(&mut self, rgba: &[u8]) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.movie_frame(rgba),
+            Backend::Wgpu(r) => r.sync()?.movie_frame(rgba),
             #[cfg(windows)]
             Backend::D3d11(r) => r.movie_frame(rgba),
         }
     }
     pub fn movie_present(&mut self, width: u32, height: u32) -> Result<bool> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.movie_present(width, height),
+            Backend::Wgpu(r) => r.sync()?.movie_present(width, height),
             #[cfg(windows)]
             Backend::D3d11(r) => r.movie_present(width, height),
         }
     }
     pub fn movie_close(&mut self) {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.movie_close(),
+            Backend::Wgpu(r) => r.ordered().movie_close(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.movie_close(),
         }
@@ -198,21 +203,21 @@ impl Renderer {
         height: u32,
     ) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => unsafe { r.attach_window(hwnd, hinstance, width, height) },
+            Backend::Wgpu(r) => unsafe { r.sync()?.attach_window(hwnd, hinstance, width, height) },
             #[cfg(windows)]
             Backend::D3d11(r) => unsafe { r.attach_window(hwnd, hinstance, width, height) },
         }
     }
     pub fn target(&mut self, id: u32, w: u32, h: u32) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.target(id, w, h),
+            Backend::Wgpu(r) => r.sync()?.target(id, w, h),
             #[cfg(windows)]
             Backend::D3d11(r) => r.target(id, w, h),
         }
     }
     pub fn ensure_target(&mut self, id: u32, w: u32, h: u32) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.ensure_target(id, w, h),
+            Backend::Wgpu(r) => r.sync()?.ensure_target(id, w, h),
             #[cfg(windows)]
             Backend::D3d11(r) => r.ensure_target(id, w, h),
         }
@@ -225,28 +230,28 @@ impl Renderer {
         origin: [u32; 2],
     ) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.copy_target(source, destination, rect, origin),
+            Backend::Wgpu(r) => r.sync()?.copy_target(source, destination, rect, origin),
             #[cfg(windows)]
             Backend::D3d11(r) => r.copy_target(source, destination, rect, origin),
         }
     }
     pub fn release_target(&mut self, id: u32) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.release_target(id),
+            Backend::Wgpu(r) => r.sync()?.release_target(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.release_target(id),
         }
     }
     pub fn clear_offscreen_black(&mut self, id: u32) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.clear_offscreen_black(id),
+            Backend::Wgpu(r) => r.sync()?.clear_offscreen_black(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.clear_offscreen_black(id),
         }
     }
     pub fn bind_target(&mut self, id: u32) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.bind_target(id),
+            Backend::Wgpu(r) => r.sync()?.bind_target(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.bind_target(id),
         }
@@ -254,7 +259,7 @@ impl Renderer {
     pub fn upload(&mut self, id: u32, w: u32, h: u32, rgba: &[u8]) -> Result<()> {
         self.edge_textures.remove(&id);
         match &mut self.backend {
-            Backend::Wgpu(r) => r.upload(id, w, h, rgba),
+            Backend::Wgpu(r) => r.sync()?.upload(id, w, h, rgba),
             #[cfg(windows)]
             Backend::D3d11(r) => r.upload(id, w, h, rgba),
         }
@@ -265,7 +270,7 @@ impl Renderer {
             self.bound = None;
         }
         match &mut self.backend {
-            Backend::Wgpu(r) => r.release_texture(id),
+            Backend::Wgpu(r) => r.ordered().release_texture(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.release_texture(id),
         }
@@ -312,14 +317,14 @@ impl Renderer {
     }
     pub fn draw(&mut self, bytes: &[u8]) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.draw(bytes),
+            Backend::Wgpu(r) => r.draw_anchored_presentation(bytes, None, None, None),
             #[cfg(windows)]
             Backend::D3d11(r) => r.draw(bytes),
         }
     }
     pub fn draw_anchored(&mut self, bytes: &[u8], player: Option<u8>) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.draw_anchored(bytes, player),
+            Backend::Wgpu(r) => r.draw_anchored_presentation(bytes, player, None, None),
             #[cfg(windows)]
             Backend::D3d11(r) => r.draw_anchored(bytes, player),
         }
@@ -331,7 +336,7 @@ impl Renderer {
         background_projection: Option<f32>,
     ) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.draw_anchored_background(bytes, player, background_projection),
+            Backend::Wgpu(r) => r.draw_anchored_presentation(bytes, player, background_projection, None),
             #[cfg(windows)]
             Backend::D3d11(r) => r.draw_anchored_background(bytes, player, background_projection),
         }
@@ -355,21 +360,21 @@ impl Renderer {
     }
     pub fn cached_pipeline_count(&self) -> usize {
         match &self.backend {
-            Backend::Wgpu(r) => r.cached_pipeline_count(),
+            Backend::Wgpu(r) => r.view().cached_pipeline_count(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.cached_pipeline_count(),
         }
     }
     pub fn flush(&mut self) -> Result<()> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.flush(),
+            Backend::Wgpu(r) => r.sync()?.flush(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.flush(),
         }
     }
     pub fn readback(&mut self, id: u32) -> Result<Vec<u8>> {
         match &mut self.backend {
-            Backend::Wgpu(r) => r.readback(id),
+            Backend::Wgpu(r) => r.sync()?.readback(id),
             #[cfg(windows)]
             Backend::D3d11(r) => r.readback(id),
         }
@@ -418,7 +423,7 @@ impl Renderer {
             return Ok(());
         }
         let size = match &self.backend {
-            Backend::Wgpu(r) => r.drawing_source_size(),
+            Backend::Wgpu(r) => r.view().drawing_source_size(),
             #[cfg(windows)]
             Backend::D3d11(r) => r.drawing_source_size(),
         }?;

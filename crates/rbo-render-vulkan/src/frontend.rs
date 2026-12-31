@@ -23,6 +23,14 @@ pub(crate) struct Geometry<V> {
     pub scissor: [u32;4],
 }
 
+// Candidate only. A stale index or collision still requires exact input and key equality.
+#[inline]
+pub(crate) fn sprite_bucket(bytes: &[u8]) -> usize {
+    let word = |i: usize| u32::from_le_bytes(bytes[i..i+4].try_into().unwrap());
+    let h = word(0) ^ word(4).rotate_left(13) ^ word(24).rotate_left(7) ^ word(28).rotate_left(19);
+    (h.wrapping_mul(0x9e3779b9) >> 22) as usize
+}
+
 pub(crate) fn stencil_key(state: &[u32; 64]) -> [u32; 5] {
     if state[52] == 0 {
         return [0; 5];
@@ -51,7 +59,7 @@ pub(crate) fn outside_viewport(vertices: &[u8], [left, top, width, height]: [f32
 }
 
 macro_rules! impl_frontend {
-    () => {
+    ($compact:expr) => {
         pub(crate) fn drawing_source_size(&self)->Result<[u32;2]>{self.target_size(self.current)}
         pub fn presentation(&mut self, p: crate::presentation::Presentation) -> Result<()> {
             if self.presentation != p && !self.targets.is_empty() {
@@ -228,8 +236,16 @@ macro_rules! impl_frontend {
             };
             let cacheable = self.scene == Some(0) && slot < 4096
                 && (!self.presentation.applies(target.source) || self.frame_prepared.contains(&self.current));
-            let hit = self.geometry.get(slot).and_then(Option::as_ref).filter(|v|
-                cacheable && v.key == key && v.len == bytes.len() && &v.input[..v.len] == bytes);
+            let hit = if cacheable {
+                let lookup = |i: usize| self.geometry.get(i).and_then(Option::as_ref).filter(|v|
+                    v.len == bytes.len() && &v.input[..v.len] == bytes && v.key == key);
+                lookup(slot).or_else(|| {
+                    let previous = self.geometry_slots[crate::frontend::sprite_bucket(bytes)].checked_sub(1)?;
+                    if usize::from(previous) == slot { None } else { lookup(usize::from(previous)) }
+                })
+            } else {
+                None
+            };
             // Geometry plus clipping is pure for this key. A hit is possible
             // only after margins have been prepared or where none apply.
             if let Some(v) = hit {
@@ -253,9 +269,41 @@ macro_rules! impl_frontend {
                 }
             }
             self.prepare_world_margins(target.source)?;
-            let (vertices, cover) = {
+            // Translation of a projected world sprite can be folded into
+            // vertex_main's viewport subtraction. Keep HUD, black overlays,
+            // parallax and scaled/mixed-depth geometry on the exact path.
+            let indexed = ($compact)(self) && self.scene == Some(0);
+            let gpu_shift = if indexed && self.presentation.applies(target.source)
+                && self.bound.is_some() && matches!(player, None | Some(15))
+                && background_projection.is_none() && world_scale.is_none()
+                && self.camera.iter().all(|v| v.is_finite())
+                && self.camera[0].abs() <= self.presentation.shift()+0.001
+                && bytes.chunks_exact(32).all(|v|
+                    f32::from_le_bytes(v[12..16].try_into().unwrap()) < 1.)
+                && bytes.chunks_exact(32).any(|v| v[16..19] != [0,0,0])
+            {
+                Some(self.presentation.shift()-self.camera[0])
+            } else { None };
+            // Cull validated, already projected geometry before quad expansion.
+            // Margins have run. No HUD or parallax transform can follow here.
+            let (mut logical_viewport, viewport) =
+                self.presentation.viewports(target.source, self.viewport);
+            if let Some(dx) = gpu_shift { logical_viewport[0] -= dx; }
+            let raw_clip = gpu_shift.is_some() || !self.presentation.applies(target.source);
+            if raw_clip && matches!(self.scene, Some(0 | 1))
+                && crate::frontend::outside_viewport(bytes, logical_viewport) {
+                return Ok(());
+            }
+            let (vertices, cover) = if gpu_shift.is_some() {
+                let mut raw = VertexBytes::new();
+                raw.extend_from_slice(bytes);
+                (raw, false)
+            } else {
                 let mut vertices = VertexBytes::new();
-                if bytes.len() == 128 {
+                // Keep the four source vertices until upload on the regular
+                // canvas. Widescreen needs expanded geometry for UI analysis.
+                if bytes.len() == 128 && !(indexed
+                    && !self.presentation.applies(target.source)) {
                     for index in [0, 1, 2, 2, 1, 3] {
                         vertices.extend_from_slice(&bytes[index * 32..index * 32 + 32]);
                     }
@@ -318,9 +366,7 @@ macro_rules! impl_frontend {
                 let cover = full_overlay && black;
                 (vertices, cover)
             };
-            let (logical_viewport, viewport) =
-                self.presentation.viewports(target.source, self.viewport);
-            if matches!(self.scene, Some(0 | 1))
+            if !raw_clip && matches!(self.scene, Some(0 | 1))
                 && crate::frontend::outside_viewport(&vertices, logical_viewport)
             {
                 return Ok(());
@@ -344,6 +390,7 @@ macro_rules! impl_frontend {
                 let mut input = [0;128];
                 input[..bytes.len()].copy_from_slice(bytes);
                 if self.geometry.len() <= slot { self.geometry.resize_with(slot+1, || None); }
+                self.geometry_slots[crate::frontend::sprite_bucket(bytes)] = (slot + 1) as u16;
                 self.geometry[slot] = Some(crate::frontend::Geometry {
                     key, input, len: bytes.len(), vertices: vertices.clone(),
                     logical:logical_viewport, physical:viewport, scissor,

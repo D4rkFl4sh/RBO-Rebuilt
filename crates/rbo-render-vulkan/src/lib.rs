@@ -4,6 +4,7 @@ use ash::{vk, Entry};
 use std::ffi::{CStr, CString};
 mod pipeline;
 mod frontend;
+mod render_lane;
 mod sand_edges;
 pub mod renderer;
 pub mod modern;

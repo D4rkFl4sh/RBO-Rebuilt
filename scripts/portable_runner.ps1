@@ -32,6 +32,7 @@ foreach($file in $package.files){
 $settings=Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8|ConvertFrom-Json
 $env:RBO_GAME_LANGUAGE=if($settings.game_language -ceq 'english-wip'){'english-wip'}else{'original'}
 if($null -ne $settings.enable_logs){if($settings.enable_logs -isnot [bool]){throw 'Configuracion de logs invalida.'};$logging=$settings.enable_logs}
+if($env:RBO_FPU_F64 -ceq '1'){$logging=$true}
 $api='vulkan';if($settings.graphics_api){$api=[string]$settings.graphics_api};if($api -notin @('vulkan','d3d9','d3d11','opengl')){throw 'API no compatible.'}
 if($api -eq 'opengl' -and $package.graphics_api_version -lt 3){throw 'OpenGL requiere una build compatible.'}
 if($api -eq 'd3d11' -and $package.graphics_api_version -lt 2){throw 'Este paquete todavia no incluye Direct3D 11.'}
@@ -43,6 +44,7 @@ $privateRelease=($package.diagnostics_privacy -ceq 'game_only' -or
                  $package.locally_recompiled -eq $true -or $package.recompile_only -eq $true)
 $env:RBO_PRIVATE_DIAGNOSTICS=if($privateRelease){'1'}else{'0'}
 $env:RBO_INPUT_DIAGNOSTICS=if($logging){'1'}else{'0'}
+$env:RBO_DEV_PORING_DEBUG='0'
 $env:RBO_FRAME_DIAGNOSTICS=if($logging){'1'}else{'0'}
 
 if($settings.resolution -notin @('640x480','800x600','1024x768','1280x720','1280x960','1440x1080','1600x900','1920x1080','2560x1440','3840x2160')){throw 'Resolucion no compatible.'}

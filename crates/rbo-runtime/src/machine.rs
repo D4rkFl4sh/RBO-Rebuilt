@@ -216,7 +216,25 @@ struct TransformResult<K, const N: usize> {
 }
 
 // Exact bits only. The index selects a candidate, never authorizes a hit.
-type VertexResult = TransformResult<([u32;15],[u32;3],[i32;2],i32,u32,u32),4>;
+// 0040F7B5. Only XYZ is read and written, leaving UV and color live.
+#[derive(PartialEq)]
+struct QuadInput {
+    xyz: [[u32; 3]; 4],
+    matrix: [u32; 15],
+    origin: [i32; 2],
+    scale: i32,
+    threshold: u32,
+    clamp: u32,
+    control: u16,
+    status: u16,
+}
+struct QuadOutput {
+    input: QuadInput,
+    xyz: [[u32; 3]; 4],
+    status: u16,
+    steps: u64,
+}
+type VertexResult = TransformResult<([u32;3],[u32;15],[i32;2],i32,u32,u32),4>;
 type DotResult = TransformResult<([[u32;2];4],usize),1>;
 
 type MatrixResult<const N: usize, const T: usize> =
@@ -232,7 +250,7 @@ impl<K: PartialEq, const N: usize> TransformResult<K, N> {
         compute: impl FnOnce(&mut crate::x87::X87State) -> Option<[u32; N]>,
     ) -> Option<[u32; N]> {
         debug_assert!(fpu.is_empty());
-        let path = match N { 4 => 9, 1 => 10, _ => 7 };
+        let path = match N { 4 => 9, 1 => 10, 8 => 15, _ => 7 };
         profiler.render_attempt(path);
         let incoming = fpu.status;
         if let Some(entry) = slot {
@@ -249,6 +267,8 @@ impl<K: PartialEq, const N: usize> TransformResult<K, N> {
 }
 
 pub struct Machine {
+    pub enemy_slots_base: u32,
+    pub enemy_slot_count: u32,
     pub fpu: crate::x87::X87State,
     pub regs: [u32; 8],
     pub flags: u32,
@@ -268,7 +288,9 @@ pub struct Machine {
     pub memory: Memory,
     imports: ImportLookup,
     profiler:crate::profiling::Profiler,
-    matrix_result: Option<MatrixResult<16, 4>>,
+    matrix_results: Box<[Option<MatrixResult<16, 4>>]>,
+    projected_quads: Box<[Option<QuadOutput>]>,
+    offset_quads: Box<[Option<TransformResult<([u32;8],[u32;2]),8>>]>,
     vertex_results: Box<[Option<VertexResult>]>,
     dot_results: Box<[Option<DotResult>]>,
     affine_results: [Option<MatrixResult<9,3>>;2],
@@ -308,6 +330,47 @@ pub struct RunReport {
 }
 
 impl Machine {
+    pub const DEBUG_ENEMY_SLOTS: u32 = 64;
+    pub const AUX_NODE_BYTES: u32 = 468;
+    pub const AUX_LIST_HEAD: u32 = 0x0269e6c0;
+    const ORIGINAL_AUX_BASE: u32 = 40478400;
+    const DEBUG_AUX_BASE: u32 = 0x71101000;
+
+    // Free-list heads and node sizes used by 0044AF50 (mask 0xff).
+    pub const SPAWN_POOLS: [(u32, u32); 4] = [
+        (40152624, 100), (40068968, 148), (39827208, 128), (40131416, 1208),
+    ];
+    const EXTRA_POOL_BASE: u32 = 0x71110000;
+    const EXTRA_POOL_SIZE: u32 = 0x10000;
+
+    // Called once per list reset, immediately after the original head store.
+    pub fn extend_spawn_pool(&mut self, index: usize) -> Result<()> {
+        if self.enemy_slot_count != Self::DEBUG_ENEMY_SLOTS {
+            return Ok(());
+        }
+        let (head, stride) = Self::SPAWN_POOLS[index];
+        let base = Self::EXTRA_POOL_BASE + index as u32 * Self::EXTRA_POOL_SIZE;
+        let mut next = self.memory.read32(head)?;
+        for i in 0..(Self::DEBUG_ENEMY_SLOTS - 32) {
+            let node = base + i * stride;
+            self.memory.write32(node, next)?;
+            next = node;
+        }
+        self.memory.write32(head, next)
+    }
+
+    pub fn auxiliary_pool_base(&self) -> u32 {
+        if self.enemy_slot_count == Self::DEBUG_ENEMY_SLOTS {
+            Self::DEBUG_AUX_BASE
+        } else {
+            Self::ORIGINAL_AUX_BASE
+        }
+    }
+
+    pub fn auxiliary_pool_end(&self) -> u32 {
+        self.auxiliary_pool_base() + (self.enemy_slot_count + 3) * Self::AUX_NODE_BYTES
+    }
+
     pub fn from_image(
         mut memory: Memory,
         imports: Vec<Import>,
@@ -346,7 +409,22 @@ impl Machine {
         memory.write32(TEB_BASE + 8, STACK_BASE)?;
         memory.write32(TEB_BASE + 0x18, TEB_BASE)?;
         crate::com32::map_arena(&mut memory)?;
+        let extended_slots = std::env::var_os("RBO_DEV_PORING_DEBUG").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        let (enemy_slots_base, enemy_slot_count) = if extended_slots {
+            let base = 0x71100000;
+            memory.map(base, 0x1000, Permission::ReadWrite, "development enemy slots", &[])?;
+            memory.map(Self::DEBUG_AUX_BASE, 0x8000, Permission::ReadWrite,
+                "development auxiliary pool", &[])?;
+            memory.map(Self::EXTRA_POOL_BASE, Self::EXTRA_POOL_SIZE * 4,
+                Permission::ReadWrite, "development spawn lists", &[])?;
+            (base, Self::DEBUG_ENEMY_SLOTS)
+        } else {
+            (0xab1ad0, 32)
+        };
         let mut machine = Self {
+            enemy_slots_base,
+            enemy_slot_count,
             fpu: crate::x87::X87State::default(),
             regs: [
                 0x87654321, 0x10203040, 0x11223344, 0x55667788, INITIAL_SP, 0x12345678, 0xAABBCCDD,
@@ -368,7 +446,13 @@ impl Machine {
             memory,
             imports: ImportLookup::new(imports),
             profiler:Default::default(),
-            matrix_result: None,
+            matrix_results: (0..if std::env::var("RBO_MATRIX_SETS").as_deref() == Ok("0") {
+                64
+            } else { 512 }).map(|_| None).collect(),
+            offset_quads: std::iter::repeat_with(|| None).take(512).collect(),
+            projected_quads: std::iter::repeat_with(|| None).take(
+                if std::env::var("RBO_ENTITY_QUADS").as_deref() == Ok("0") { 0 } else { 512 }
+            ).collect(),
             vertex_results: std::iter::repeat_with(|| None).take(512).collect(),
             dot_results: std::iter::repeat_with(|| None).take(64).collect(),
             affine_results: [None,None],
@@ -410,6 +494,33 @@ impl Machine {
         true
     }
     #[inline]
+    pub fn try_fild_pair(&mut self, addresses: [u32;3], dst: [usize;2], first:u32, last:u32) -> Result<bool> {
+        if self.budget.saturating_sub(self.steps) < 3 { return Ok(false); }
+        let [a,b,c] = addresses;
+        let Some([value,x,y]) = self.memory.page_triple(a,b,c) else { return Ok(false) };
+        self.tick(first)?;
+        self.fpu.fild32(value as i32)?;
+        self.regs[dst[0]] = x;
+        self.regs[dst[1]] = y;
+        self.steps += 2;
+        self.pc = last;
+        Ok(true)
+    }
+
+    #[inline]
+    pub fn try_graphics_triple(&mut self, addresses: [u32; 3], dst: [usize; 3], last: u32) -> bool {
+        if self.budget.saturating_sub(self.steps) < 3 { return false; }
+        let [x, y, z] = addresses;
+        let Some(words) = self.memory.page_triple(x, y, z) else { return false };
+        for (reg, value) in dst.into_iter().zip(words) {
+            self.regs[reg] = value;
+        }
+        self.steps += 3;
+        self.pc = last;
+        true
+    }
+
+    #[inline]
     pub fn try_graphics_pair(&mut self, x:u32, y:u32, a:usize, b:usize, last:u32) -> bool {
         if self.budget.saturating_sub(self.steps) < 2 { return false; }
         let Some((first,second)) = self.memory.page_pair(x,y) else { return false };
@@ -445,9 +556,31 @@ impl Machine {
     pub fn visual_constant(&self,pc:u32,value:u32)->u32{self.visual.constant(pc,value,&self.memory)}
     #[inline]
     pub fn visual_comparison(&self,pc:u32,value:u32)->u32{
-        if !self.visual.wide{return value;}
+        if !self.visual.wide || (value != 0 && value != 640f32.to_bits()) {return value;}
         self.visual.comparison(pc,value,self.memory.read32(0xd7d0c8).ok())
     }
+    /// Restore adjacent registers only when the entire run is readable.
+    #[inline]
+    pub fn try_pop_regs<const N: usize>(&mut self, dst: [usize; N], last: u32) -> bool {
+        let sp = self.regs[4];
+        if !(2..=8).contains(&N) || self.budget.saturating_sub(self.steps) < N as u64
+            || sp < STACK_BASE || sp > STACK_BASE + STACK_SIZE - (4 * N) as u32
+            || dst.iter().any(|&i| i == 4 || i >= 8) {
+            return false;
+        }
+        let Some((base, page)) = self.memory.clean_page(sp) else { return false };
+        let Some(start) = sp.checked_sub(base) else { return false };
+        let start = start as usize;
+        let Some(bytes) = page.get(start..start + 4 * N) else { return false };
+        for (idx, word) in dst.into_iter().zip(bytes.chunks_exact(4)) {
+            self.regs[idx] = u32::from_le_bytes(word.try_into().unwrap());
+        }
+        self.regs[4] += (4 * N) as u32;
+        self.steps += N as u64;
+        self.pc = last;
+        true
+    }
+
     /// Consecutive register/immediate pushes in graphic argument setup.
     /// No operand reads ESP or memory. Bail before any write on a partial
     /// budget, unusual stack or fault so scalar ticks retain fault order.
@@ -486,16 +619,19 @@ impl Machine {
             || sp < STACK_BASE + locals + size || sp > STACK_BASE + STACK_SIZE {
             return false;
         }
-        let (arg1, arg2) = if PC == 0x447720 {
-            if sp > STACK_BASE + STACK_SIZE - 12 { return false; }
-            let Ok(pair) = self.memory.read_word_pair(sp + 4, sp + 8) else { return false };
-            pair
-        } else if PC == 0x401850 {
-            let Ok(value) = self.memory.read32(0x494024) else { return false };
-            (value, 0)
-        } else { (0, 0) };
         let next = sp - locals - size;
-        let Ok(dst) = self.memory.writable_bytes(next, size as usize) else { return false };
+        let (dst, [arg1, arg2]) = if PC == 0x447720 {
+            if sp > STACK_BASE + STACK_SIZE - 12 { return false; }
+            let Some(frame) = self.memory.stack_frame::<2>(next, size as usize, sp + 4) else { return false };
+            frame
+        } else {
+            let value = if PC == 0x401850 {
+                let Ok(value) = self.memory.read32(0x494024) else { return false };
+                value
+            } else { 0 };
+            let Ok(dst) = self.memory.writable_bytes(next, size as usize) else { return false };
+            (dst, [value, 0])
+        };
         let saved = [self.regs[3], self.regs[5], self.regs[6], self.regs[7], 500, 0, 0];
         if PC == 0x401850 {
             dst.copy_from_slice(&self.regs[6].to_le_bytes());
@@ -527,17 +663,36 @@ impl Machine {
             || sp < STACK_BASE + 144 || sp > STACK_BASE + STACK_SIZE - 8 {
             return None;
         }
-        let node = self.memory.read32(sp + 4).ok()?;
-        let dst = self.memory.writable_bytes(sp - 144, 8).ok()?;
+        let (dst, [node]) = self.memory.stack_frame::<1>(sp - 144, 8, sp + 4)?;
         dst[..4].copy_from_slice(&self.regs[6].to_le_bytes());
         dst[4..].copy_from_slice(&self.regs[3].to_le_bytes());
         self.regs[4] = sp - 144;
         self.regs[6] = node;
         self.regs[3] = 0;
-        self.sub(node, 0, 32);
+        // CMP node,0 clears carry, auxiliary carry and overflow.
+        self.flags = (self.flags & !0x8d5) | self.common(node, 32);
         self.steps += 7;
+        if node != 0 && self.profiler.detailed && self.profiler.gameplay {
+            self.profiler.work.scene_entries += 1;
+        }
         self.pc = 0x4483f3;
         Some(if node == 0 { 0x44878e } else { 0x4483f9 })
+    }
+
+    #[inline]
+    pub fn try_scene_argument(&mut self) -> bool {
+        if !self.can_link_block(0x448400) || self.budget.saturating_sub(self.steps) < 6 {
+            return false;
+        }
+        let arg = self.regs[6].wrapping_add(992);
+        if !self.try_push_args([self.regs[5], self.regs[7], arg], 0x448407) {
+            return false;
+        }
+        self.regs[5] = 1;
+        self.regs[0] = arg;
+        self.steps += 3;
+        self.slice_left -= 1;
+        true
     }
 
     #[inline]
@@ -547,11 +702,35 @@ impl Machine {
             || sp < STACK_BASE + 8 || sp > STACK_BASE + STACK_SIZE - 16 {
             return false;
         }
-        let Ok((a, b)) = self.memory.read_word_pair(sp + 12, sp + 8) else { return false };
-        if !self.try_push_args([a, b], 0x43b0af) { return false; }
+        let Some((dst, [b, a])) = self.memory.stack_frame::<2>(sp - 8, 8, sp + 8) else { return false };
+        dst[..4].copy_from_slice(&b.to_le_bytes());
+        dst[4..].copy_from_slice(&a.to_le_bytes());
+        self.regs[4] = sp - 8;
+        self.pc = 0x43b0af;
+        self.steps += 2;
         self.regs[0] = a;
         self.regs[6] = b;
         self.steps += 2;
+        true
+    }
+
+    // 00445eda..e8. Keep FLD/FMUL and FSTP on the original x87 path.
+    #[inline]
+    pub fn try_matrix_args(&mut self) -> bool {
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 6 || sp < STACK_BASE + 12
+            || sp > STACK_BASE + STACK_SIZE - 28 { return false; }
+        let Some((dst, [ebp, ebx, _, _, _, esi])) =
+            self.memory.stack_frame::<6>(sp - 12, 12, sp + 4) else { return false };
+        for (word, idx) in dst.chunks_exact_mut(4).zip([6, 5, 3]) {
+            word.copy_from_slice(&self.regs[idx].to_le_bytes());
+        }
+        self.regs[3] = ebx;
+        self.regs[5] = ebp;
+        self.regs[6] = esi;
+        self.regs[4] = sp - 12;
+        self.steps += 6;
+        self.pc = 0x445ee5;
         true
     }
 
@@ -577,6 +756,261 @@ impl Machine {
         self.pc = 0x447754;
         self.steps += 7;
         Some(if record == u32::MAX { 0x447756 } else { 0x447763 })
+    }
+
+    #[inline]
+    pub fn try_fob_entry(&mut self) -> bool {
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 4 || sp < STACK_BASE + 268
+            || sp > STACK_BASE + STACK_SIZE - 8
+            || ![0x428aa6, 0x428aa7, 0x428aae].into_iter().all(|pc| self.can_link_block(pc))
+            || self.slice_left < 3 { return false; }
+        let Some((out, [context])) = self.memory.stack_frame::<1>(sp - 268, 8, sp + 4)
+            else { return false };
+        out[..4].copy_from_slice(&self.regs[7].to_le_bytes());
+        out[4..].copy_from_slice(&self.regs[6].to_le_bytes());
+        self.sub(sp, 260, 32);
+        self.regs[4] = sp - 268;
+        self.regs[6] = context;
+        self.steps += 4;
+        self.slice_left -= 3;
+        self.pc = 0x428aae;
+        true
+    }
+
+    #[inline]
+    pub fn try_contact_filter(&mut self) -> Option<u32> {
+        // 00444929: the two flags live eight bytes apart in a normal
+        // entity record. No state may escape a rejected fast path.
+        if self.budget.saturating_sub(self.steps) < 6 || !self.can_link_block(0x444933) {
+            return None;
+        }
+        let address = self.regs[6].checked_add(0x768)?;
+        let words = self.memory.read(address, 12).ok()?;
+        let active = u32::from_le_bytes(words[8..12].try_into().ok()?);
+        let (tested, ticks, pc) = if active == 0 {
+            (active, 3, 0x444931)
+        } else {
+            let blocked = u32::from_le_bytes(words[..4].try_into().ok()?);
+            self.slice_left -= 1;
+            (blocked, 6, 0x44493b)
+        };
+        // TEST preserves AF in this runtime. Zero has fixed ZF and PF.
+        self.regs[0] = tested;
+        self.flags = (self.flags & !0x8c5) | if tested == 0 { 0x44 } else { self.common(tested, 32) };
+        self.steps += ticks;
+        self.pc = pc;
+        Some(if active != 0 && tested == 0 { 0x44493d } else { 0x44495d })
+    }
+
+    #[inline]
+    pub fn try_record_scan_entry(&mut self) -> bool {
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 7 || sp < STACK_BASE + 28
+            || sp > STACK_BASE + STACK_SIZE - 8 { return false; }
+        let Some((out, [record])) = self.memory.stack_frame::<1>(sp - 28, 12, sp + 4)
+            else { return false };
+        for (word, value) in out.chunks_exact_mut(4).zip([sp - 8, record, self.regs[7]]) {
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+        self.sub(sp, 16, 32);
+        self.regs[4] = sp - 28;
+        self.regs[0] = record;
+        self.regs[1] = sp - 8;
+        self.steps += 7;
+        self.pc = 0x4448de;
+        true
+    }
+
+    // Group only ordinary loads and stores. A failed guard must leave the
+    // instruction stream untouched so the scalar path can report precise faults.
+    #[inline]
+    pub fn try_layer_args(&mut self) -> bool {
+        // 00447A56..00447A79. Read the four arguments before changing ESP.
+        // The six pushed words are strictly below the input window.
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 12 || sp < STACK_BASE + 24
+            || sp > STACK_BASE + STACK_SIZE - 0x120 { return false; }
+        let Some((dst, [a,b,c,d])) = self.memory.stack_frame::<4>(sp-24, 24, sp+0x2c)
+            else { return false };
+        for (slot, val) in dst.chunks_exact_mut(4).zip([d,b,a,c,sp+0xec,sp+0x120]) {
+            slot.copy_from_slice(&val.to_le_bytes());
+        }
+        self.regs[..3].copy_from_slice(&[a,b,d]);
+        self.regs[4] = sp-24;
+        self.pc = 0x447a79;
+        self.steps += 12;
+        true
+    }
+
+    #[inline]
+    pub fn try_record_call_frame(&mut self) -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var("RBO_NATIVE_RECORD_CALL_FRAME").as_deref() != Ok("0")) {
+            return false;
+        }
+        self.profiler.render_attempt(11);
+        let sp = self.regs[4];
+        let src = self.regs[6].wrapping_add(96);
+        if self.budget.saturating_sub(self.steps) < 13 || sp < STACK_BASE + 20
+            || sp > STACK_BASE + STACK_SIZE - 136
+            || (src < sp + 136 && src.saturating_add(4) > sp - 20) { return false; }
+        let Ok(arg) = self.memory.read32(src) else { return false };
+        let Ok(frame) = self.memory.writable_bytes(sp - 20, 156) else { return false };
+        for (offset, value) in [(148, self.regs[0]), (152, self.regs[1]),
+            (16, sp + 32), (12, sp + 24), (8, sp + 84), (4, self.regs[6]),
+            (0, arg), (92, self.regs[7]), (44, 1f32.to_bits())] {
+            frame[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        self.regs[0] = sp + 24;
+        self.regs[1] = sp + 84;
+        self.regs[2] = arg;
+        self.regs[4] = sp - 20;
+        self.steps += 13;
+        self.pc = 0x4477b5;
+        self.profiler.render_hit(11, 13);
+        true
+    }
+
+    #[inline]
+    pub fn try_scene_child_args(&mut self) -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var("RBO_NATIVE_SCENE_CHILD_ARGS").as_deref() != Ok("0")) {
+            return false;
+        }
+        self.profiler.render_attempt(12);
+        let sp = self.regs[4];
+        let src = self.regs[6].wrapping_add(160);
+        if self.budget.saturating_sub(self.steps) < 7 || sp < STACK_BASE + 16
+            || sp > STACK_BASE + STACK_SIZE - 164 { return false; }
+        let Some((low,high)) = src.checked_add(4).and_then(|end| self.memory.page_pair(src,end))
+            else { return false };
+        let Some((dst, [parent])) = self.memory.stack_frame::<1>(sp - 16, 16, sp + 160)
+            else { return false };
+        for (word, value) in dst.chunks_exact_mut(4).zip([self.regs[0], parent, low, high]) {
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+        self.regs[1] = parent;
+        self.regs[2] = low;
+        self.regs[4] = sp - 16;
+        self.steps += 7;
+        self.pc = 0x448434;
+        self.profiler.render_hit(12, 7);
+        true
+    }
+
+    #[inline]
+    pub fn try_actor_coordinates(&mut self) -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var("RBO_NATIVE_ACTOR_COORDINATES").as_deref() != Ok("0")) {
+            return false;
+        }
+        self.profiler.render_attempt(13);
+        let sp = self.regs[4];
+        let src = self.regs[6].wrapping_add(108);
+        if self.budget.saturating_sub(self.steps) < 4 || sp < STACK_BASE
+            || sp > STACK_BASE + STACK_SIZE - 52
+            || (src < sp + 52 && src.saturating_add(12) > sp + 44) { return false; }
+        let Some((x,y)) = src.checked_add(8).and_then(|end| self.memory.page_pair(src,end))
+            else { return false };
+        let Ok(dst) = self.memory.writable_bytes(sp + 44, 8) else { return false };
+        dst[..4].copy_from_slice(&self.regs[1].to_le_bytes());
+        dst[4..].copy_from_slice(&self.regs[2].to_le_bytes());
+        self.regs[1] = x;
+        self.regs[5] = y;
+        self.steps += 4;
+        self.pc = 0x446798;
+        self.profiler.render_hit(13, 4);
+        true
+    }
+
+    // 00447763 through the last argument store. Combine the two setup spans before CALL. All
+    // reads precede stores only for disjoint, fully validated source ranges.
+    #[inline]
+    pub fn try_draw_record_batch(&mut self) -> bool {
+        static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ENABLE.get_or_init(|| ["RBO_RECORD_BATCH","RBO_NATIVE_RECORD_CALL_FRAME"]
+            .iter().all(|k| std::env::var(*k).as_deref() != Ok("0"))) { return false; }
+        let sp = self.regs[4];
+        let src = self.regs[6];
+        if self.budget.saturating_sub(self.steps) < 25 || sp < STACK_BASE + 20
+            || sp > STACK_BASE + STACK_SIZE - 136 || src > u32::MAX - 100
+            || (src < sp + 136 && src + 100 > sp - 20) { return false; }
+        let Ok(base) = self.memory.read32(self.regs[1].wrapping_add(4016)) else {return false};
+        let Ok(data) = self.memory.read(src,100) else {return false};
+        let word = |i:usize| u32::from_le_bytes(data[i..i+4].try_into().unwrap());
+        let [x,y,z,w,arg] = [0,4,12,16,96].map(word);
+        let index = self.regs[0];
+        let record = base.wrapping_add(index.wrapping_mul(92));
+        let Ok(frame) = self.memory.writable_bytes(sp-20,156) else {return false};
+        for (i,v) in [(52,1f32.to_bits()),(112,x),(116,y),(148,z),(152,w),
+            (16,sp+32),(12,sp+24),(8,sp+84),(4,src),(0,arg),(92,record),(44,1f32.to_bits())] {
+            frame[i..i+4].copy_from_slice(&v.to_le_bytes());
+        }
+        self.sub(index.wrapping_mul(24),index,32);
+        self.regs[7]=record;
+        self.regs[0]=sp+24;
+        self.regs[1]=sp+84;
+        self.regs[2]=arg;
+        self.regs[4]=sp-20;
+        self.steps+=25;
+        self.pc=0x4477b5;
+        self.profiler.render_attempt(11);
+        self.profiler.render_hit(11,25);
+        true
+    }
+
+    // 00447763..0044778e. The first stack write precedes two source
+    // loads, so decline aliased inputs before making any guest changes.
+    #[inline]
+    pub fn try_record_fields(&mut self) -> bool {
+        let sp = self.regs[4];
+        let src = self.regs[6];
+        if self.budget.saturating_sub(self.steps) < 12 || sp < STACK_BASE
+            || sp > STACK_BASE + STACK_SIZE - 100 || src > u32::MAX - 20
+            || (src < sp + 100 && src + 20 > sp + 32) { return false; }
+        let Ok(table) = self.memory.read32(self.regs[1].wrapping_add(4016)) else { return false };
+        let Ok(words) = self.memory.read(src, 20) else { return false };
+        let word = |i: usize| u32::from_le_bytes(words[i..i+4].try_into().unwrap());
+        let (x, y, z, w) = (word(0), word(4), word(12), word(16));
+        let Ok(out) = self.memory.writable_bytes(sp + 32, 68) else { return false };
+        out[..4].copy_from_slice(&1f32.to_le_bytes());
+        out[60..64].copy_from_slice(&x.to_le_bytes());
+        out[64..].copy_from_slice(&y.to_le_bytes());
+        let index = self.regs[0];
+        let offset = self.sub(index.wrapping_mul(24), index, 32);
+        self.regs[7] = table.wrapping_add(offset.wrapping_mul(4));
+        self.regs[0] = z;
+        self.regs[1] = w;
+        self.regs[2] = y;
+        self.pc = 0x44778b;
+        self.steps += 12;
+        true
+    }
+
+    // 00446773..00446785. Keep FILD and the following FSTP in source order.
+    #[inline]
+    pub fn try_actor_fields(&mut self) -> Result<bool> {
+        let src = self.regs[6];
+        let sp = self.regs[4];
+        if self.budget.saturating_sub(self.steps) < 5 || src > u32::MAX - 132
+            || sp < STACK_BASE || sp > STACK_BASE + STACK_SIZE - 44
+            || (src + 128 < sp + 44 && src + 132 > sp + 40) { return Ok(false); }
+        let Some(page) = self.memory.clean_page(src + 44) else { return Ok(false) };
+        let [Some(v), Some(x), Some(y), Some(z)] =
+            [44, 120, 124, 128].map(|offset| Memory::page_word(page, src + offset))
+            else { return Ok(false) };
+        self.tick(0x446773)?;
+        self.fpu.fild32(v as i32)?;
+        self.regs[2] = x;
+        self.regs[1] = y;
+        self.steps += 3;
+        self.pc = 0x44677c;
+        self.memory.write32(sp + 40, x)?;
+        self.regs[2] = z;
+        self.steps += 1;
+        self.pc = 0x446780;
+        Ok(true)
     }
 
     // Both argument paths stop at the CALL. The dispatcher owns the return
@@ -1431,8 +1865,26 @@ impl Machine {
         let mut last_edx = self.regs[2];
         let mut last_ebx = self.regs[3];
         let mut last_special = None;
+        static LAYERS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let group_layers = *LAYERS.get_or_init(|| std::env::var("RBO_LAYER_BATCH").as_deref() != Ok("0"));
         while next_index < 40 {
             let offset = ((next_index - index) * 0x5c) as usize;
+            // Consume four consecutive inactive layer slots of a background
+            // actor at once. Same 7 ticks/slot and one link between slots.
+            if group_layers && next_index <= 36 && self.slice_stop != HEAD && self.slice_checkpoint != HEAD
+                && self.budget.saturating_sub(steps) >= 28 {
+                let actions = 7 + u64::from(next_index != index);
+                if remaining >= actions && (0..4).all(|j| {
+                    let at = offset + 12 + j * 0x5c;
+                    data[at..at+4] == [0;4]
+                }) {
+                    last_edx = 0;
+                    next_index += 4;
+                    steps += 28;
+                    remaining -= actions;
+                    continue;
+                }
+            }
             let record = &data[offset..offset + 0x15];
             let flag = u32::from_le_bytes(record[12..16].try_into().ok()?);
             let occupied = u32::from_le_bytes(record[16..20].try_into().ok()?);
@@ -1592,6 +2044,7 @@ impl Machine {
     /// Batch an uninterrupted prefix while retaining every observed compare,
     /// rounding result and guest instruction/action boundary.
     pub fn try_render_reciprocal_depth(&mut self) -> Option<u32> {
+        if crate::x87::compare_f64_active() { return None; }
         self.profiler.render_attempt(2);
         const HEAD: u32 = 0x44908f;
         const EXIT: u32 = 0x4490b8;
@@ -1664,9 +2117,20 @@ impl Machine {
             || [self.slice_stop, self.slice_checkpoint].into_iter().any(|pc| pc > head && pc <= branch) {
             return None;
         }
-        let (program_slot, offset_slot) = self.memory.page_pair(0xab6b64, 0xab2244)?;
-        let (program, offset) = self.memory.read_word_pair(program_slot, offset_slot).ok()?;
-        let opcode = u32::from(self.memory.read16(program.wrapping_add(offset)).ok()?);
+        // FOB contexts may share the globals page. Keep the borrow local to
+        // this opcode so script writes and page releases are visible next time.
+        let globals = self.memory.clean_page(0xab6b64)?;
+        let program_slot = Memory::page_word(globals, 0xab6b64)?;
+        let offset_slot = Memory::page_word(globals, 0xab2244)?;
+        let local_pair = || Some((
+            Memory::page_word(globals, program_slot)?,
+            Memory::page_word(globals, offset_slot)?,
+        ));
+        let (program, offset) = local_pair().or_else(||
+            self.memory.read_word_pair(program_slot, offset_slot).ok())?;
+        let pc = program.wrapping_add(offset);
+        // Program bytes normally live outside the globals page.
+        let opcode = u32::from(self.memory.read16(pc).ok()?);
         if STACK {
             self.regs[0] = opcode;
             self.regs[1] = program;
@@ -1678,7 +2142,30 @@ impl Machine {
             self.regs[7] = offset;
         }
         // CMP replaces every status bit written by the preceding XOR.
-        self.sub(opcode, limit, 32);
+        // Cache only decoded CMP flags, never script memory or a guest pointer.
+        // Both opcode ranges fit in six bits. Unknown words take the scalar path.
+        const fn cmp_flags(limit: u32) -> [u32; 64] {
+            let mut table = [0; 64];
+            let mut a = 0u32;
+            while a < 64 {
+                let r = a.wrapping_sub(limit);
+                table[a as usize] = (a < limit) as u32
+                    | (((r as u8).count_ones() % 2 == 0) as u32 * 4)
+                    | ((a ^ limit ^ r) & 16)
+                    | ((r == 0) as u32 * 64)
+                    | ((r >> 31) * 128);
+                a += 1;
+            }
+            table
+        }
+        static NORMAL: [u32; 64] = cmp_flags(25);
+        static NESTED: [u32; 64] = cmp_flags(27);
+        if opcode < 64 {
+            let flags = if STACK { &NESTED } else { &NORMAL };
+            self.flags = (self.flags & !0x8d5) | flags[opcode as usize];
+        } else {
+            self.sub(opcode, limit, 32);
+        }
         if self.profiler.gameplay { self.profiler.work.opcodes += 1; }
         self.steps = steps;
         self.slice_left -= 7;
@@ -1718,7 +2205,8 @@ impl Machine {
                 Some(word) => word,
                 None => {
                     page = self.memory.clean_page(link);
-                    self.memory.read32(link).ok()?
+                    page.and_then(|view| Memory::page_word(view, link))
+                        .or_else(|| self.memory.read32(link).ok())?
                 }
             };
             completed += 1;
@@ -1742,6 +2230,7 @@ impl Machine {
     /// checked XY span. Multiplication by one is exact for eligible inputs.
     #[inline]
     pub fn try_vertex_offset(&mut self) -> Option<u32> {
+        if crate::x87::compare_f64_active() { return None; }
         self.profiler.render_attempt(3);
         if self.regs[1] >= 8 {
             if let Some(next) = self.try_vertex_offsets::<16>() {
@@ -1806,7 +2295,21 @@ impl Machine {
             let at = row / 2 * 32 + row % 2 * 4;
             [[word(&data[at..at + 4]), ONE], [offsets[row % 2], ONE]]
         });
-        let results = self.fpu.try_product_rows32(&rows)?;
+        // 0044690B: cache XY only after the original bounds, alias and
+        // checkpoint guards. Color, UV, depth and guest stores stay live.
+        let results = if ROWS == 8 && self.fpu.control & 0x3f == 0x3f {
+            let xy: [u32;8] = std::array::from_fn(|i| rows[i][0][0]);
+            let hash = xy[0] ^ xy[1].rotate_left(13) ^ xy[6].rotate_left(7) ^ xy[7].rotate_left(21);
+            let index = (hash.wrapping_mul(0x9e3779b1) >> 23) as usize;
+            let out = TransformResult::evaluate(&mut self.offset_quads[index],
+                &mut self.fpu, (xy, offsets), &mut self.profiler, |fpu| {
+                    let pairs: [[[u32;2];2];8] = std::array::from_fn(|i| rows[i]);
+                    fpu.try_product_rows32(&pairs)
+                })?;
+            std::array::from_fn(|i| out[i])
+        } else {
+            self.fpu.try_product_rows32(&rows)?
+        };
         for (row, result) in results.into_iter().enumerate() {
             let at = row / 2 * 32 + row % 2 * 4;
             data[at..at + 4].copy_from_slice(&result.to_le_bytes());
@@ -1824,8 +2327,13 @@ impl Machine {
     /// projection constants. Commit only whole vertices. Each consumes three
     /// linked blocks, including the conditional depth load and final JNE.
     pub fn try_vertex_group(&mut self) -> Option<u32> {
+        if crate::x87::compare_f64_active() { return None; }
         self.profiler.render_attempt(8);
-        let n = self.regs[6].min(4) as usize;
+        let max_batch = if self.regs[6] >= 8 { 8 } else { 4 };
+        let action_capacity = self.slice_left.saturating_add(1) / 3;
+        let instruction_capacity = self.budget.saturating_sub(self.steps) / 78;
+        let n = u64::from(self.regs[6]).min(max_batch)
+            .min(action_capacity).min(instruction_capacity) as usize;
         if n == 0 || !self.fpu.is_empty() || self.slice_left < (3*n-1) as u64
             || self.steps.checked_add(78*n as u64)? > self.budget
             || [self.slice_stop,self.slice_checkpoint].into_iter().any(|v| (0x40f7b5..0x40f8ad).contains(&v)) {
@@ -1848,19 +2356,45 @@ impl Machine {
         let threshold = self.memory.read32(4694656).ok()?;
         let clamp = self.memory.read32(4694708).ok()?;
         let input = self.memory.read(src,span).ok()?;
-        let mut result = [[0u32;3];4];
+        let mut result = [[0u32;3];8];
         let mut fpu = crate::x87::X87State::default();
         fpu.control = self.fpu.control;
         fpu.status = self.fpu.status;
         let mut steps = 0;
+        // Reuse an entire unchanged sprite, never its address alone. The same
+        // preflight, writable span, registers and slice accounting apply on a hit.
+        let candidate = if n == 4 && !self.projected_quads.is_empty() {
+            self.profiler.render_attempt(14);
+            let xyz = std::array::from_fn(|i| std::array::from_fn(|j| word(&input[32*i..],j)));
+            let key = QuadInput { xyz, matrix:m, origin, scale, threshold, clamp,
+                control:fpu.control, status:fpu.status };
+            // Equivalent meshes in different guest buffers share a candidate.
+            let hash = xyz[3][0].rotate_left(13) ^ m[12].rotate_left(7) ^ m[13]
+                ^ xyz[0][0].rotate_left(19) ^ xyz[0][1];
+            let index = (hash.wrapping_mul(0x9e3779b1) >> 23) as usize;
+            let alternate = index ^ 1;
+            let index = if self.projected_quads[index].as_ref().is_some_and(|s| s.input != key)
+                && self.projected_quads[alternate].as_ref().is_none_or(|s| s.input == key) {
+                alternate
+            } else { index };
+            if let Some(saved) = self.projected_quads[index].as_ref().filter(|s| s.input == key) {
+                result[..4].copy_from_slice(&saved.xyz);
+                steps = saved.steps;
+                fpu.status = saved.status;
+                self.profiler.render_hit(14,4);
+            }
+            Some((index,key))
+        } else { None };
+        if steps == 0 {
         for (i,out) in result[..n].iter_mut().enumerate() {
             let b = &input[32*i..];
             let (x,y,z) = (word(b,0),word(b,1),word(b,2));
-            let hash = (x ^ y.rotate_left(11) ^ z.rotate_left(22) ^ m[12].rotate_left(5))
+            let hash = (x ^ y.rotate_left(11) ^ z.rotate_left(22) ^ m[12].rotate_left(5)
+                ^ m[13].rotate_left(17) ^ m[0].rotate_left(9) ^ m[5].rotate_left(25))
                 .wrapping_mul(0x9e37_79b1);
             let [px,py,d,clip] = TransformResult::evaluate(
                 &mut self.vertex_results[(hash >> 23) as usize], &mut fpu,
-                (m,[x,y,z],origin,scale,threshold,clamp), &mut self.profiler, |fpu| {
+                ([x,y,z],m,origin,scale,threshold,clamp), &mut self.profiler, |fpu| {
                     // Exact operand order from the digest-checked body, including
                     // the two single-precision stores before perspective division.
                     let rows = [
@@ -1878,6 +2412,11 @@ impl Machine {
                 })?;
             *out = [px,py,d];
             steps += 77 + u64::from(clip);
+        }
+        if let Some((index,input)) = candidate {
+            self.projected_quads[index] = Some(QuadOutput { input, steps,
+                xyz: [result[0],result[1],result[2],result[3]], status:fpu.status });
+        }
         }
         let output = self.memory.writable_bytes(dst,span).ok()?;
         for (v,words) in output.chunks_mut(32).zip(result) {
@@ -1902,6 +2441,7 @@ impl Machine {
     /// retaining the rounded intermediate locally instead of storing it.
     #[inline]
     pub fn try_project_translated32(&mut self, y_origin: u32, scale: u32, reload: u32) -> bool {
+        if crate::x87::compare_f64_active() { return false; }
         let Some(steps) = self.steps.checked_add(40) else { return false; };
         if steps > self.budget { return false; }
         let dst = self.regs[1];
@@ -1940,6 +2480,7 @@ impl Machine {
     /// either one. The scalar path handles aliasing and partial budgets.
     #[inline]
     pub fn try_project_xy32(&mut self, y_origin: u32, scale: u32, reload: u32) -> Result<bool> {
+        if crate::x87::compare_f64_active() { return Ok(false); }
         self.try_project_vertex_xy32::<false>(self.regs[1], y_origin, scale, reload)
     }
 
@@ -1947,6 +2488,7 @@ impl Machine {
     /// pops its depth before the original loop branch.
     #[inline]
     pub fn try_project_source_xy32(&mut self, y_origin: u32, scale: u32) -> Result<bool> {
+        if crate::x87::compare_f64_active() { return Ok(false); }
         self.try_project_vertex_xy32::<true>(self.regs[2], y_origin, scale, 0)
     }
 
@@ -2002,6 +2544,7 @@ impl Machine {
     /// Reviewed perspective prefixes; all preconditions precede effects so
     /// unsupported operands, memory and short budgets retain scalar behavior.
     pub fn try_project_axis32(&mut self,pcs:&[u32],origin:u32,coordinate:u32,scale:u32,reload:Option<u32>,horizontal:bool)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         if pcs.len() != (if horizontal { 11 } else { 9 })
             || self.steps.checked_add(pcs.len() as u64).is_none_or(|s| s > self.budget)
         { return Ok(false); }
@@ -2021,6 +2564,7 @@ impl Machine {
     /// Reviewed 0040F866..0040F8A6, after the original depth pop.
     #[inline]
     pub fn try_project_offsets32(&mut self, origin: u32, scale: u32, reload: u32) -> Result<bool> {
+        if crate::x87::compare_f64_active() { return Ok(false); }
         let destination = self.regs[1].wrapping_sub(32);
         let Some(translation) = self.regs[0].checked_add(48) else { return Ok(false) };
         let Some(steps) = self.steps.checked_add(19) else { return Ok(false) };
@@ -2055,6 +2599,7 @@ impl Machine {
     /// Checked source translation/projection contribution. Reads precede the
     /// store, and an optional pointer reload follows it, preserving aliases.
     pub fn try_project_offset32(&mut self,pcs:&[u32],origin:u32,translation:u32,divisor:u32,scale:u32,coordinate:u32,reload:Option<u32>)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         if !matches!(pcs.len(),9|10)||self.steps.checked_add(pcs.len()as u64).is_none_or(|n|n>self.budget)||!self.fpu.is_empty()||self.memory.validate_write(coordinate,4).is_err(){return Ok(false);}
         let mut values=[0u32;5];
         for(i,address)in[origin,translation,divisor,scale,coordinate].into_iter().enumerate(){let Ok(value)=self.memory.read32(address)else{return Ok(false);};values[i]=value;}
@@ -2098,6 +2643,27 @@ impl Machine {
     pub fn profile_graphics_entries(&mut self, enabled:bool) {
         self.profiler.detailed = enabled;
     }
+    #[inline(always)]
+    pub fn profile_draw_child(&mut self, target: u32, run: impl FnOnce(&mut Self) -> Result<Flow>) -> Result<Flow> {
+        if !self.profiler.detailed || !self.profiler.gameplay {
+            return run(self);
+        }
+        // Sample independently of the game's RNG and the block sampler.
+        let seed = self.profiler.draw_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        self.profiler.draw_seed = seed;
+        if seed >> 29 != 0 { return run(self); }
+        self.time_draw_child(target, run)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn time_draw_child(&mut self, target: u32, run: impl FnOnce(&mut Self) -> Result<Flow>) -> Result<Flow> {
+        let start = std::time::Instant::now();
+        let flow = run(self);
+        self.profiler.work.dispatch_children.push((target, start.elapsed().as_nanos() as u64));
+        flow
+    }
+
     pub fn take_graphics_times(&mut self) -> [u64;21] {
         std::mem::take(&mut self.profiler.graphics_ns)
     }
@@ -2165,6 +2731,7 @@ impl Machine {
     /// Every rejected guard leaves virtual state unchanged for scalar fallback.
     #[inline(always)]
     pub fn try_vertex_depth32(&mut self,pcs:&[u32;35],plan:&impl crate::x87::MatrixPlan<3,3>,matrix_pointer:u32,threshold:u32)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         if !self.fpu.is_empty()||self.steps.checked_add(35).is_none_or(|n|n>self.budget){return Ok(false);}
         let(source,destination)=(self.regs[2],self.regs[1]);
         let Ok(matrix)=self.memory.read32(matrix_pointer)else{return Ok(false);};
@@ -2235,11 +2802,13 @@ impl Machine {
     /// source product order; only batch disjoint, fully accessible spans.
     #[inline(always)]
     pub fn try_affine3x3_products32(&mut self,pcs:&[u32;85],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         Ok(self.affine3x3_batch::<false>(pcs,plan)?.is_some())
     }
 
     #[inline(always)]
     pub fn try_affine3x3_return(&mut self,pcs:&[u32;85],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<Option<u32>>{
+        if crate::x87::compare_f64_active() { return Ok(None); }
         self.affine3x3_batch::<true>(pcs,plan)
     }
 
@@ -2288,6 +2857,7 @@ impl Machine {
     /// Only the disjoint, bounded84-instruction computation is batched.
     #[inline(always)]
     pub fn try_scratch_affine3x3(&mut self,pcs:&[u32;84],plan:&impl crate::x87::MatrixPlan<9,3>)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         const SCRATCH:u32=0x808ccc;
         if !self.fpu.is_empty()||self.steps.checked_add(84).is_none_or(|n|n>self.budget){return Ok(false);}
         let Some(arguments)=self.regs[4].checked_add(4)else{return Ok(false);};
@@ -2345,11 +2915,13 @@ impl Machine {
     /// leave virtual state untouched and retain the original scalar lowering.
     #[inline(always)]
     pub fn try_matrix4x4_products32(&mut self,pcs:&[u32;196],plan:&impl crate::x87::MatrixPlan<16,4>)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         Ok(self.matrix4x4_batch::<false>(pcs,plan)?.is_some())
     }
 
     #[inline(always)]
     pub fn try_matrix4x4_return(&mut self,pcs:&[u32;196],plan:&impl crate::x87::MatrixPlan<16,4>)->Result<Option<u32>>{
+        if crate::x87::compare_f64_active() { return Ok(None); }
         self.matrix4x4_batch::<true>(pcs,plan)
     }
 
@@ -2389,8 +2961,16 @@ impl Machine {
         // 004101D0: the row kernel commits status only on success. Keep the
         // checked write span through the calculation, with no second lookup.
         let Ok(output) = self.memory.writable_bytes(destination, 64) else { return Ok(None); };
+        // Mix translation and basis from both matrices. Collisions only evict:
+        // evaluate still compares every operand, plan index, control and status.
+        let hash = inputs[0] ^ inputs[5].rotate_left(9) ^ inputs[12].rotate_left(16)
+            ^ inputs[13].rotate_left(3) ^ inputs[16].rotate_left(17)
+            ^ inputs[28].rotate_left(7) ^ inputs[29].rotate_left(13);
+        // Retain frequent parent transforms across different actors. Selection
+        // only affects eviction. Full plan, operands and x87 status still match.
+        let slot = hash.wrapping_mul(0x9e3779b9) >> (32 - self.matrix_results.len().trailing_zeros());
         let Some(values) = TransformResult::evaluate(
-            &mut self.matrix_result,
+            &mut self.matrix_results[slot as usize],
             &mut self.fpu,
             (inputs, *plan.indices()),
             &mut self.profiler,
@@ -2413,6 +2993,7 @@ impl Machine {
     // structural guards can fold without removing dynamic memory/FPU checks.
     #[inline]
     pub fn try_dot32(&mut self,pcs:&[u32],terms:&[[Option<u32>;2]],destination:u32)->Result<bool>{
+        if crate::x87::compare_f64_active() { return Ok(false); }
         let hit=self.try_dot32_inner(pcs,terms,destination)?;self.profiler.dot(hit);Ok(hit)
     }
     #[inline]
@@ -2437,7 +3018,9 @@ impl Machine {
         let Ok(destination_bytes) = self.memory.writable_bytes(destination, 4) else {
             return Ok(false);
         };
-        let index = (pcs[0] ^ values[0][0].rotate_right(16)) as usize & 63;
+        // Vary the candidate with both factors, even for a fixed left matrix.
+        let hash = pcs[0] ^ values[0][0].rotate_right(16) ^ values[0][1].rotate_left(7);
+        let index = (hash.wrapping_mul(0x9e37_79b1) >> 26) as usize;
         let Some([value]) = TransformResult::evaluate(
             &mut self.dot_results[index], &mut self.fpu, (values,terms.len()), &mut self.profiler,
             |fpu| fpu.try_sum_products32(&values[..terms.len()]).map(|v| [v])) else {
@@ -2451,8 +3034,27 @@ impl Machine {
     #[inline]
     pub fn fst32(&mut self, destination: u32) -> Result<()> {
         let fpu = &mut self.fpu;
-        self.memory.store_x87_word(destination, || fpu.fst32())
+        let pc = self.pc;
+        self.memory.store_x87_word(destination, || {
+            if crate::x87::compare_f64_active() {
+                fpu.traced_store32(false, pc, destination)
+            } else {
+                fpu.fst32()
+            }
+        })
     }
+    pub fn load_x87_control(&mut self, address: u32) -> Result<()> {
+        let next = self.memory.read16(address)?;
+        let previous = self.fpu.control;
+        if next != previous {
+            rbo_diagnostics::line(format_args!(
+                "RBO_X87_CONTROL pc={:08x} updates={} before={previous:04x} after={next:04x}",
+                self.pc, self.logic_updates));
+        }
+        self.fpu.control = next;
+        Ok(())
+    }
+
     pub fn fmul32(&mut self, address: u32) -> Result<()> {
         let value=self.memory.read32(address)?;
         let exponent=value>>23&255;
@@ -2466,7 +3068,14 @@ impl Machine {
     #[inline]
     pub fn fstp32(&mut self, destination: u32) -> Result<()> {
         let fpu = &mut self.fpu;
-        self.memory.store_x87_word(destination, || fpu.fstp32())
+        let pc = self.pc;
+        self.memory.store_x87_word(destination, || {
+            if crate::x87::compare_f64_active() {
+                fpu.traced_store32(true, pc, destination)
+            } else {
+                fpu.fstp32()
+            }
+        })
     }
     pub fn fst64(&mut self, destination: u32, pop: bool) -> Result<()> {
         self.memory.validate_write(destination,8)?;
@@ -2834,6 +3443,71 @@ impl Machine {
         true
     }
 
+    /// Enter a reviewed direct call while preserving the guest stack and slice boundaries.
+    #[inline(always)]
+    pub fn link_call(&mut self, target: u32, return_to: u32) -> Result<bool> {
+        if !self.can_link_block(target) {
+            return Ok(false);
+        }
+        self.push32(return_to)?;
+        self.slice_left -= 1;
+        self.pc = target;
+        Ok(true)
+    }
+
+    // Keep owner lookup, timing and sample storage out of the ordinary dispatch loop.
+    #[inline(never)]
+    fn profile_dispatch(
+        &mut self,
+        dispatch: fn(&mut Machine) -> Result<Flow>,
+        pc: u32,
+        sample: Option<std::time::Instant>,
+        sampled: bool,
+    ) -> Result<Flow> {
+        let owner = sampled.then(|| self.profiler.owner(pc));
+        let slot = if self.profiler.detailed || sampled {
+            self.profiler.graphics_slot(pc, owner)
+        } else {
+            None
+        };
+        // Only on detailed, sampled residual calls. Match live enemy pointers
+        // before timing. A register match is a hint, not an ownership claim.
+        let entity = if sampled && self.profiler.detailed && slot.is_none() {
+            let refs = [self.regs[1],self.regs[6],self.regs[7]];
+            self.memory.read(self.enemy_slots_base, self.enemy_slot_count.min(64) as usize * 4)
+                .ok().and_then(|bytes| {
+                    let mut hits = bytes.chunks_exact(4).enumerate().filter_map(|(i,b)| {
+                        let ptr = u32::from_le_bytes(b.try_into().ok()?);
+                        (ptr != 0 && refs.contains(&ptr)).then_some(i as u32)
+                    });
+                    let first = hits.next()?;
+                    hits.next().is_none().then_some(first)
+                })
+        } else { None };
+        let timer = (sampled || slot.is_some())
+            .then(|| sample.unwrap_or_else(std::time::Instant::now));
+        let result = dispatch(self);
+        if let Some(start) = timer {
+            let ns = start.elapsed().as_nanos() as u64;
+            if self.profiler.detailed {
+                if let Some(i) = slot {
+                    self.profiler.graphics_ns[i] += ns;
+                }
+            }
+            if let Some(owner) = owner {
+                let during_logic = self.profiler.logic_start.is_some();
+                self.profiler.work.samples.push((owner, ns, slot.is_none(), during_logic));
+                if let Some(index) = entity {
+                    self.profiler.work.residual_slots.push((index,owner,ns));
+                }
+            }
+        }
+        if let Some(start) = sample {
+            self.profiler.end(pc, start);
+        }
+        result
+    }
+
     fn advance_cpu_slice(&mut self,dispatch:fn(&mut Machine)->Result<Flow>,stop:u32,checkpoint:u32,actions:u64)->Result<Suspension>{
         self.slice_left = actions;
         self.slice_stop = stop;
@@ -2845,6 +3519,16 @@ impl Machine {
             self.slice_left -= 1;
             // Gated gameplay update, including services and slice boundaries.
             if self.pc == 0x436010 && self.profiler.gameplay {
+                static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *TRACE.get_or_init(|| std::env::var("RBO_HYBRID_REPLAY").as_deref() == Ok("1")) {
+                    self.trace_replay_entities();
+                }
+                if self.profiler.detailed {
+                    self.profiler.work.enemy_count = self.memory
+                        .read(self.enemy_slots_base, self.enemy_slot_count as usize * 4)
+                        .ok().map(|bytes| bytes.chunks_exact(4)
+                            .filter(|word| *word != [0, 0, 0, 0]).count() as u32);
+                }
                 self.profiler.logic_start = Some(std::time::Instant::now());
             } else if self.pc == 0x439533 {
                 if let Some(start) = self.profiler.logic_start.take() {
@@ -2953,27 +3637,14 @@ impl Machine {
                     cleanup,
                 }));
             }
-            let pc=self.pc;let sample=self.profiler.start();
+            let pc = self.pc;
+            let sample = self.profiler.start();
             let sampled = self.profiler.sample_function();
-            let sampled_owner = sampled.then(|| self.profiler.owner(pc));
-            let slot = if self.profiler.detailed || sampled {
-                self.profiler.graphics_slot(pc,sampled_owner)
-            } else { None };
-            // Share a timestamp when block and function sampling coincide.
-            let timer = if sampled || slot.is_some() {
-                Some(sample.unwrap_or_else(std::time::Instant::now))
-            } else { None };
-            let result=dispatch(self);
-            if let Some(start) = timer {
-                let ns = start.elapsed().as_nanos() as u64;
-                if self.profiler.detailed {
-                    if let Some(i) = slot { self.profiler.graphics_ns[i] += ns; }
-                }
-                if let Some(owner) = sampled_owner {
-                    self.profiler.work.samples.push((owner, ns, slot.is_none()));
-                }
-            }
-            if let Some(start)=sample{self.profiler.end(pc,start);}
+            let result = if !sampled && !self.profiler.detailed && sample.is_none() {
+                dispatch(self)
+            } else {
+                self.profile_dispatch(dispatch, pc, sample, sampled)
+            };
             let flow = result.map_err(|e| format!("AOT fault at {:08x}: {e}", self.pc))?;
             match flow {
                 Flow::Jump(next) => self.pc = next,
@@ -3092,6 +3763,32 @@ impl Machine {
         self.logic_updates = self.logic_updates.saturating_add(1);
         if self.live_diagnostics { self.logic_timestamp = Some(std::time::Instant::now()); }
     }
+    // Partial replay fingerprint. Keep addresses out of the digest and
+    // preserve slot order. An unreadable object invalidates the sample.
+    fn trace_replay_entities(&self) {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        let mut active = 0;
+        let mut errors = 0;
+        for index in 0..self.enemy_slot_count {
+            match self.memory.read32(self.enemy_slots_base + index * 4) {
+                Ok(0) => continue,
+                Ok(ptr) => match self.memory.read(ptr, 128) {
+                    Ok(bytes) => {
+                        active += 1;
+                        hash.update(index.to_le_bytes());
+                        hash.update(bytes);
+                    }
+                    Err(_) => errors += 1,
+                },
+                Err(_) => errors += 1,
+            }
+        }
+        rbo_diagnostics::line(format_args!(
+            "RBO_HYBRID_REPLAY update={} active={active} errors={errors} digest={:x}",
+            self.logic_updates, hash.finalize()));
+    }
+
     pub fn take_logic_timestamp(&mut self) -> Option<std::time::Instant> {
         self.logic_timestamp.take()
     }
@@ -3127,6 +3824,79 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matrix_saves_and_restores_without_partial_budget_writes() {
+        let mut m = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+        let sp = m.regs[4];
+        for i in [3, 5, 6] { m.regs[i] = i as u32; }
+        let before = m.regs;
+        for (offset, value) in [(4, 15), (8, 13), (24, 16)] {
+            m.memory.write32(sp + offset, value).unwrap();
+        }
+        m.budget = m.steps + 5;
+        assert!(!m.try_matrix_args());
+        assert_eq!(before, m.regs);
+        m.budget += 1;
+        assert!(m.try_matrix_args());
+        assert_eq!([m.regs[3], m.regs[5], m.regs[6]], [13, 15, 16]);
+        assert!(!m.try_pop_regs([6, 5, 3], 123));
+        m.budget += 3;
+        assert!(!m.try_pop_regs([6, 4, 3], 123));
+        assert!(m.try_pop_regs([6, 5, 3], 123));
+        assert_eq!(before, m.regs);
+        assert_eq!((m.steps, m.pc), (m.budget, 123));
+    }
+
+    #[test]
+    fn fused_draw_record_matches_separate_spans() {
+        for index in [0, 1, 17, 0x80000000, u32::MAX] {
+            let mut a = Machine::from_image(Memory::default(),vec![],b"",false).unwrap();
+            let mut b = Machine::from_image(Memory::default(),vec![],b"",false).unwrap();
+            let sp = STACK_BASE+8192;
+            for m in [&mut a,&mut b] {
+                m.regs[4]=sp;
+                m.regs[0]=index;
+                m.regs[1]=STACK_BASE;
+                m.regs[6]=STACK_BASE+256;
+                m.memory.write32(STACK_BASE+4016,0xfffffef0).unwrap();
+                for i in 0..25 { m.memory.write32(STACK_BASE+256+i*4,i+11).unwrap(); }
+                m.budget=m.steps+25;
+            }
+            b.budget-=1;
+            assert!(!b.try_draw_record_batch());
+            b.budget+=1;
+            assert!(a.try_record_fields() && a.try_record_call_frame());
+            assert!(b.try_draw_record_batch());
+            assert_eq!((a.pc,a.steps,a.flags,a.regs),(b.pc,b.steps,b.flags,b.regs));
+            assert_eq!(a.memory.read(sp-20,156).unwrap(),b.memory.read(sp-20,156).unwrap());
+        }
+    }
+    #[test]
+    fn record_fields_preserve_alias_and_budget_fallback() {
+        let mut m = Machine::from_image(Memory::default(), vec![], b"", false).unwrap();
+        let sp = m.regs[4];
+        m.regs[0] = u32::MAX;
+        m.regs[1] = STACK_BASE;
+        m.regs[6] = sp + 32;
+        m.budget = m.steps + 12;
+        let before = (m.regs, m.steps, m.pc, m.flags);
+        assert!(!m.try_record_fields());
+        assert_eq!(before, (m.regs, m.steps, m.pc, m.flags));
+        m.regs[6] = STACK_BASE + 256;
+        m.memory.write32(STACK_BASE + 4016, 1000).unwrap();
+        for (offset, value) in [(0, 1), (4, 2), (12, 3), (16, 4)] {
+            m.memory.write32(STACK_BASE + 256 + offset, value).unwrap();
+        }
+        m.budget -= 1;
+        assert!(!m.try_record_fields());
+        m.budget += 1;
+        assert!(m.try_record_fields());
+        assert_eq!([m.regs[0], m.regs[1], m.regs[2], m.regs[7]], [3, 4, 2, 908]);
+        assert_eq!(m.memory.read32(sp + 32).unwrap(), 1f32.to_bits());
+        assert_eq!(m.memory.read_word_pair(sp + 92, sp + 96).unwrap(), (1, 2));
+        assert_eq!((m.steps, m.pc), (m.budget, 0x44778b));
+    }
 
     #[test]
     fn scene_entry_matches_scalar_and_declines_short_budget() {
@@ -3708,6 +4478,18 @@ mod tests {
         assert_eq!(b.try_vertex_group(),None);
         b.slice_checkpoint=0;
         assert_eq!(b.try_vertex_group(),Some(0x40f8ad));
+        // Reuse the exact cached entry in a fresh machine. A live color must
+        // survive the XYZ write even when object locations match.
+        let mut again = fixture(control);
+        std::mem::swap(&mut again.projected_quads, &mut b.projected_quads);
+        again.memory.write32(0x1110,0x12345678).unwrap();
+        assert_eq!(again.try_vertex_group(),Some(0x40f8ad));
+        assert_eq!(again.memory.read32(0x1110).unwrap(),0x12345678);
+        assert_eq!((again.regs,again.steps,again.flags,again.fpu.status),
+                   (b.regs,b.steps,b.flags,b.fpu.status));
+        for i in 0..4 {
+            assert_eq!(again.memory.read(0x1100+i*32,12).unwrap(),b.memory.read(0x1100+i*32,12).unwrap());
+        }
         for _ in 0..4 {
             assert!(a.try_vertex_depth32(&[0;35],&plan,10695488,4694656).unwrap());
             let clipped=a.flags&64==0;
@@ -3880,6 +4662,62 @@ mod tests {
   m.tick(0x45cab6).unwrap();m.regs[1]=m.memory.read32(0x1000).unwrap();m.tick(0x45cabc).unwrap();m.regs[7]=m.logic(0,32);m.tick(0x45cabe).unwrap();m.regs[6]=m.add(m.regs[6],m.regs[1],32);m.tick(0x45cac0).unwrap();m.sub(m.memory.read32(m.regs[6]+8).unwrap(),m.regs[3],32);m.tick(0x45cac3).unwrap();
   m.tick(0x45cb86).unwrap();m.regs[1]=m.memory.read32(index).unwrap();m.tick(0x45cb8a).unwrap();m.regs[6]=m.memory.read32(offset).unwrap();m.tick(0x45cb8e).unwrap();m.regs[1]=m.inc(m.regs[1],32);m.tick(0x45cb8f).unwrap();m.regs[6]=m.add(m.regs[6],32,32);m.tick(0x45cb92).unwrap();m.sub(m.regs[1],m.regs[0],32);m.tick(0x45cb94).unwrap();m.memory.write32(index,m.regs[1]).unwrap();m.tick(0x45cb98).unwrap();m.memory.write32(offset,m.regs[6]).unwrap();m.tick(0x45cb9c).unwrap();
  }}
+ #[test]
+ fn native_layer_args_match_scalar_order() {
+     let mut m = make();
+     let sp = INITIAL_SP - 0x200;
+     m.regs[4] = sp;
+     m.steps = 0;
+     for (i, word) in [11u32,22,33,44].into_iter().enumerate() {
+         m.memory.write32(sp + 0x2c + i as u32 * 4, word).unwrap();
+     }
+     m.budget = 11;
+     let before = snapshot(&m);
+     assert!(!m.try_layer_args());
+     assert_eq!(snapshot(&m), before);
+     m.budget = 12;
+     assert!(m.try_layer_args());
+     assert_eq!((m.pc,m.steps,m.regs[4]), (0x447a79,12,sp-24));
+     assert_eq!(&m.regs[..3], &[11,22,44]);
+     for word in [44,22,11,33,sp+0xec,sp+0x120] {
+         assert_eq!(m.pop32().unwrap(), word);
+     }
+ }
+
+ #[test]
+ fn contact_filter_preserves_flags_and_slice_boundaries() {
+     for active in [0, 1, u32::MAX] {
+         for blocked in [0, 1, 0x80000000] {
+             let mut m = make();
+             m.regs[6] = 0x2000 - 0x768;
+             m.memory.write32(0x2000, blocked).unwrap();
+             m.memory.write32(0x2008, active).unwrap();
+             m.steps = 0;
+             m.slice_left = 2;
+             m.budget = 6;
+             m.slice_checkpoint = 0x444933;
+             let before = snapshot(&m);
+             assert_eq!(m.try_contact_filter(), None);
+             assert_eq!(snapshot(&m), before);
+             m.slice_checkpoint = 0;
+             m.budget = 5;
+             assert_eq!(m.try_contact_filter(), None);
+             m.budget = 6;
+             let mut reference = make();
+             reference.flags = m.flags;
+             reference.logic(active, 32);
+             if active != 0 { reference.logic(blocked, 32); }
+             let next = if active != 0 && blocked == 0 { 0x44493d } else { 0x44495d };
+             assert_eq!(m.try_contact_filter(), Some(next));
+             assert_eq!(m.flags, reference.flags);
+             assert_eq!(m.regs[0], if active == 0 { 0 } else { blocked });
+             assert_eq!((m.steps, m.slice_left, m.pc), if active == 0 {
+                 (3, 2, 0x444931)
+             } else { (6, 1, 0x44493b) });
+         }
+     }
+ }
+
  #[test]fn record_scan_matches_scalar_cpu_stack_flags_and_budgets(){
   let(mut old,mut new)=(make(),make());let index=INITIAL_SP-64;let offset=index+4;let mut hits=0;
   for count in[0u32,1,3,4,8,256,300]{for start in[0u32,1]{for active in[None,Some(0),Some(3),Some(255)]{for budget in[0u64,12,13,51,52,3328,u64::MAX]{
@@ -4033,7 +4871,7 @@ mod fob_and_entity_tests {
     #[test]
     fn fob_prefix_matches_scalar_and_respects_boundaries() {
         fn compare<const STACK:bool>() {
-            for opcode in [0,1,25,26,27,28,65535] {
+            for opcode in (0u16..=64).chain([65535]) {
                 let (mut a,mut b) = (fixture(),fixture());
                 for m in [&mut a,&mut b] {
                     m.regs = [0x12345678;8]; m.flags=0xad7;
@@ -4222,6 +5060,20 @@ mod vertex_offset_tests {
                     }
                 }
                 for _ in 0..count { reference.try_vertex_offset().unwrap(); }
+                if count == 4 {
+                    let mut warm = fixture();
+                    warm.fpu.control = control;
+                    warm.fpu.status = batch.fpu.status;
+                    warm.regs = batch.regs;
+                    warm.budget = batch.budget;
+                    warm.slice_left = 3;
+                    for i in 0..32 {
+                        let address = 0x1800 + 4*i;
+                        warm.memory.write32(address, batch.memory.read32(address).unwrap()).unwrap();
+                    }
+                    assert_eq!(warm.try_vertex_offset(), Some(0x446928));
+                    std::mem::swap(&mut warm.offset_quads, &mut batch.offset_quads);
+                }
                 batch.slice_left = u64::from(count - 1);
                 assert_eq!(batch.try_vertex_offset(), Some(0x446928));
                 assert_eq!(batch.memory.read(0x1800,count as usize * 32).unwrap(), reference.memory.read(0x1800,count as usize * 32).unwrap());
@@ -4447,6 +5299,36 @@ mod render_sort_tests {
         memory.map(BASE, 4096, Permission::ReadWrite, "sort fixture", &[]).unwrap();
         memory.map(SCRATCH, 12, Permission::ReadWrite, "sort scratch", &[]).unwrap();
         Machine::from_image(memory, vec![], b"", false).unwrap()
+    }
+
+    #[test]
+    fn fild_pair_preserves_budget_and_signed_conversion() {
+        let mut m = fixture();
+        m.memory.write32(BASE, (-7i32) as u32).unwrap();
+        m.memory.write32(BASE+4, 22).unwrap();
+        m.memory.write32(BASE+8, 33).unwrap();
+        let before = (m.regs, m.flags, m.steps, m.pc);
+        let fields = [BASE, BASE+4, BASE+8];
+        m.budget = m.steps + 2;
+        assert!(!m.try_fild_pair(fields,[2,1],10,16).unwrap());
+        assert_eq!((m.regs, m.flags, m.steps, m.pc), before);
+        m.budget += 1;
+        assert!(!m.try_fild_pair([BASE,BASE+4,BASE+65536],[2,1],10,16).unwrap());
+        assert!(m.try_fild_pair(fields,[2,1],10,16).unwrap());
+        assert_eq!((m.regs[2],m.regs[1],m.steps,m.pc),(22,33,before.2+3,16));
+        m.fstp32(BASE+12).unwrap();
+        assert_eq!(m.memory.read32(BASE+12).unwrap(),(-7f32).to_bits());
+    }
+
+    #[test]
+    fn graphics_triple_declines_partial_budget_and_page_crossing() {
+        let mut m = fixture();
+        let before = (m.regs, m.flags, m.steps, m.pc);
+        m.budget = m.steps + 2;
+        assert!(!m.try_graphics_triple([BASE + 8, BASE + 4, BASE], [0, 1, 2], 42));
+        m.budget += 1;
+        assert!(!m.try_graphics_triple([BASE + 8, BASE + 4, BASE + 65536], [0, 1, 2], 42));
+        assert_eq!((m.regs, m.flags, m.steps, m.pc), before);
     }
 
     #[test]
@@ -4761,6 +5643,20 @@ mod render_sort_tests {
         let mut machine = fixture();
         machine.memory.map(COLLECT_SOURCE, 40 * 0x5c, Permission::ReadWrite, "render source records", &[]).unwrap();
         machine
+    }
+    #[test]
+    fn inactive_layers_respect_head_stop_and_partial_budget() {
+        for (checkpoint,budget,count) in [(0x4461f6,280,1),(0,28,4),(0,35,5),(0,280,40)] {
+            let mut m=collect_fixture();
+            prepare_collect(&mut m,0);
+            m.memory.write(COLLECT_SOURCE,&[0;40*0x5c]).unwrap();
+            m.slice_checkpoint=checkpoint;
+            m.budget=budget;
+            assert!(m.try_collect_render_records().is_some());
+            assert_eq!(m.regs[6],count);
+            assert_eq!(m.steps,7*u64::from(count));
+            assert_eq!(m.slice_left,1_000_001-2*u64::from(count));
+        }
     }
     fn prepare_collect(machine: &mut Machine, variant: u32) {
         machine.regs = [COUNT, COLLECT_SOURCE + 0x38, 0, 0xabc123, INITIAL_SP, COLLECT_SPECIAL, 0, BASE];
